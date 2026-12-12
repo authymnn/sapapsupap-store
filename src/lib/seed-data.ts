@@ -5,207 +5,373 @@ const IG_USERNAME = process.env.IG_USERNAME || "sapapsupap.store";
 
 export const DEFAULT_CONFIG: StoreConfig = {
   igUsername: IG_USERNAME,
-  storeName: "SAPAPSUPAP.STORE",
-  tagline: "Curated Shirts & Everyday Bags · ซิงก์ตรงจาก Instagram พร้อมระบบ AI คัดกรองอัตโนมัติ",
+  storeName: "สภาพสุภาพ สโตร์",
+  tagline: "สินค้ามือสองคัดสรรจาก Instagram @sapapsupap.store · แยกสี ไซส์ และสถานะว่าง/SOLD อัตโนมัติ",
+  storeLocation: "PRARAM9 Soi43 BKK TH",
+  shippingNote: "ส่งเอกชน +40฿ (ไม่จำกัดชิ้น · ฝากถุงได้)",
   autoSyncIntervalMinutes: 3,
   hideSoldByDefault: false,
   syncSoldFromCaption: true,
   syncSoldFromOwnerComment: true,
-  lastSyncAt: new Date(Date.now() - 2 * 60 * 1000).toISOString(),
+  lastSyncAt: new Date().toISOString(),
 };
 
+// Real captured posts from https://www.instagram.com/sapapsupap.store/ (LOT 238, Dec 9, 2026)
 export function createInitialSimulatedFeed(): RawIgPost[] {
-  const now = Date.now();
-  const h = (hoursAgo: number) => new Date(now - hoursAgo * 3600 * 1000).toISOString();
-
   return [
     {
-      id: "ig_1001",
-      shortcode: "DG8a1Sp01",
-      permalink: `https://www.instagram.com/${IG_USERNAME}/`,
-      mediaUrl: "/products/vintage-black-tee.jpg",
-      caption: `Vintage Washed Heavy Tee สีดำฟอก 🖤
-เสื้อยืดผ้าหนาวินเทจฟอกนุ่ม ทรง Oversize ใส่เท่ๆ สไตล์สตรีท ใส่เที่ยวได้ทุกวัน Unisex
-Size L | อก 44 ยาว 28.5
-ราคา 490.- ส่งฟรี
-สนใจทัก DM ได้เลยครับ #sapapsupap #เสื้อยืดวินเทจ`,
-      timestamp: h(3),
-      comments: [
-        {
-          id: "c_1",
-          username: "pleng.k",
-          text: "ตัวนี้ยังว่างไหมคะ",
-          timestamp: h(2.5),
-        },
-        {
-          id: "c_2",
-          username: IG_USERNAME,
-          text: "ยังว่างพร้อมส่งครับ ทักแชทได้เลย 🙌",
-          timestamp: h(2.3),
-        },
-      ],
-      isSimulated: true,
-    },
-    {
-      id: "ig_1002",
-      shortcode: "DG8a1Sp02",
-      permalink: `https://www.instagram.com/${IG_USERNAME}/`,
-      mediaUrl: "/products/oxford-blue-shirt.jpg",
-      caption: `Oversized Oxford Shirt สีฟ้าอ่อน 🩵
-เสื้อเชิ้ตผ้าอ็อกซ์ฟอร์ดเนื้อดี อยู่ทรง คลีน มินิมอล ใส่ทำงานหรือใส่คลุมไปคาเฟ่ก็สุภาพ
-Size XL | อก 48 ยาว 30
-ราคา 590 บาท (พร้อมส่ง)
-ทัก DM สั่งซื้อได้เลย #เสื้อเชิ้ต #มินิมอล`,
-      timestamp: h(6),
+      id: "Dgux_scHyJw",
+      shortcode: "Dgux_scHyJw",
+      permalink: "https://www.instagram.com/sapapsupap.store/p/Dgux_scHyJw/",
+      mediaUrl: "/products/real/L238-46.jpg",
+      visualColorHint: { color: "น้ำตาล", colorHex: "#7A5438" },
+      caption: `L238.46 กระเป๋าสะพายได้หลายแบบ
+( กระเป๋า / สายพร้อมกระเป๋า ) | แบบสูง176cm.
+▪️ตำหนิ: 
+▪️ราคา: 280฿
+🌐 ค่าส่งเหมา 40฿
+🌀 สอบถามเพิ่มเติม DM (ส่งข้อความ)
+
+❗️โปรดอ่านก่อนสั่งซื้อ❗️
+ทุกตัวยังไม่ผ่านการซักเป็นสินค้ามือสองถ้าตำหนิจะแจ้งให้ อาจมีบางส่วนที่ทางร้านมองไม่เห็น ต้องขออภัยและขอคนเข้าใจ💙 **เอฟแล้วงดยกเลิก ⚠️CF NO CC⚠️ 
+
+📍วิธีการสั่งซื้อ 📍
+➡️ ให้สิทธิ์คนคอมเมนท์ก่อนคอมเมนท์อะไรก็ได้ใต้โพสต์ เช่น F , CF ( ทางร้านจะทักกลับไป ) หรือ สั่งซื้อตัวที่ต้องการในแชท
+_______________________________
+SAPAPSUPAP.STORE
+สภาพสุภาพ.สโตร์`,
+      timestamp: "2026-12-09T13:46:00.000Z",
       comments: [],
-      isSimulated: true,
+      isSimulated: false,
     },
     {
-      id: "ig_1003",
-      shortcode: "DG8a1Sp03",
-      permalink: `https://www.instagram.com/${IG_USERNAME}/`,
-      mediaUrl: "/products/canvas-tote-bag.jpg",
-      caption: `Heavy Canvas Tote Bag กระเป๋าผ้าแคนวาสหนา สีขาวออฟไวท์ 🤍
-กระเป๋าโท้ทใบใหญ่ จุของได้เยอะมาก ใส่โน้ตบุ๊ก 15" และเอกสาร A4 สบายๆ สายสะพายกว้างไม่เจ็บไหล่
-ขนาด 42x36x12 cm (ใบใหญ่)
-เหมาะสำหรับใส่ไปเรียน ใส่ทำงาน มินิมอล Unisex
-ราคา 450.- พร้อมส่ง`,
-      timestamp: h(9),
+      id: "Dgux4ranwnu",
+      shortcode: "Dgux4ranwnu",
+      permalink: "https://www.instagram.com/sapapsupap.store/p/Dgux4ranwnu/",
+      mediaUrl: "/products/real/L238-45.jpg",
+      visualColorHint: { color: "ชมพู / แดง", colorHex: "#B8255F" },
+      caption: `L238.45 cotton100% กระเป๋าย่ามทรงสวยลายสวย
+▪️Size:  17*17/37
+( กระเป๋า / สายพร้อมกระเป๋า ) | แบบสูง176cm.
+▪️ตำหนิ: 
+▪️ราคา: 260฿
+🌐 ค่าส่งเหมา 40฿
+🌀 สอบถามเพิ่มเติม DM (ส่งข้อความ)
+
+❗️โปรดอ่านก่อนสั่งซื้อ❗️
+ทุกตัวยังไม่ผ่านการซักเป็นสินค้ามือสองถ้าตำหนิจะแจ้งให้ อาจมีบางส่วนที่ทางร้านมองไม่เห็น ต้องขออภัยและขอคนเข้าใจ💙 **เอฟแล้วงดยกเลิก ⚠️CF NO CC⚠️ 
+
+📍วิธีการสั่งซื้อ 📍
+➡️ ให้สิทธิ์คนคอมเมนท์ก่อนคอมเมนท์อะไรก็ได้ใต้โพสต์ เช่น F , CF ( ทางร้านจะทักกลับไป ) หรือ สั่งซื้อตัวที่ต้องการในแชท
+_______________________________
+SAPAPSUPAP.STORE
+สภาพสุภาพ.สโตร์`,
+      timestamp: "2026-12-09T13:45:00.000Z",
       comments: [],
-      isSimulated: true,
+      isSimulated: false,
     },
     {
-      id: "ig_1004",
-      shortcode: "DG8a1Sp04",
-      permalink: `https://www.instagram.com/${IG_USERNAME}/`,
-      mediaUrl: "/products/cream-knit-polo.jpg",
-      caption: `Minimal Textured Knit Polo เสื้อโปโลผ้าถัก สีครีมเบจ 🤎
-เสื้อโปโลคอปกกระดุมไม้ ผ้าถักโปร่งใส่สบาย ไม่ร้อน ลุคคาเฟ่ ใส่ทำงานแบบสุภาพก็ได้
-Size M | อก 40 ยาว 26.5
-ราคา 650.-
-CF ทัก DM ได้เลยครับ`,
-      timestamp: h(14),
+      id: "Dguxs-Kn7F2",
+      shortcode: "Dguxs-Kn7F2",
+      permalink: "https://www.instagram.com/sapapsupap.store/p/Dguxs-Kn7F2/",
+      mediaUrl: "/products/real/L238-44.jpg",
+      visualColorHint: { color: "ดำ", colorHex: "#1C1B1A" },
+      caption: `L238.44 DEODORANT NAME กระเป๋าทรงโท้ทสะพายไหล่
+▪️Size:  16*11/21
+( กระเป๋า / สายพร้อมกระเป๋า ) | แบบสูง176cm.
+▪️ตำหนิ: 
+▪️ราคา: 250฿
+🌐 ค่าส่งเหมา 40฿
+🌀 สอบถามเพิ่มเติม DM (ส่งข้อความ)
+
+❗️โปรดอ่านก่อนสั่งซื้อ❗️
+ทุกตัวยังไม่ผ่านการซักเป็นสินค้ามือสองถ้าตำหนิจะแจ้งให้ อาจมีบางส่วนที่ทางร้านมองไม่เห็น ต้องขออภัยและขอคนเข้าใจ💙 **เอฟแล้วงดยกเลิก ⚠️CF NO CC⚠️ 
+
+📍วิธีการสั่งซื้อ 📍
+➡️ ให้สิทธิ์คนคอมเมนท์ก่อนคอมเมนท์อะไรก็ได้ใต้โพสต์ เช่น F , CF ( ทางร้านจะทักกลับไป ) หรือ สั่งซื้อตัวที่ต้องการในแชท
+_______________________________
+SAPAPSUPAP.STORE
+สภาพสุภาพ.สโตร์`,
+      timestamp: "2026-12-09T13:44:00.000Z",
       comments: [],
-      isSimulated: true,
+      isSimulated: false,
     },
     {
-      id: "ig_1005",
-      shortcode: "DG8a1Sp05",
-      permalink: `https://www.instagram.com/${IG_USERNAME}/`,
-      mediaUrl: "/products/olive-crossbody-bag.jpg",
-      caption: `Nylon Crescent Crossbody Bag กระเป๋าสะพายข้างไนลอน สีเขียวโอลีฟ 💚
-ทรงพระจันทร์เสี้ยวยอดฮิต น้ำหนักเบา กันละอองน้ำ ใส่ iPad Mini / ของใช้ประจำวันครบ สไตล์สตรีท ใส่เที่ยว Unisex
-ขนาด 30x18x9 cm (ใบกลาง)
-ราคา 550 บาท`,
-      timestamp: h(19),
+      id: "Dguxh2sn6kP",
+      shortcode: "Dguxh2sn6kP",
+      permalink: "https://www.instagram.com/sapapsupap.store/p/Dguxh2sn6kP/",
+      mediaUrl: "/products/real/L238-43.jpg",
+      visualColorHint: { color: "ดำ", colorHex: "#1C1B1A" },
+      caption: `L238.43 กระเป๋าสะพานทรงสวย
+▪️Size:  23*12/38
+( กระเป๋า / สายพร้อมกระเป๋า ) | แบบสูง176cm.
+▪️ตำหนิ: 
+▪️ราคา: 300฿
+🌐 ค่าส่งเหมา 40฿
+🌀 สอบถามเพิ่มเติม DM (ส่งข้อความ)
+
+❗️โปรดอ่านก่อนสั่งซื้อ❗️
+ทุกตัวยังไม่ผ่านการซักเป็นสินค้ามือสองถ้าตำหนิจะแจ้งให้ อาจมีบางส่วนที่ทางร้านมองไม่เห็น ต้องขออภัยและขอคนเข้าใจ💙 **เอฟแล้วงดยกเลิก ⚠️CF NO CC⚠️ 
+
+📍วิธีการสั่งซื้อ 📍
+➡️ ให้สิทธิ์คนคอมเมนท์ก่อนคอมเมนท์อะไรก็ได้ใต้โพสต์ เช่น F , CF ( ทางร้านจะทักกลับไป ) หรือ สั่งซื้อตัวที่ต้องการในแชท
+_______________________________
+SAPAPSUPAP.STORE
+สภาพสุภาพ.สโตร์`,
+      timestamp: "2026-12-09T13:43:00.000Z",
       comments: [],
-      isSimulated: true,
+      isSimulated: false,
     },
     {
-      id: "ig_1006",
-      shortcode: "DG8a1Sp06",
-      permalink: `https://www.instagram.com/${IG_USERNAME}/`,
-      mediaUrl: "/products/black-shoulder-bag.jpg",
-      caption: `Matte Vegan Leather Shoulder Bag กระเป๋าสะพายไหล่หนังแมตต์ สีดำ 🖤
-ทรงสวยเรียบหรู มินิมอล แมตช์ง่ายทั้งลุคใส่ทำงานและไปคาเฟ่ อะไหล่เงินด้าน
-ขนาด 26x15x7 cm (ใบเล็กกะทัดรัด)
-ราคา 690.- พร้อมส่ง`,
-      timestamp: h(24),
+      id: "DguxHpQn-KS",
+      shortcode: "DguxHpQn-KS",
+      permalink: "https://www.instagram.com/sapapsupap.store/p/DguxHpQn-KS/",
+      mediaUrl: "/products/real/L238-41.jpg",
+      visualColorHint: { color: "น้ำตาล", colorHex: "#4A352A" },
+      caption: `L238.41 cassandre กระเป๋าสะพานทรงสวย สายปรับได้
+▪️Size:  15*10/30
+( กระเป๋า / สายพร้อมกระเป๋า ) | แบบสูง176cm.
+▪️ตำหนิ: ตามรูป
+▪️ราคา❌SOLD❌
+🌐 ค่าส่งเหมา 40฿
+🌀 สอบถามเพิ่มเติม DM (ส่งข้อความ)
+
+❗️โปรดอ่านก่อนสั่งซื้อ❗️
+ทุกตัวยังไม่ผ่านการซักเป็นสินค้ามือสองถ้าตำหนิจะแจ้งให้ อาจมีบางส่วนที่ทางร้านมองไม่เห็น ต้องขออภัยและขอคนเข้าใจ💙 **เอฟแล้วงดยกเลิก ⚠️CF NO CC⚠️ 
+
+📍วิธีการสั่งซื้อ 📍
+➡️ ให้สิทธิ์คนคอมเมนท์ก่อนคอมเมนท์อะไรก็ได้ใต้โพสต์ เช่น F , CF ( ทางร้านจะทักกลับไป ) หรือ สั่งซื้อตัวที่ต้องการในแชท
+_______________________________
+SAPAPSUPAP.STORE
+สภาพสุภาพ.สโตร์`,
+      timestamp: "2026-12-09T13:41:00.000Z",
       comments: [],
-      isSimulated: true,
+      isSimulated: false,
     },
     {
-      id: "ig_1007",
-      shortcode: "DG8a1Sp07",
-      permalink: `https://www.instagram.com/${IG_USERNAME}/`,
-      mediaUrl: "/products/brown-work-jacket.jpg",
-      caption: `Vintage Workwear Chore Jacket แจ็คเก็ตผ้าแคนวาส สีน้ำตาลเอิร์ธโทน 🧥
-เสื้อคลุมเวิร์คแวร์กระเป๋าหน้า 4 ช่อง กระดุมทองเหลือง ทรง Boxy Fit วินเทจ สตรีท ใส่เที่ยวเท่มาก
-Size L | อก 46 ยาว 27
-ราคา 1,190 บาท`,
-      timestamp: h(30),
-      comments: [
-        {
-          id: "c_71",
-          username: "ton.bkk",
-          text: "รับตัวนี้ครับ ทักแชทไปแล้ว",
-          timestamp: h(28),
-        },
-        {
-          id: "c_72",
-          username: IG_USERNAME,
-          text: "⏳ ติดจองรอโอนครับ (หลุดจองจะมาแจ้งอีกทีนะครับ)",
-          timestamp: h(27.5),
-        },
-      ],
-      isSimulated: true,
-    },
-    {
-      id: "ig_1008",
-      shortcode: "DG8a1Sp08",
-      permalink: `https://www.instagram.com/${IG_USERNAME}/`,
-      mediaUrl: "/products/navy-striped-tee.jpg",
-      caption: `❌ SOLD OUT ขายแล้วครับ ❌
-Classic Striped Heavy Tee เสื้อยืดลายทาง สีกรมท่า-ขาว ⚓
-ผ้าคอตตอนทอหนา ทรง Relaxed Fit วินเทจ คาเฟ่ ใส่เที่ยวชิลๆ
-Size M | อก 42 ยาว 27.5
-ราคา 420.-`,
-      timestamp: h(40),
+      id: "DguxBRrH10X",
+      shortcode: "DguxBRrH10X",
+      permalink: "https://www.instagram.com/sapapsupap.store/p/DguxBRrH10X/",
+      mediaUrl: "/products/real/L238-40.jpg",
+      visualColorHint: { color: "เขียว", colorHex: "#6B6850" },
+      caption: `L238.40 hama กระเป๋าสะพานทรงสวย สายปรับได้
+▪️Size:  14*10 / 30
+( กระเป๋า / สายพร้อมกระเป๋า ) | แบบสูง176cm.
+▪️ตำหนิ: ขาดด้านใน
+▪️ราคา❌SOLD❌
+🌐 ค่าส่งเหมา 40฿
+🌀 สอบถามเพิ่มเติม DM (ส่งข้อความ)
+
+❗️โปรดอ่านก่อนสั่งซื้อ❗️
+ทุกตัวยังไม่ผ่านการซักเป็นสินค้ามือสองถ้าตำหนิจะแจ้งให้ อาจมีบางส่วนที่ทางร้านมองไม่เห็น ต้องขออภัยและขอคนเข้าใจ💙 **เอฟแล้วงดยกเลิก ⚠️CF NO CC⚠️ 
+
+📍วิธีการสั่งซื้อ 📍
+➡️ ให้สิทธิ์คนคอมเมนท์ก่อนคอมเมนท์อะไรก็ได้ใต้โพสต์ เช่น F , CF ( ทางร้านจะทักกลับไป ) หรือ สั่งซื้อตัวที่ต้องการในแชท
+_______________________________
+SAPAPSUPAP.STORE
+สภาพสุภาพ.สโตร์`,
+      timestamp: "2026-12-09T13:40:00.000Z",
       comments: [],
-      isSimulated: true,
-    },
-    // Non-product posts — demonstrates AI automatic filtering!
-    {
-      id: "ig_non_901",
-      shortcode: "DG8a1Notice1",
-      permalink: `https://www.instagram.com/${IG_USERNAME}/`,
-      mediaUrl: "/products/canvas-tote-bag.jpg",
-      caption: `📦 ประกาศแจ้งรอบส่งของประจำสัปดาห์ครับ!
-ตัดรอบโอนเวลา 15.00 น. จัดส่งทุกวันจันทร์ - เสาร์
-แจ้งเลขพัสดุทาง DM ช่วง 20.00 น. ขอบคุณลูกค้าทุกท่านที่อุดหนุน @${IG_USERNAME} ครับ 🙏`,
-      timestamp: h(12),
-      comments: [],
-      isSimulated: true,
+      isSimulated: false,
     },
     {
-      id: "ig_non_902",
-      shortcode: "DG8a1Review2",
-      permalink: `https://www.instagram.com/${IG_USERNAME}/`,
-      mediaUrl: "/products/cream-knit-polo.jpg",
-      caption: `☕ รีวิวลูกค้าใส่ไปคาเฟ่วันเสาร์ครับ น่ารักมากกก ขอบคุณสำหรับรูปสวยๆ นะครับ ✨
-ใครใส่เสื้อหรือสะพายกระเป๋าจากร้าน อย่าลืมแท็ก @${IG_USERNAME} มานะครับ`,
-      timestamp: h(36),
+      id: "Dguw77KHzbF",
+      shortcode: "Dguw77KHzbF",
+      permalink: "https://www.instagram.com/sapapsupap.store/p/Dguw77KHzbF/",
+      mediaUrl: "/products/real/L238-39.jpg",
+      visualColorHint: { color: "ครีม / เบจ", colorHex: "#D8B982" },
+      caption: `L238.39 กางเกงทรงกระบอกสวยเนื้อผ้าใส่สบาย มีเชือกผูกเอว
+▪️Size:  28-48 / 36
+( รอบเอว / ยาว ) | แบบสูง176cm.
+▪️ตำหนิ: 
+▪️ราคา: 260฿
+🌐 ค่าส่งเหมา 40฿
+🌀 สอบถามเพิ่มเติม DM (ส่งข้อความ)
+
+❗️โปรดอ่านก่อนสั่งซื้อ❗️
+ทุกตัวยังไม่ผ่านการซักเป็นสินค้ามือสองถ้าตำหนิจะแจ้งให้ อาจมีบางส่วนที่ทางร้านมองไม่เห็น ต้องขออภัยและขอคนเข้าใจ💙 **เอฟแล้วงดยกเลิก ⚠️CF NO CC⚠️ 
+
+📍วิธีการสั่งซื้อ 📍
+➡️ ให้สิทธิ์คนคอมเมนท์ก่อนคอมเมนท์อะไรก็ได้ใต้โพสต์ เช่น F , CF ( ทางร้านจะทักกลับไป ) หรือ สั่งซื้อตัวที่ต้องการในแชท
+_______________________________
+SAPAPSUPAP.STORE
+สภาพสุภาพ.สโตร์`,
+      timestamp: "2026-12-09T13:39:00.000Z",
       comments: [],
-      isSimulated: true,
+      isSimulated: false,
+    },
+    {
+      id: "Dguw3jun3Ud",
+      shortcode: "Dguw3jun3Ud",
+      permalink: "https://www.instagram.com/sapapsupap.store/p/Dguw3jun3Ud/",
+      mediaUrl: "/products/real/L238-38.jpg",
+      visualColorHint: { color: "น้ำตาล", colorHex: "#8C583A" },
+      caption: `L238.38 poly90% rayon10% กางเกงขาบานสวยเนื้อผ้าใส่สบาย
+▪️Size:  30-40 / 34
+( รอบเอว / ยาว ) | แบบสูง176cm.
+▪️ตำหนิ: 
+▪️ราคา❌SOLD❌
+🌐 ค่าส่งเหมา 40฿
+🌀 สอบถามเพิ่มเติม DM (ส่งข้อความ)
+
+❗️โปรดอ่านก่อนสั่งซื้อ❗️
+ทุกตัวยังไม่ผ่านการซักเป็นสินค้ามือสองถ้าตำหนิจะแจ้งให้ อาจมีบางส่วนที่ทางร้านมองไม่เห็น ต้องขออภัยและขอคนเข้าใจ💙 **เอฟแล้วงดยกเลิก ⚠️CF NO CC⚠️ 
+
+📍วิธีการสั่งซื้อ 📍
+➡️ ให้สิทธิ์คนคอมเมนท์ก่อนคอมเมนท์อะไรก็ได้ใต้โพสต์ เช่น F , CF ( ทางร้านจะทักกลับไป ) หรือ สั่งซื้อตัวที่ต้องการในแชท
+_______________________________
+SAPAPSUPAP.STORE
+สภาพสุภาพ.สโตร์`,
+      timestamp: "2026-12-09T13:38:00.000Z",
+      comments: [],
+      isSimulated: false,
+    },
+    {
+      id: "Dguwt3pH6a_",
+      shortcode: "Dguwt3pH6a_",
+      permalink: "https://www.instagram.com/sapapsupap.store/p/Dguwt3pH6a_/",
+      mediaUrl: "/products/real/L238-37.jpg",
+      visualColorHint: { color: "ครีม / เบจ", colorHex: "#CFC1AE" },
+      caption: `L238.37 Lugnoncure poly100% กางเกงขาบานสวยเนื้อผ้าใส่สบาย
+▪️Size:  26-34/35
+( รอบเอว / ยาว ) | แบบสูง176cm.
+▪️ตำหนิ: 
+▪️ราคา❌SOLD❌
+🌐 ค่าส่งเหมา 40฿
+🌀 สอบถามเพิ่มเติม DM (ส่งข้อความ)
+
+❗️โปรดอ่านก่อนสั่งซื้อ❗️
+ทุกตัวยังไม่ผ่านการซักเป็นสินค้ามือสองถ้าตำหนิจะแจ้งให้ อาจมีบางส่วนที่ทางร้านมองไม่เห็น ต้องขออภัยและขอคนเข้าใจ💙 **เอฟแล้วงดยกเลิก ⚠️CF NO CC⚠️ 
+
+📍วิธีการสั่งซื้อ 📍
+➡️ ให้สิทธิ์คนคอมเมนท์ก่อนคอมเมนท์อะไรก็ได้ใต้โพสต์ เช่น F , CF ( ทางร้านจะทักกลับไป ) หรือ สั่งซื้อตัวที่ต้องการในแชท
+_______________________________
+SAPAPSUPAP.STORE
+สภาพสุภาพ.สโตร์`,
+      timestamp: "2026-12-09T13:37:00.000Z",
+      comments: [],
+      isSimulated: false,
+    },
+    {
+      id: "DguwJMAH4IO",
+      shortcode: "DguwJMAH4IO",
+      permalink: "https://www.instagram.com/sapapsupap.store/p/DguwJMAH4IO/",
+      mediaUrl: "/products/real/L238-36.jpg",
+      visualColorHint: { color: "น้ำตาล", colorHex: "#8E7560" },
+      caption: `L238.36 poly100% กางเกงขาบานสวยเนื้อผ้าใส่สบาย
+▪️Size:  32-40/32
+( รอบเอว / ยาว ) | แบบสูง176cm.
+▪️ตำหนิ: 
+▪️ราคา: 260฿
+🌐 ค่าส่งเหมา 40฿
+🌀 สอบถามเพิ่มเติม DM (ส่งข้อความ)
+
+❗️โปรดอ่านก่อนสั่งซื้อ❗️
+ทุกตัวยังไม่ผ่านการซักเป็นสินค้ามือสองถ้าตำหนิจะแจ้งให้ อาจมีบางส่วนที่ทางร้านมองไม่เห็น ต้องขออภัยและขอคนเข้าใจ💙 **เอฟแล้วงดยกเลิก ⚠️CF NO CC⚠️ 
+
+📍วิธีการสั่งซื้อ 📍
+➡️ ให้สิทธิ์คนคอมเมนท์ก่อนคอมเมนท์อะไรก็ได้ใต้โพสต์ เช่น F , CF ( ทางร้านจะทักกลับไป ) หรือ สั่งซื้อตัวที่ต้องการในแชท
+_______________________________
+SAPAPSUPAP.STORE
+สภาพสุภาพ.สโตร์`,
+      timestamp: "2026-12-09T13:36:00.000Z",
+      comments: [],
+      isSimulated: false,
+    },
+    {
+      id: "Dguv-SYnzO4",
+      shortcode: "Dguv-SYnzO4",
+      permalink: "https://www.instagram.com/sapapsupap.store/p/Dguv-SYnzO4/",
+      mediaUrl: "/products/real/L238-35.jpg",
+      visualColorHint: { color: "น้ำตาล", colorHex: "#7B6B5C" },
+      caption: `L238.35 poly65% rayon35% กางเกงขาบานลายสก๊อตสวยเนื้อผ้าใส่สบาย
+▪️Size:  28-36/33
+( รอบเอว / ยาว ) | แบบสูง176cm.
+▪️ตำหนิ: 
+▪️ราคา: 250฿
+🌐 ค่าส่งเหมา 40฿
+🌀 สอบถามเพิ่มเติม DM (ส่งข้อความ)
+
+❗️โปรดอ่านก่อนสั่งซื้อ❗️
+ทุกตัวยังไม่ผ่านการซักเป็นสินค้ามือสองถ้าตำหนิจะแจ้งให้ อาจมีบางส่วนที่ทางร้านมองไม่เห็น ต้องขออภัยและขอคนเข้าใจ💙 **เอฟแล้วงดยกเลิก ⚠️CF NO CC⚠️ 
+
+📍วิธีการสั่งซื้อ 📍
+➡️ ให้สิทธิ์คนคอมเมนท์ก่อนคอมเมนท์อะไรก็ได้ใต้โพสต์ เช่น F , CF ( ทางร้านจะทักกลับไป ) หรือ สั่งซื้อตัวที่ต้องการในแชท
+_______________________________
+SAPAPSUPAP.STORE
+สภาพสุภาพ.สโตร์`,
+      timestamp: "2026-12-09T13:35:00.000Z",
+      comments: [],
+      isSimulated: false,
+    },
+    // Real non-product notice posts from @sapapsupap.store (auto-filtered out by AI!)
+    {
+      id: "Dd8G15zH_bi",
+      shortcode: "Dd8G15zH_bi",
+      permalink: "https://www.instagram.com/sapapsupap.store/p/Dd8G15zH_bi/",
+      mediaUrl: "/logo.jpg",
+      caption: `จัดส่งให้แล้วครับ📮
+
+เช็คเลขแทรคได้ที่ LINE OPENCHAT
+ส่งไปในทางแชทเรียบร้อยครับ
+
+🛋 รีวิวแล้วแท็กทางร้านรับสิทธิ ‘ส่งฟรี’ ในครั้งถัดไป
+📍 ไม่ได้รับพัสดุภายใน 6 วันกรุณาติดต่อกลับ 📍
+🤎ขอบคุณที่อุดหนุนกันนะครับ
+
+SAPAPSUPAP.STORE
+สภาพสุภาพ.สโตร์`,
+      timestamp: "2026-09-30T10:00:00.000Z",
+      comments: [],
+      isSimulated: false,
+    },
+    {
+      id: "DguyZOFhqe9",
+      shortcode: "DguyZOFhqe9",
+      permalink: "https://www.instagram.com/sapapsupap.store/p/DguyZOFhqe9/",
+      mediaUrl: "/logo.jpg",
+      caption: `L238 ลงครบแล้ว แวะมาดูกันได้เลยย🙌🏼
+🌐 ค่าส่งเหมา 40฿
+🌀 สอบถามเพิ่มเติม DM (ส่งข้อความ)
+
+❗️โปรดอ่านก่อนสั่งซื้อ❗️
+ทุกตัวยังไม่ผ่านการซักเป็นสินค้ามือสองถ้าตำหนิจะแจ้งให้ อาจมีบางส่วนที่ทางร้านมองไม่เห็น ต้องขออภัยและขอคนเข้าใจ💙 **เอฟแล้วงดยกเลิก ⚠️CF NO CC⚠️`,
+      timestamp: "2026-12-09T13:50:00.000Z",
+      comments: [],
+      isSimulated: false,
     },
   ];
 }
 
+// Optional test queue in /admin for testing new LOT 239 shirt drops
 export function createPendingIgDrops(): RawIgPost[] {
   return [
     {
-      id: "ig_drop_2001",
-      shortcode: "DG9NewDrop01",
+      id: "ig_drop_L239_01",
+      shortcode: "L239Test01",
       permalink: `https://www.instagram.com/${IG_USERNAME}/`,
-      mediaUrl: "/products/burgundy-sweatshirt.jpg",
-      caption: `Heavyweight Vintage Crewneck Sweatshirt สเวตเตอร์แขนยาว สีแดงเบอร์กันดี 🍷
-ผ้าคอตตอนสำลีหนาอุ่น ทรง Oversize วินเทจ ใส่เที่ยวห้องแอร์หรือหน้าหนาวสวยมาก Unisex
-Size XL | อก 48 ยาว 29
-ราคา 790.- พร้อมส่ง ทัก DM ได้เลยครับ`,
+      mediaUrl: "/products/oxford-blue-shirt.jpg",
+      visualColorHint: { color: "ฟ้า", colorHex: "#8BB3D6" },
+      caption: `L239.01 Oxford Oversize เสื้อเชิ้ตแขนยาวสีฟ้าอ่อน ผ้านุ่มใส่สบาย (ตัวอย่างทดสอบซิงก์)
+▪️Size: 48/30 ( อก / ยาว ) | แบบสูง176cm.
+▪️ตำหนิ: 
+▪️ราคา: 280฿
+🌐 ค่าส่งเหมา 40฿`,
       timestamp: new Date().toISOString(),
       comments: [],
       isSimulated: true,
     },
     {
-      id: "ig_drop_2002",
-      shortcode: "DG9NewDrop02",
+      id: "ig_drop_L239_02",
+      shortcode: "L239Test02",
       permalink: `https://www.instagram.com/${IG_USERNAME}/`,
-      mediaUrl: "/products/corduroy-messenger-bag.jpg",
-      caption: `Ribbed Corduroy Messenger Bag กระเป๋าเมสเซนเจอร์ผ้าลูกฟูก สีเบจทราย 🎒
-กระเป๋าสะพายข้างฝาปิด ผ้าลูกฟูกนุ่มสไตล์วินเทจญี่ปุ่น ใส่โน้ตบุ๊ก 14" / iPad / หนังสือไปเรียนได้ครบ
-ขนาด 36x28x11 cm (ใบใหญ่)
-ใส่ไปเรียน ใส่เที่ยว คาเฟ่ Unisex
-ราคา 620 บาท พร้อมส่ง`,
+      mediaUrl: "/products/brown-work-jacket.jpg",
+      visualColorHint: { color: "น้ำตาล", colorHex: "#7A5438" },
+      caption: `L239.02 Workwear Jacket เสื้อคลุมผ้าแคนวาสสีน้ำตาล วินเทจสวย (ตัวอย่างทดสอบซิงก์)
+▪️Size: 46/27 ( อก / ยาว ) | แบบสูง176cm.
+▪️ตำหนิ: 
+▪️ราคา: 390฿
+🌐 ค่าส่งเหมา 40฿`,
       timestamp: new Date().toISOString(),
       comments: [],
       isSimulated: true,
@@ -225,11 +391,20 @@ export function simpleHash(input: string): string {
 export function buildSeedDatabase(): StoreDatabase {
   const feed = createInitialSimulatedFeed();
   const nowIso = new Date().toISOString();
-  let codeCounter = 1;
+  let fallbackCounter = 1;
 
   const products: ProductRecord[] = feed.map((post) => {
-    const ai = classifyLocally(post.caption, post.comments, DEFAULT_CONFIG.igUsername, DEFAULT_CONFIG);
-    const code = ai.isProduct ? `SP-${String(codeCounter++).padStart(3, "0")}` : "NON-PROD";
+    const ai = classifyLocally(
+      post.caption,
+      post.comments,
+      DEFAULT_CONFIG.igUsername,
+      DEFAULT_CONFIG,
+      post.visualColorHint
+    );
+    const code = ai.isProduct
+      ? ai.codeHint || `SP-${String(fallbackCounter++).padStart(3, "0")}`
+      : "NON-PROD";
+
     return {
       id: `prod_${post.id}`,
       code,
@@ -256,6 +431,7 @@ export function buildSeedDatabase(): StoreDatabase {
       size: ai.size,
       measurements: ai.measurements,
       fitOrCapacity: ai.fitOrCapacity,
+      defectNote: ai.defectNote,
       styles: ai.styles,
       price: ai.price,
 
@@ -264,10 +440,13 @@ export function buildSeedDatabase(): StoreDatabase {
       statusEvidence: ai.statusEvidence,
       lockStatusFromIgSync: false,
       hiddenByAdmin: false,
-      featured: post.id === "ig_1001" || post.id === "ig_1003",
+      featured: post.id === "Dgux_scHyJw" || post.id === "Dguw77KHzbF",
       adminEdited: false,
     };
   });
+
+  const prodList = products.filter((p) => p.isProduct);
+  const nonProdList = products.filter((p) => !p.isProduct);
 
   return {
     config: DEFAULT_CONFIG,
@@ -276,20 +455,20 @@ export function buildSeedDatabase(): StoreDatabase {
     pendingIgDrops: createPendingIgDrops(),
     syncLogs: [
       {
-        id: "log_init",
-        timestamp: DEFAULT_CONFIG.lastSyncAt || nowIso,
+        id: "log_real_scan_L238",
+        timestamp: nowIso,
         mode: "demo-simulator",
         aiEngine: "local-ai",
         fetchedCount: feed.length,
-        newProductsCount: products.filter((p) => p.isProduct).length,
-        filteredOutNonProductCount: products.filter((p) => !p.isProduct).length,
-        statusUpdatedCount: products.filter((p) => p.isProduct && p.status !== "available").length,
-        summary: `ซิงก์เริ่มต้นสำเร็จ: พบ ${feed.length} โพสต์จาก @${DEFAULT_CONFIG.igUsername} · AI คัดเป็นสินค้า ${products.filter((p) => p.isProduct).length} รายการ (คัดโพสต์ประกาศ/รีวิวออก ${products.filter((p) => !p.isProduct).length} โพสต์)`,
+        newProductsCount: prodList.length,
+        filteredOutNonProductCount: nonProdList.length,
+        statusUpdatedCount: prodList.filter((p) => p.status === "sold").length,
+        summary: `นำเข้าข้อมูลจริงจาก @sapapsupap.store (LOT 238): พบสินค้าจริง ${prodList.length} รายการ (กระเป๋า 6 · กางเกง 5) · SOLD 4 รายการ · AI คัดประกาศออก ${nonProdList.length} โพสต์`,
         details: [
-          "ตรวจพบสินค้าเสื้อ 5 รายการ และกระเป๋า 3 รายการ",
-          "ดึงสถานะ ❌ SOLD OUT จากแคปชัน IG อัตโนมัติ 1 รายการ (SP-008)",
-          "ดึงสถานะ ⏳ ติดจอง จากคอมเมนต์ของร้าน @sapapsupap.store อัตโนมัติ 1 รายการ (SP-007)",
-          "AI คัดกรองโพสต์ประกาศรอบส่งของและโพสต์รีวิวออก 2 โพสต์ ไม่นำไปแสดงหน้าร้าน",
+          "ดึงรูปจริง แคปชันจริง และลิงก์โพสต์จริง (/p/...) จาก @sapapsupap.store LOT 238",
+          "ตรวจจับ ▪️ราคา❌SOLD❌ จากแคปชันจริงอัตโนมัติ 4 รายการ (L238.41, L238.40, L238.38, L238.37)",
+          "ดึงข้อมูลตำหนิจากแคปชันจริง (L238.41 ตามรูป, L238.40 ขาดด้านใน)",
+          "AI คัดกรองโพสต์ 'จัดส่งให้แล้วครับ📮' และ 'L238 ลงครบแล้ว' ออกอัตโนมัติ",
         ],
       },
     ],

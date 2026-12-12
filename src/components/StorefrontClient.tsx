@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Check,
   Instagram,
+  MapPin,
   MessageCircle,
   RotateCcw,
   Search,
@@ -11,14 +12,16 @@ import {
   ShoppingBag,
   SlidersHorizontal,
   Sparkles,
+  Truck,
   X,
 } from "lucide-react";
 import {
   BAG_CATEGORIES,
   BAG_SIZES,
+  CLOTHING_SIZES,
   COLOR_PALETTE,
+  PANTS_CATEGORIES,
   SHIRT_CATEGORIES,
-  SHIRT_SIZES,
   STATUS_LABELS,
   STATUS_SOURCE_LABELS,
 } from "@/lib/constants";
@@ -73,24 +76,25 @@ export function StorefrontClient({
     return () => window.removeEventListener("focus", onFocus);
   }, [refreshStore]);
 
-  // Visible storefront items = AI confirmed isProduct && not hidden by admin
   const visibleCatalog = useMemo(
     () => products.filter((p) => p.isProduct && !p.hiddenByAdmin),
     [products]
   );
 
-  // Dynamic dropdown options computed cleanly from actual catalog + defaults
   const availableCategories = useMemo(() => {
     if (groupFilter === "shirt") return [...SHIRT_CATEGORIES];
+    if (groupFilter === "pants") return [...PANTS_CATEGORIES];
     if (groupFilter === "bag") return [...BAG_CATEGORIES];
     const fromData = Array.from(new Set(visibleCatalog.map((p) => p.category)));
-    return fromData.length > 0 ? fromData : [...SHIRT_CATEGORIES, ...BAG_CATEGORIES];
+    return fromData.length > 0
+      ? fromData
+      : [...SHIRT_CATEGORIES, ...PANTS_CATEGORIES, ...BAG_CATEGORIES];
   }, [groupFilter, visibleCatalog]);
 
   const availableSizes = useMemo(() => {
-    if (groupFilter === "shirt") return [...SHIRT_SIZES];
     if (groupFilter === "bag") return [...BAG_SIZES];
-    return [...SHIRT_SIZES, ...BAG_SIZES];
+    if (groupFilter === "shirt" || groupFilter === "pants") return [...CLOTHING_SIZES];
+    return [...CLOTHING_SIZES, ...BAG_SIZES];
   }, [groupFilter]);
 
   const availableColors = useMemo(() => {
@@ -141,10 +145,10 @@ export function StorefrontClient({
 
   const stats = useMemo(() => {
     const shirts = visibleCatalog.filter((p) => p.group === "shirt").length;
+    const pants = visibleCatalog.filter((p) => p.group === "pants").length;
     const bags = visibleCatalog.filter((p) => p.group === "bag").length;
     const available = visibleCatalog.filter((p) => p.status === "available").length;
-    const sold = visibleCatalog.filter((p) => p.status === "sold").length;
-    return { total: visibleCatalog.length, shirts, bags, available, sold };
+    return { total: visibleCatalog.length, shirts, pants, bags, available };
   }, [visibleCatalog]);
 
   const hasActiveFilters =
@@ -174,9 +178,9 @@ export function StorefrontClient({
 
   const handleDirectIgOrder = async (e: React.MouseEvent, product: ProductRecord) => {
     e.stopPropagation();
-    const msg = `สวัสดีครับ สนใจสินค้า [${product.code}] ${product.title} (${product.category} · สี${product.color} · ไซส์ ${product.size}${
+    const msg = `สวัสดีครับ สนใจ [${product.code}] ${product.title} (${product.measurements}${
       product.price ? ` · ฿${product.price.toLocaleString()}` : ""
-    }) ยังว่างอยู่ไหมครับ?`;
+    }) ยังว่างอยู่ไหมครับ? ${product.igPermalink}`;
     try {
       await navigator.clipboard.writeText(msg);
       showToast(`คัดลอกรหัส [${product.code}] แล้ว! กดวางในแชท @${product.igUsername} ได้เลย`);
@@ -188,12 +192,8 @@ export function StorefrontClient({
 
   return (
     <div className="min-h-screen bg-[#FAF8F4]">
-      <Navbar
-        igUsername={config.igUsername}
-        lastSyncAt={config.lastSyncAt}
-      />
+      <Navbar igUsername={config.igUsername} lastSyncAt={config.lastSyncAt} />
 
-      {/* Toast Notification */}
       {toast && (
         <div className="fixed right-4 bottom-5 z-50 flex max-w-md items-center gap-2.5 rounded-2xl bg-[#181715] px-4 py-3 text-xs font-medium text-white shadow-xl sm:text-sm">
           <Check className="h-4 w-4 shrink-0 text-emerald-400" />
@@ -202,7 +202,7 @@ export function StorefrontClient({
       )}
 
       <main className="mx-auto max-w-7xl px-4 pt-6 pb-20 sm:px-6 lg:px-8">
-        {/* Compact Editorial Hero */}
+        {/* Editorial Hero with Real Store Logo & Info */}
         <section className="rounded-3xl border border-[#E6E0D5] bg-gradient-to-br from-white via-[#FCFBF8] to-[#F3EFE6] p-5 shadow-2xs sm:p-8">
           <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
             <div className="flex max-w-2xl items-start gap-4 sm:gap-5">
@@ -214,54 +214,68 @@ export function StorefrontClient({
               <div>
                 <div className="inline-flex items-center gap-1.5 rounded-full border border-[#E2DCD1] bg-white px-3 py-1 text-xs font-semibold text-stone-700">
                   <Sparkles className="h-3.5 w-3.5 text-amber-600" />
-                  <span>AI คัดกรองสี · ไซส์ · ประเภทเสื้อและกระเป๋าอัตโนมัติจาก IG</span>
+                  <span>LOT 238 ล่าสุดจาก @{config.igUsername} · กรองสี ไซส์ และตัวว่างได้เลย</span>
                 </div>
                 <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-[#181715] sm:text-4xl">
-                  เลือกเสื้อและกระเป๋าที่ใช่ แล้วกดทักสั่งทาง{" "}
+                  เลือกดูสินค้าที่ชอบ แล้วกดสั่งผ่าน{" "}
                   <span className="bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] bg-clip-text text-transparent">
                     Instagram
                   </span>{" "}
-                  ได้เลย
+                  ได้ทันที
                 </h1>
-                <p className="mt-2 text-sm leading-relaxed text-stone-600 sm:text-base">
-                  ดึงสินค้าตรงจาก{" "}
-                  <a
-                    href={`https://www.instagram.com/${config.igUsername}/`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="font-semibold text-[#181715] underline decoration-stone-300 underline-offset-4 hover:decoration-[#181715]"
-                  >
-                    @{config.igUsername}
-                  </a>{" "}
-                  แยกเสื้อและกระเป๋า กรองสี ไซส์ และสไตล์ได้ทันที พร้อมซิงก์สถานะ{" "}
-                  <span className="font-semibold text-[#181715]">ขายแล้ว (SOLD)</span> จากไอจีอัตโนมัติ
-                </p>
+                <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-stone-600 sm:text-sm">
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin className="h-3.5 w-3.5 text-[#233754]" />
+                    {config.storeLocation || "PRARAM9 Soi43 BKK TH"}
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Truck className="h-3.5 w-3.5 text-[#233754]" />
+                    {config.shippingNote || "ส่งเอกชน +40฿ (ไม่จำกัดชิ้น · ฝากถุงได้)"}
+                  </span>
+                </div>
               </div>
             </div>
 
             {/* Live Catalog Summary Pills */}
             <div className="flex flex-wrap items-center gap-2.5">
-              <div className="rounded-2xl border border-[#E6E0D5] bg-white px-5 py-2.5 text-center">
-                <p className="font-display text-lg font-extrabold text-[#181715]">{stats.shirts}</p>
-                <p className="text-[11px] font-medium text-stone-500">เสื้อ</p>
+              {stats.shirts > 0 && (
+                <div className="rounded-2xl border border-[#E6E0D5] bg-white px-4 py-2.5 text-center">
+                  <p className="font-display text-lg font-extrabold text-[#181715]">
+                    {stats.shirts}
+                  </p>
+                  <p className="text-[11px] font-medium text-stone-500">เสื้อ</p>
+                </div>
+              )}
+              <div className="rounded-2xl border border-[#E6E0D5] bg-white px-4 py-2.5 text-center">
+                <p className="font-display text-lg font-extrabold text-[#181715]">{stats.pants}</p>
+                <p className="text-[11px] font-medium text-stone-500">กางเกง</p>
               </div>
-              <div className="rounded-2xl border border-[#E6E0D5] bg-white px-5 py-2.5 text-center">
+              <div className="rounded-2xl border border-[#E6E0D5] bg-white px-4 py-2.5 text-center">
                 <p className="font-display text-lg font-extrabold text-[#181715]">{stats.bags}</p>
                 <p className="text-[11px] font-medium text-stone-500">กระเป๋า</p>
               </div>
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 px-5 py-2.5 text-center">
-                <p className="font-display text-lg font-extrabold text-emerald-800">
-                  {stats.available}
+              <button
+                type="button"
+                onClick={() =>
+                  setStatusFilter(statusFilter === "available" ? "all" : "available")
+                }
+                className={`rounded-2xl border px-4 py-2.5 text-center transition ${
+                  statusFilter === "available"
+                    ? "border-emerald-600 bg-emerald-600 text-white shadow-xs"
+                    : "border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:border-emerald-400"
+                }`}
+              >
+                <p className="font-display text-lg font-extrabold">{stats.available}</p>
+                <p className="text-[11px] font-medium">
+                  {statusFilter === "available" ? "กำลังดูตัวว่าง ✓" : "ดูเฉพาะตัวว่าง"}
                 </p>
-                <p className="text-[11px] font-medium text-emerald-700">พร้อมส่ง</p>
-              </div>
+              </button>
             </div>
           </div>
         </section>
 
         {/* Smart Filter Bar */}
         <section className="mt-6 rounded-3xl border border-[#E6E0D5] bg-white p-4 shadow-2xs sm:p-5">
-          {/* Top Row: Group Tabs + Search + Sort */}
           <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
             <div className="flex flex-wrap items-center gap-2">
               <button
@@ -289,6 +303,17 @@ export function StorefrontClient({
               </button>
               <button
                 type="button"
+                onClick={() => handleGroupChange("pants")}
+                className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition sm:text-sm ${
+                  groupFilter === "pants"
+                    ? "bg-[#181715] text-white shadow-xs"
+                    : "bg-[#F4F1EB] text-stone-700 hover:bg-[#EAE4D9]"
+                }`}
+              >
+                <span>กางเกง ({stats.pants})</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => handleGroupChange("bag")}
                 className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition sm:text-sm ${
                   groupFilter === "bag"
@@ -308,7 +333,7 @@ export function StorefrontClient({
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="ค้นหารุ่น, อก 44, โท้ท, วินเทจ..."
+                  placeholder="ค้นหารหัส L238, ขาบาน, ย่าม, โท้ท..."
                   className="w-full rounded-2xl border border-[#E2DCD1] bg-[#FAF8F4] py-2 pr-3 pl-9 text-sm text-[#181715] placeholder:text-stone-400 focus:border-[#181715] focus:bg-white focus:outline-none"
                 />
               </div>
@@ -328,10 +353,9 @@ export function StorefrontClient({
 
           {/* Dropdown Filters Row */}
           <div className="mt-4 grid grid-cols-2 gap-2.5 border-t border-[#EFECE5] pt-4 sm:grid-cols-3 lg:grid-cols-5">
-            {/* 1. Category Dropdown */}
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-stone-500">
-                ประเภท (เสื้อ / กระเป๋า)
+                ประเภทสินค้า
               </label>
               <select
                 value={categoryFilter}
@@ -347,10 +371,9 @@ export function StorefrontClient({
               </select>
             </div>
 
-            {/* 2. Color Dropdown */}
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-stone-500">
-                สี (Color)
+                โทนสี (Color)
               </label>
               <select
                 value={colorFilter}
@@ -366,7 +389,6 @@ export function StorefrontClient({
               </select>
             </div>
 
-            {/* 3. Size Dropdown */}
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-stone-500">
                 {groupFilter === "bag" ? "ขนาดกระเป๋า" : "ไซส์ / ขนาด"}
@@ -385,7 +407,6 @@ export function StorefrontClient({
               </select>
             </div>
 
-            {/* 4. Style / Occasion Dropdown */}
             <div>
               <label className="mb-1 block text-[11px] font-semibold text-stone-500">
                 สไตล์ / ใส่แบบไหน
@@ -404,10 +425,9 @@ export function StorefrontClient({
               </select>
             </div>
 
-            {/* 5. Status Dropdown */}
             <div className="col-span-2 sm:col-span-1">
               <label className="mb-1 block text-[11px] font-semibold text-stone-500">
-                สถานะสินค้า (จาก IG)
+                สถานะ (ว่าง / ขายแล้ว)
               </label>
               <select
                 value={statusFilter}
@@ -415,14 +435,14 @@ export function StorefrontClient({
                 className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-3 py-2 text-sm font-medium text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none"
               >
                 <option value="all">ทั้งหมด (รวมขายแล้ว)</option>
-                <option value="available">พร้อมส่งเท่านั้น</option>
+                <option value="available">ตัวว่างพร้อมส่งเท่านั้น</option>
                 <option value="reserved">ติดจอง</option>
                 <option value="sold">ขายแล้ว (SOLD)</option>
               </select>
             </div>
           </div>
 
-          {/* Quick Color Swatch Strip + Active Filter Reset */}
+          {/* Quick Color Swatch Strip */}
           <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 pt-1">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-medium text-stone-500">
@@ -477,7 +497,7 @@ export function StorefrontClient({
               ไม่พบสินค้าที่ตรงกับตัวกรองที่เลือก
             </p>
             <p className="mt-1 text-sm text-stone-500">
-              ลองเปลี่ยนสี ไซส์ หรือกดล้างตัวกรองเพื่อดูเสื้อและกระเป๋าทั้งหมดในร้าน
+              ลองเปลี่ยนหมวด สี ไซส์ หรือกดล้างตัวกรองเพื่อดูสินค้าทั้งหมดใน LOT ล่าสุด
             </p>
             <button
               type="button"
@@ -499,8 +519,8 @@ export function StorefrontClient({
                   onClick={() => setSelectedProduct(product)}
                   className="group flex cursor-pointer flex-col overflow-hidden rounded-3xl border border-[#E6E0D5] bg-white shadow-2xs transition-all duration-200 hover:-translate-y-0.5 hover:border-[#C9BFAF] hover:shadow-md"
                 >
-                  {/* Image container */}
-                  <div className="relative aspect-square overflow-hidden bg-[#F4F1EB]">
+                  {/* 3:4 Portrait Image matching real @sapapsupap.store photography */}
+                  <div className="relative aspect-[3/4] overflow-hidden bg-[#D9D9D9]">
                     <img
                       src={product.imageUrl}
                       alt={product.title}
@@ -509,7 +529,6 @@ export function StorefrontClient({
                       }`}
                     />
 
-                    {/* Top badges */}
                     <div className="absolute top-3 right-3 left-3 flex items-center justify-between gap-2">
                       <span
                         className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold shadow-xs ${statusMeta.badgeClass}`}
@@ -517,12 +536,11 @@ export function StorefrontClient({
                         <span className={`h-1.5 w-1.5 rounded-full ${statusMeta.dotClass}`} />
                         {statusMeta.label}
                       </span>
-                      <span className="rounded-full bg-white/90 px-2.5 py-1 text-[11px] font-bold text-stone-700 backdrop-blur-xs">
+                      <span className="rounded-full bg-white/95 px-2.5 py-1 font-display text-[11px] font-extrabold text-[#233754] shadow-xs backdrop-blur-xs">
                         {product.code}
                       </span>
                     </div>
 
-                    {/* Sold overlay pill */}
                     {isSold && (
                       <div className="absolute inset-0 flex items-center justify-center bg-black/20">
                         <div className="rounded-2xl bg-[#181715]/88 px-4 py-2 text-center text-white backdrop-blur-xs">
@@ -536,9 +554,8 @@ export function StorefrontClient({
                       </div>
                     )}
 
-                    {/* Bottom-left group chip */}
                     <div className="absolute bottom-3 left-3">
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[#181715]/75 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-xs">
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[#181715]/78 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-xs">
                         {product.group === "bag" ? (
                           <ShoppingBag className="h-3 w-3" />
                         ) : (
@@ -571,7 +588,12 @@ export function StorefrontClient({
 
                       <p className="mt-1 text-xs text-stone-500">{product.measurements}</p>
 
-                      {/* Style chips */}
+                      {product.defectNote && (
+                        <p className="mt-1 text-[11px] font-medium text-amber-700">
+                          • ตำหนิ: {product.defectNote}
+                        </p>
+                      )}
+
                       <div className="mt-2.5 flex flex-wrap gap-1">
                         {product.styles.slice(0, 3).map((st) => (
                           <span
@@ -584,18 +606,28 @@ export function StorefrontClient({
                       </div>
                     </div>
 
-                    {/* Footer: Price + IG DM CTA */}
                     <div className="mt-4 flex items-center justify-between gap-2 border-t border-[#F1EDE5] pt-3">
                       <div>
                         <p className="font-display text-lg font-extrabold text-[#181715]">
-                          {product.price ? `฿${product.price.toLocaleString()}` : "DM ถามราคา"}
+                          {isSold
+                            ? "SOLD"
+                            : product.price
+                            ? `฿${product.price.toLocaleString()}`
+                            : "DM ถามราคา"}
                         </p>
                       </div>
 
                       {isSold ? (
-                        <span className="inline-flex items-center gap-1 rounded-xl bg-stone-100 px-3 py-2 text-xs font-semibold text-stone-500">
-                          ดูรายละเอียด
-                        </span>
+                        <a
+                          href={product.igPermalink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          onClick={(e) => e.stopPropagation()}
+                          className="inline-flex items-center gap-1 rounded-xl bg-stone-100 px-3 py-2 text-xs font-semibold text-stone-600 hover:bg-stone-200"
+                        >
+                          <Instagram className="h-3.5 w-3.5" />
+                          <span>ดูโพสต์ IG</span>
+                        </a>
                       ) : (
                         <button
                           type="button"
@@ -614,7 +646,7 @@ export function StorefrontClient({
           </section>
         )}
 
-        {/* Footer Info Banner */}
+        {/* Clean Customer-Only Footer */}
         <footer className="mt-14 rounded-3xl border border-[#E6E0D5] bg-white p-6 text-center sm:text-left">
           <div className="flex flex-col items-center justify-between gap-4 sm:flex-row">
             <div className="flex items-center gap-3">
@@ -628,7 +660,8 @@ export function StorefrontClient({
                   สภาพสุภาพ สโตร์ · SAPAPSUPAP.STORE
                 </p>
                 <p className="mt-0.5 text-xs text-stone-500">
-                  เสื้อผ้าและกระเป๋าคัดสรร · อัปเดตสินค้าและสถานะตรงจาก Instagram @{config.igUsername}
+                  📍 {config.storeLocation || "PRARAM9 Soi43 BKK TH"} ·{" "}
+                  {config.shippingNote || "ส่งเอกชน +40฿ (ไม่จำกัดชิ้น · ฝากถุงได้)"}
                 </p>
               </div>
             </div>

@@ -1,4 +1,4 @@
-export type ProductGroup = "shirt" | "bag" | "other";
+export type ProductGroup = "shirt" | "pants" | "bag" | "other";
 
 export type StockStatus = "available" | "reserved" | "sold";
 
@@ -24,6 +24,7 @@ export interface RawIgPost {
   timestamp: string;
   comments: IgComment[];
   isSimulated?: boolean;
+  visualColorHint?: { color: string; colorHex: string };
 }
 
 export interface AiClassificationResult {
@@ -31,6 +32,7 @@ export interface AiClassificationResult {
   confidence: number;
   reason: string;
   provider: "gemini" | "local-ai";
+  codeHint?: string;
   title: string;
   group: ProductGroup;
   category: string;
@@ -39,6 +41,7 @@ export interface AiClassificationResult {
   size: string;
   measurements: string;
   fitOrCapacity: string;
+  defectNote?: string;
   styles: string[];
   price: number | null;
   status: StockStatus;
@@ -72,6 +75,7 @@ export interface ProductRecord {
   size: string;
   measurements: string;
   fitOrCapacity: string;
+  defectNote?: string;
   styles: string[];
   price: number | null;
 
@@ -101,6 +105,8 @@ export interface StoreConfig {
   igUsername: string;
   storeName: string;
   tagline: string;
+  storeLocation: string;
+  shippingNote: string;
   autoSyncIntervalMinutes: number;
   hideSoldByDefault: boolean;
   syncSoldFromCaption: boolean;

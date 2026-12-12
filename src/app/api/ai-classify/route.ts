@@ -67,7 +67,8 @@ export async function POST(req: Request) {
     })
     .filter((n) => n > 0);
   const nextCode = ai.isProduct
-    ? `SP-${String((numbers.length ? Math.max(...numbers) : 0) + 1).padStart(3, "0")}`
+    ? ai.codeHint ||
+      `SP-${String((numbers.length ? Math.max(...numbers) : 0) + 1).padStart(3, "0")}`
     : "NON-PROD";
 
   const record: ProductRecord = {
@@ -96,6 +97,7 @@ export async function POST(req: Request) {
     size: ai.size,
     measurements: ai.measurements,
     fitOrCapacity: ai.fitOrCapacity,
+    defectNote: ai.defectNote,
     styles: ai.styles,
     price: ai.price,
 

@@ -152,10 +152,13 @@ export async function runInstagramSync(options?: {
         comments: post.comments,
         igUsername: db.config.igUsername,
         config: db.config,
+        visualColorHint: post.visualColorHint,
       });
       if (ai.provider === "gemini") usedEngine = "gemini";
 
-      const code = ai.isProduct ? nextProductCode(db.products) : "NON-PROD";
+      const code = ai.isProduct
+        ? ai.codeHint || nextProductCode(db.products)
+        : "NON-PROD";
       const record: ProductRecord = {
         id: `prod_${post.id}`,
         code,
@@ -182,6 +185,7 @@ export async function runInstagramSync(options?: {
         size: ai.size,
         measurements: ai.measurements,
         fitOrCapacity: ai.fitOrCapacity,
+        defectNote: ai.defectNote,
         styles: ai.styles,
         price: ai.price,
 

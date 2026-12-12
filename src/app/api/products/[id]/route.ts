@@ -18,7 +18,12 @@ export async function PATCH(
   }
 
   if (typeof body.title === "string") product.title = body.title.trim() || product.title;
-  if (body.group === "shirt" || body.group === "bag" || body.group === "other") {
+  if (
+    body.group === "shirt" ||
+    body.group === "pants" ||
+    body.group === "bag" ||
+    body.group === "other"
+  ) {
     product.group = body.group;
   }
   if (typeof body.category === "string") product.category = body.category;
@@ -30,6 +35,9 @@ export async function PATCH(
   if (typeof body.size === "string") product.size = body.size;
   if (typeof body.measurements === "string") product.measurements = body.measurements;
   if (typeof body.fitOrCapacity === "string") product.fitOrCapacity = body.fitOrCapacity;
+  if (typeof body.defectNote === "string") {
+    product.defectNote = body.defectNote.trim() || undefined;
+  }
   if (Array.isArray(body.styles)) {
     product.styles = body.styles.filter((s: unknown) => typeof s === "string");
   }

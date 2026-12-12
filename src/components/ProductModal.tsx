@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import {
+  AlertTriangle,
   Check,
   Copy,
   ExternalLink,
@@ -15,7 +16,7 @@ import {
   Tag,
   X,
 } from "lucide-react";
-import { STATUS_LABELS, STATUS_SOURCE_LABELS } from "@/lib/constants";
+import { GROUP_LABELS, STATUS_LABELS, STATUS_SOURCE_LABELS } from "@/lib/constants";
 import type { ProductRecord } from "@/lib/types";
 
 interface ProductModalProps {
@@ -31,9 +32,9 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
 
   const statusMeta = STATUS_LABELS[product.status];
   const dmUrl = `https://ig.me/m/${product.igUsername}`;
-  const orderMessage = `สวัสดีครับ สนใจสินค้า [${product.code}] ${product.title} (${product.category} · สี${product.color} · ไซส์ ${product.size}${
+  const orderMessage = `สวัสดีครับ สนใจ [${product.code}] ${product.title} (${product.measurements}${
     product.price ? ` · ฿${product.price.toLocaleString()}` : ""
-  }) ยังว่างอยู่ไหมครับ?`;
+  }) ยังว่างอยู่ไหมครับ? ${product.igPermalink}`;
 
   const handleCopyMessage = async () => {
     try {
@@ -41,7 +42,6 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2600);
     } catch {
-      // Fallback if clipboard unavailable
       setCopied(true);
       setTimeout(() => setCopied(false), 2600);
     }
@@ -71,11 +71,11 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
         </button>
 
         {/* Left: Product Image */}
-        <div className="relative flex items-center justify-center bg-[#F4F1EB] md:col-span-6">
+        <div className="relative flex items-center justify-center bg-[#D9D9D9] md:col-span-6">
           <img
             src={product.imageUrl}
             alt={product.title}
-            className={`aspect-square w-full object-cover md:h-full ${
+            className={`aspect-[3/4] w-full object-cover md:h-full ${
               product.status === "sold" ? "opacity-75 grayscale-[25%]" : ""
             }`}
           />
@@ -87,7 +87,7 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
               <span className={`h-2 w-2 rounded-full ${statusMeta.dotClass}`} />
               {statusMeta.label}
             </span>
-            <span className="rounded-full bg-white/90 px-2.5 py-1 text-xs font-bold text-stone-700 shadow-xs backdrop-blur-xs">
+            <span className="rounded-full bg-white/95 px-2.5 py-1 font-display text-xs font-extrabold text-[#233754] shadow-xs backdrop-blur-xs">
               {product.code}
             </span>
           </div>
@@ -107,7 +107,6 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
         {/* Right: Structured Details & Order Box */}
         <div className="flex flex-col justify-between p-5 sm:p-7 md:col-span-6 md:max-h-[92vh] md:overflow-y-auto">
           <div>
-            {/* Category & AI badge */}
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="inline-flex items-center gap-1 rounded-full bg-stone-200/80 px-2.5 py-1 font-semibold text-stone-700">
                 {product.group === "bag" ? (
@@ -115,11 +114,11 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
                 ) : (
                   <Shirt className="h-3 w-3" />
                 )}
-                {product.category}
+                {GROUP_LABELS[product.group]} · {product.category}
               </span>
               <span className="inline-flex items-center gap-1 rounded-full bg-amber-100/80 px-2.5 py-1 font-medium text-amber-900">
                 <Sparkles className="h-3 w-3" />
-                AI คัดกรอง ({product.aiConfidence}%)
+                AI จัดหมวด ({product.aiConfidence}%)
               </span>
             </div>
 
@@ -129,16 +128,30 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
 
             <div className="mt-2 flex items-baseline gap-3">
               <span className="font-display text-2xl font-extrabold text-[#181715]">
-                {product.price ? `฿${product.price.toLocaleString()}` : "สอบถามราคาทาง DM"}
+                {product.status === "sold"
+                  ? "SOLD OUT"
+                  : product.price
+                  ? `฿${product.price.toLocaleString()}`
+                  : "สอบถามราคาทาง DM"}
               </span>
               <span className="text-xs text-stone-500">
-                ซิงก์จาก @{product.igUsername}
+                ค่าส่งเหมา 40฿ (ไม่จำกัดชิ้น)
               </span>
             </div>
 
+            {/* Defect Note from IG caption */}
+            {product.defectNote && (
+              <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+                <div>
+                  <span className="font-bold">แจ้งตำหนิจากร้าน:</span> {product.defectNote}
+                </div>
+              </div>
+            )}
+
             {/* Status evidence banner if sold/reserved */}
             {product.statusEvidence && (
-              <div className="mt-3 flex items-start gap-2 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs text-stone-700">
+              <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs text-stone-700">
                 {product.lockStatusFromIgSync ? (
                   <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
                 ) : (
@@ -156,19 +169,19 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
             {/* Structured attributes grid */}
             <div className="mt-4 grid grid-cols-2 gap-2.5">
               <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3">
-                <p className="text-[11px] font-medium text-stone-500">สีสินค้า</p>
+                <p className="text-[11px] font-medium text-stone-500">โทนสี</p>
                 <div className="mt-1 flex items-center gap-2">
                   <span
                     className="h-4 w-4 rounded-full border border-stone-300 shadow-2xs"
                     style={{ backgroundColor: product.colorHex }}
                   />
-                  <span className="text-sm font-semibold text-[#181715]">{product.color}</span>
+                  <span className="text-sm font-semibold text-[#181715]">สี{product.color}</span>
                 </div>
               </div>
 
               <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3">
                 <p className="text-[11px] font-medium text-stone-500">
-                  {product.group === "bag" ? "ขนาดกระเป๋า" : "ไซส์เสื้อ"}
+                  {product.group === "bag" ? "ขนาดกระเป๋า" : "ไซส์"}
                 </p>
                 <p className="mt-1 text-sm font-semibold text-[#181715]">{product.size}</p>
               </div>
@@ -176,7 +189,13 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
               <div className="col-span-2 rounded-2xl border border-[#E6E0D5] bg-white p-3">
                 <div className="flex items-center gap-1.5 text-[11px] font-medium text-stone-500">
                   <Ruler className="h-3.5 w-3.5" />
-                  <span>{product.group === "bag" ? "มิติและความจุ" : "สัดส่วนและทรงเสื้อ"}</span>
+                  <span>
+                    {product.group === "bag"
+                      ? "ขนาดกระเป๋า / ความยาวสาย"
+                      : product.group === "pants"
+                      ? "รอบเอว / ความยาว"
+                      : "สัดส่วนและทรงเสื้อ"}
+                  </span>
                 </div>
                 <p className="mt-1 text-sm font-semibold text-[#181715]">
                   {product.measurements}
@@ -185,7 +204,6 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
               </div>
             </div>
 
-            {/* Style tags */}
             {product.styles.length > 0 && (
               <div className="mt-4">
                 <div className="flex items-center gap-1.5 text-xs font-medium text-stone-500">
@@ -205,14 +223,14 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
               </div>
             )}
 
-            {/* Toggle raw IG caption & owner comments */}
+            {/* Toggle raw IG caption */}
             <div className="mt-4">
               <button
                 type="button"
                 onClick={() => setShowRawCaption((v) => !v)}
                 className="text-xs font-semibold text-stone-600 underline decoration-stone-300 underline-offset-4 hover:text-[#181715]"
               >
-                {showRawCaption ? "ซ่อนแคปชันต้นฉบับจาก IG" : "ดูแคปชันและคอมเมนต์ต้นฉบับจาก IG"}
+                {showRawCaption ? "ซ่อนแคปชันต้นฉบับจาก IG" : "ดูแคปชันต้นฉบับจาก IG"}
               </button>
               {showRawCaption && (
                 <div className="mt-2 rounded-2xl border border-[#E6E0D5] bg-white p-3 text-xs leading-relaxed text-stone-700">
@@ -260,7 +278,9 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
                   )}
                 </button>
               </div>
-              <p className="mt-1.5 text-xs leading-relaxed text-stone-700">{orderMessage}</p>
+              <p className="mt-1.5 break-all text-xs leading-relaxed text-stone-700">
+                {orderMessage}
+              </p>
             </div>
 
             <div className="mt-3 flex flex-col gap-2 sm:flex-row">
@@ -291,7 +311,7 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
                 className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-[#D8D0C3] bg-white px-4 py-3 text-sm font-semibold text-[#181715] transition hover:border-[#181715]"
               >
                 <Instagram className="h-4 w-4" />
-                <span>เปิด IG ร้าน</span>
+                <span>ดูโพสต์บน IG</span>
                 <ExternalLink className="h-3.5 w-3.5 text-stone-400" />
               </a>
             </div>

@@ -60,51 +60,54 @@ interface AdminClientProps {
 }
 
 const SAMPLE_IMAGES = [
-  { label: "เสื้อยืดดำฟอก", url: "/products/vintage-black-tee.jpg" },
-  { label: "เสื้อเชิ้ตฟ้า Oxford", url: "/products/oxford-blue-shirt.jpg" },
-  { label: "เสื้อโปโลครีม", url: "/products/cream-knit-polo.jpg" },
-  { label: "แจ็คเก็ตน้ำตาล", url: "/products/brown-work-jacket.jpg" },
-  { label: "สเวตเตอร์เบอร์กันดี", url: "/products/burgundy-sweatshirt.jpg" },
-  { label: "กระเป๋าโท้ทขาว", url: "/products/canvas-tote-bag.jpg" },
-  { label: "กระเป๋าสะพายข้างเขียว", url: "/products/olive-crossbody-bag.jpg" },
-  { label: "กระเป๋าสะพายไหล่ดำ", url: "/products/black-shoulder-bag.jpg" },
-  { label: "กระเป๋าเมสเซนเจอร์เบจ", url: "/products/corduroy-messenger-bag.jpg" },
+  { label: "L238.46 กระเป๋าหูรูดลายทาง (รูปจริง)", url: "/products/real/L238-46.jpg" },
+  { label: "L238.45 กระเป๋าย่ามชมพู-แดง (รูปจริง)", url: "/products/real/L238-45.jpg" },
+  { label: "L238.44 กระเป๋าโท้ทหนังดำ (รูปจริง)", url: "/products/real/L238-44.jpg" },
+  { label: "L238.43 กระเป๋าสะพายดำ (รูปจริง)", url: "/products/real/L238-43.jpg" },
+  { label: "L238.39 กางเกงทรงกระบอกเบจ (รูปจริง)", url: "/products/real/L238-39.jpg" },
+  { label: "L238.36 กางเกงขาบานพลีทน้ำตาล (รูปจริง)", url: "/products/real/L238-36.jpg" },
+  { label: "L238.35 กางเกงลายสก๊อต (รูปจริง)", url: "/products/real/L238-35.jpg" },
+  { label: "ตัวอย่างเสื้อเชิ้ตฟ้า", url: "/products/oxford-blue-shirt.jpg" },
+  { label: "ตัวอย่างแจ็คเก็ตน้ำตาล", url: "/products/brown-work-jacket.jpg" },
 ];
 
 const CAPTION_PRESETS = [
   {
-    label: "โพสต์เสื้อเชิ้ตใหม่",
+    label: "ตัวอย่างเสื้อ (ฟอร์แมตร้านจริง)",
     imageUrl: "/products/oxford-blue-shirt.jpg",
     ownerComment: "",
-    caption: `Vintage Chambray Work Shirt สีฟ้าอ่อน 🩵
-เสื้อเชิ้ตแขนยาวผ้านุ่ม ใส่ทำงานหรือใส่คลุมไปคาเฟ่ได้หมด ทรง Oversize
-Size L | อก 45 ยาว 29
-ราคา 580.- พร้อมส่ง สนใจทัก DM ได้เลยครับ`,
+    caption: `L239.01 Oxford เสื้อเชิ้ตแขนยาวสีฟ้าอ่อน ผ้านุ่มทรงสวย
+▪️Size: 46/29 ( รอบอก / ยาว ) | แบบสูง176cm.
+▪️ตำหนิ: 
+▪️ราคา: 280฿
+🌐 ค่าส่งเหมา 40฿`,
   },
   {
-    label: "โพสต์กระเป๋าใบใหม่",
-    imageUrl: "/products/corduroy-messenger-bag.jpg",
+    label: "ตัวอย่างกระเป๋า (ฟอร์แมตร้านจริง)",
+    imageUrl: "/products/real/L238-44.jpg",
     ownerComment: "",
-    caption: `Minimal Corduroy Messenger Bag กระเป๋าผ้าลูกฟูก สีเบจ 🎒
-กระเป๋าเมสเซนเจอร์ใบใหญ่ ใส่โน้ตบุ๊ก 15" ใส่ไปเรียนหรือใส่ทำงานสบายๆ Unisex
-ขนาด 38x29x11 cm
-ราคา 640 บาท พร้อมส่ง`,
+    caption: `L238.44 DEODORANT NAME กระเป๋าทรงโท้ทสะพายไหล่ สีดำ
+▪️Size:  16*11/21
+( กระเป๋า / สายพร้อมกระเป๋า ) | แบบสูง176cm.
+▪️ตำหนิ: 
+▪️ราคา: 250฿`,
   },
   {
-    label: "โพสต์ขายแล้ว (ร้านเม้นต์ปิด)",
-    imageUrl: "/products/black-shoulder-bag.jpg",
-    ownerComment: "❌ ปิดการขายครับ ขอบคุณลูกค้ามากครับ",
-    caption: `Classic Matte Leather Shoulder Bag กระเป๋าสะพายไหล่ สีดำ 🖤
-ใบเล็กกะทัดรัด สไตล์มินิมอล คาเฟ่ 25x14x7 cm
-ราคา 690.-`,
-  },
-  {
-    label: "โพสต์ประกาศร้าน (AI ต้องคัดออก)",
-    imageUrl: "/products/canvas-tote-bag.jpg",
+    label: "ตัวอย่างขายแล้ว (▪️ราคา❌SOLD❌)",
+    imageUrl: "/products/real/L238-40.jpg",
     ownerComment: "",
-    caption: `📦 ประกาศแจ้งวันหยุดร้านครับ!
-ร้านหยุดส่งของวันอาทิตย์ 1 วัน กลับมาส่งรอบปกติวันจันทร์ 15.00 น.
-ขอบคุณลูกค้าทุกท่านที่อุดหนุน @sapapsupap.store ครับ 🙏`,
+    caption: `L238.40 hama กระเป๋าสะพานทรงสวย สายปรับได้ สีเขียว
+▪️Size:  14*10 / 30
+▪️ตำหนิ: ขาดด้านใน
+▪️ราคา❌SOLD❌`,
+  },
+  {
+    label: "โพสต์แจ้งจัดส่งจริง (AI คัดออก)",
+    imageUrl: "/logo.jpg",
+    ownerComment: "",
+    caption: `จัดส่งให้แล้วครับ📮
+เช็คเลขแทรคได้ที่ LINE OPENCHAT ส่งไปในทางแชทเรียบร้อยครับ
+🤎ขอบคุณที่อุดหนุนกันนะครับ SAPAPSUPAP.STORE`,
   },
 ];
 
@@ -385,7 +388,8 @@ export function AdminClient({
               {productItems.length}
             </p>
             <p className="text-[11px] text-stone-500">
-              เสื้อ {productItems.filter((p) => p.group === "shirt").length} · กระเป๋า{" "}
+              เสื้อ {productItems.filter((p) => p.group === "shirt").length} · กางเกง{" "}
+              {productItems.filter((p) => p.group === "pants").length} · กระเป๋า{" "}
               {productItems.filter((p) => p.group === "bag").length}
             </p>
           </div>
@@ -884,7 +888,12 @@ export function AdminClient({
                       <div className="rounded-xl bg-[#FAF8F4] p-3">
                         <span className="text-stone-500">กลุ่ม / ประเภท</span>
                         <p className="mt-0.5 font-bold text-[#181715]">
-                          {aiPreview.group === "bag" ? "กระเป๋า" : "เสื้อ"} · {aiPreview.category}
+                          {aiPreview.group === "bag"
+                            ? "กระเป๋า"
+                            : aiPreview.group === "pants"
+                            ? "กางเกง"
+                            : "เสื้อ"}{" "}
+                          · {aiPreview.category}
                         </p>
                       </div>
                       <div className="rounded-xl bg-[#FAF8F4] p-3">
@@ -1216,6 +1225,7 @@ function EditProductModal({
               className="w-full rounded-xl border border-[#DFD8CC] px-3 py-2 text-sm"
             >
               <option value="shirt">เสื้อ</option>
+              <option value="pants">กางเกง</option>
               <option value="bag">กระเป๋า</option>
             </select>
           </div>
