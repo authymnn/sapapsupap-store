@@ -78,6 +78,7 @@ export async function POST(req: Request) {
     igPermalink,
     igUsername: db.config.igUsername,
     imageUrl,
+    images: [imageUrl],
     rawCaption: caption,
     igComments: comments,
     postedAt: nowIso,

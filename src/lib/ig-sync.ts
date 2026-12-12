@@ -10,6 +10,13 @@ interface GraphIgCommentNode {
   timestamp?: string;
 }
 
+interface GraphIgChildNode {
+  id: string;
+  media_type?: string;
+  media_url?: string;
+  thumbnail_url?: string;
+}
+
 interface GraphIgMediaNode {
   id: string;
   caption?: string;
@@ -18,6 +25,7 @@ interface GraphIgMediaNode {
   thumbnail_url?: string;
   permalink?: string;
   timestamp?: string;
+  children?: { data?: GraphIgChildNode[] };
 }
 
 async function fetchMediaComments(
@@ -55,7 +63,8 @@ export async function fetchLiveInstagramFeed(
 
   // Instagram API with Instagram Login supports `me` directly if IG_USER_ID is omitted
   const userId = process.env.IG_USER_ID?.trim() || "me";
-  const fields = "id,caption,media_type,media_url,thumbnail_url,permalink,timestamp";
+  const fields =
+    "id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,children{id,media_type,media_url,thumbnail_url}";
   const url = `https://graph.instagram.com/v22.0/${encodeURIComponent(
     userId
   )}/media?fields=${encodeURIComponent(fields)}&limit=25&access_token=${encodeURIComponent(
@@ -82,13 +91,24 @@ export async function fetchLiveInstagramFeed(
         ? await fetchMediaComments(item.id, token)
         : [];
       const shortcodeMatch = item.permalink?.match(/\/p\/([^/]+)/);
+      const childImages = (item.children?.data ?? [])
+        .map((ch) => ch.media_url || ch.thumbnail_url)
+        .filter((u): u is string => Boolean(u));
+      const primaryImage =
+        childImages[0] ||
+        item.media_url ||
+        item.thumbnail_url ||
+        "/products/vintage-black-tee.jpg";
+      const allImages = childImages.length > 0 ? childImages : [primaryImage];
+
       return {
         id: item.id,
         shortcode: shortcodeMatch?.[1] || item.id,
         permalink:
           item.permalink ||
           `https://www.instagram.com/${process.env.IG_USERNAME || "sapapsupap.store"}/`,
-        mediaUrl: item.media_url || item.thumbnail_url || "/products/vintage-black-tee.jpg",
+        mediaUrl: primaryImage,
+        mediaUrls: allImages,
         caption: item.caption || "",
         timestamp: item.timestamp || new Date().toISOString(),
         comments,
@@ -166,6 +186,7 @@ export async function runInstagramSync(options?: {
         igPermalink: post.permalink,
         igUsername: db.config.igUsername,
         imageUrl: post.mediaUrl,
+        images: post.mediaUrls && post.mediaUrls.length > 0 ? post.mediaUrls : [post.mediaUrl],
         rawCaption: post.caption,
         igComments: post.comments,
         postedAt: post.timestamp,

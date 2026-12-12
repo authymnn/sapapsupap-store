@@ -20,6 +20,7 @@ export interface RawIgPost {
   shortcode: string;
   permalink: string;
   mediaUrl: string;
+  mediaUrls?: string[];
   caption: string;
   timestamp: string;
   comments: IgComment[];
@@ -56,6 +57,7 @@ export interface ProductRecord {
   igPermalink: string;
   igUsername: string;
   imageUrl: string;
+  images?: string[];
   rawCaption: string;
   igComments: IgComment[];
   postedAt: string;

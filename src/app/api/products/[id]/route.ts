@@ -38,6 +38,15 @@ export async function PATCH(
   if (typeof body.defectNote === "string") {
     product.defectNote = body.defectNote.trim() || undefined;
   }
+  if (Array.isArray(body.images)) {
+    const clean = body.images
+      .filter((u: unknown): u is string => typeof u === "string" && u.trim().length > 0)
+      .map((u: string) => u.trim());
+    if (clean.length > 0) {
+      product.images = clean;
+      product.imageUrl = clean[0];
+    }
+  }
   if (Array.isArray(body.styles)) {
     product.styles = body.styles.filter((s: unknown) => typeof s === "string");
   }

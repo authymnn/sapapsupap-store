@@ -412,6 +412,7 @@ export function buildSeedDatabase(): StoreDatabase {
       igPermalink: post.permalink,
       igUsername: DEFAULT_CONFIG.igUsername,
       imageUrl: post.mediaUrl,
+      images: post.mediaUrls && post.mediaUrls.length > 0 ? post.mediaUrls : [post.mediaUrl],
       rawCaption: post.caption,
       igComments: post.comments,
       postedAt: post.timestamp,

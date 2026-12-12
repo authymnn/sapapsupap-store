@@ -11,7 +11,16 @@ body {
   color: #181715;
 }
 
-/* Refined custom scrollbar */
+/* Hide scrollbar for clean Instagram-style horizontal filter strips */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Refined custom scrollbar for desktop */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;

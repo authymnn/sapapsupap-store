@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Check,
+  ChevronDown,
+  Copy,
   Instagram,
   MapPin,
   MessageCircle,
@@ -11,7 +13,6 @@ import {
   Shirt,
   ShoppingBag,
   SlidersHorizontal,
-  Sparkles,
   Truck,
   X,
 } from "lucide-react";
@@ -23,7 +24,6 @@ import {
   PANTS_CATEGORIES,
   SHIRT_CATEGORIES,
   STATUS_LABELS,
-  STATUS_SOURCE_LABELS,
 } from "@/lib/constants";
 import type { ProductGroup, ProductRecord, StockStatus, StoreConfig } from "@/lib/types";
 import { Navbar } from "./Navbar";
@@ -42,6 +42,7 @@ export function StorefrontClient({
   const [config, setConfig] = useState<StoreConfig>(initialConfig);
   const [toast, setToast] = useState<string | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<ProductRecord | null>(null);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   // Filter states
   const [groupFilter, setGroupFilter] = useState<"all" | ProductGroup>("all");
@@ -151,6 +152,13 @@ export function StorefrontClient({
     return { total: visibleCatalog.length, shirts, pants, bags, available };
   }, [visibleCatalog]);
 
+  const activeAdvancedFilterCount = [
+    categoryFilter !== "all",
+    styleFilter !== "all",
+    searchQuery.trim() !== "",
+    sortBy !== "newest",
+  ].filter(Boolean).length;
+
   const hasActiveFilters =
     groupFilter !== "all" ||
     categoryFilter !== "all" ||
@@ -167,6 +175,7 @@ export function StorefrontClient({
     setSizeFilter("all");
     setStyleFilter("all");
     setStatusFilter("all");
+    setSortBy("newest");
     setSearchQuery("");
   };
 
@@ -195,497 +204,791 @@ export function StorefrontClient({
       <Navbar igUsername={config.igUsername} lastSyncAt={config.lastSyncAt} />
 
       {toast && (
-        <div className="fixed right-4 bottom-5 z-50 flex max-w-md items-center gap-2.5 rounded-2xl bg-[#181715] px-4 py-3 text-xs font-medium text-white shadow-xl sm:text-sm">
+        <div className="fixed right-3 bottom-5 left-3 z-50 mx-auto flex max-w-md items-center gap-2.5 rounded-2xl bg-[#181715] px-4 py-3 text-xs font-medium text-white shadow-xl sm:right-5 sm:left-auto sm:text-sm">
           <Check className="h-4 w-4 shrink-0 text-emerald-400" />
           <span>{toast}</span>
         </div>
       )}
 
-      <main className="mx-auto max-w-7xl px-4 pt-6 pb-20 sm:px-6 lg:px-8">
-        {/* Editorial Hero with Real Store Logo & Info */}
-        <section className="rounded-3xl border border-[#E6E0D5] bg-gradient-to-br from-white via-[#FCFBF8] to-[#F3EFE6] p-5 shadow-2xs sm:p-8">
-          <div className="flex flex-col justify-between gap-6 lg:flex-row lg:items-end">
-            <div className="flex max-w-2xl items-start gap-4 sm:gap-5">
+      {/* ==================== COMPACT IG-STYLE PROFILE HEADER (Mobile-First) ==================== */}
+      <section className="border-b border-[#EAE4D9] bg-white">
+        <div className="mx-auto max-w-7xl px-3 py-3 sm:px-6 sm:py-5 lg:px-8">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3 sm:gap-4">
               <img
                 src="/logo.jpg"
                 alt="สภาพสุภาพ สโตร์"
-                className="hidden h-20 w-20 shrink-0 rounded-2xl border border-[#D8C7B8] object-cover shadow-sm sm:block sm:h-24 sm:w-24"
+                className="h-14 w-14 shrink-0 rounded-full border-2 border-[#D8C7B8] object-cover shadow-xs sm:h-16 sm:w-16"
               />
-              <div>
-                <div className="inline-flex items-center gap-1.5 rounded-full border border-[#E2DCD1] bg-white px-3 py-1 text-xs font-semibold text-stone-700">
-                  <Sparkles className="h-3.5 w-3.5 text-amber-600" />
-                  <span>LOT 238 ล่าสุดจาก @{config.igUsername} · กรองสี ไซส์ และตัวว่างได้เลย</span>
-                </div>
-                <h1 className="mt-3 text-2xl font-extrabold tracking-tight text-[#181715] sm:text-4xl">
-                  เลือกดูสินค้าที่ชอบ แล้วกดสั่งผ่าน{" "}
-                  <span className="bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] bg-clip-text text-transparent">
-                    Instagram
-                  </span>{" "}
-                  ได้ทันที
-                </h1>
-                <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-stone-600 sm:text-sm">
-                  <span className="inline-flex items-center gap-1">
-                    <MapPin className="h-3.5 w-3.5 text-[#233754]" />
-                    {config.storeLocation || "PRARAM9 Soi43 BKK TH"}
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <Truck className="h-3.5 w-3.5 text-[#233754]" />
-                    {config.shippingNote || "ส่งเอกชน +40฿ (ไม่จำกัดชิ้น · ฝากถุงได้)"}
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <h1 className="truncate text-base font-extrabold text-[#181715] sm:text-xl">
+                    สภาพสุภาพ.สโตร์
+                  </h1>
+                  <span className="rounded-full bg-[#EFE7DC] px-2 py-0.5 font-display text-[10px] font-bold text-[#233754]">
+                    LOT 238
                   </span>
                 </div>
+                <p className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-stone-600 sm:text-xs">
+                  <span className="inline-flex items-center gap-1">
+                    <MapPin className="h-3 w-3 text-[#233754]" />
+                    {config.storeLocation || "PRARAM9 Soi43 BKK"}
+                  </span>
+                  <span className="inline-flex items-center gap-1">
+                    <Truck className="h-3 w-3 text-[#233754]" />
+                    ส่ง +40฿ (ไม่จำกัดชิ้น)
+                  </span>
+                </p>
               </div>
             </div>
 
-            {/* Live Catalog Summary Pills */}
-            <div className="flex flex-wrap items-center gap-2.5">
-              {stats.shirts > 0 && (
-                <div className="rounded-2xl border border-[#E6E0D5] bg-white px-4 py-2.5 text-center">
-                  <p className="font-display text-lg font-extrabold text-[#181715]">
-                    {stats.shirts}
-                  </p>
-                  <p className="text-[11px] font-medium text-stone-500">เสื้อ</p>
-                </div>
-              )}
-              <div className="rounded-2xl border border-[#E6E0D5] bg-white px-4 py-2.5 text-center">
-                <p className="font-display text-lg font-extrabold text-[#181715]">{stats.pants}</p>
-                <p className="text-[11px] font-medium text-stone-500">กางเกง</p>
-              </div>
-              <div className="rounded-2xl border border-[#E6E0D5] bg-white px-4 py-2.5 text-center">
-                <p className="font-display text-lg font-extrabold text-[#181715]">{stats.bags}</p>
-                <p className="text-[11px] font-medium text-stone-500">กระเป๋า</p>
+            {/* Compact IG-like Stats */}
+            <div className="flex shrink-0 items-center gap-3 text-center sm:gap-5">
+              <div>
+                <p className="font-display text-sm font-extrabold text-[#181715] sm:text-lg">
+                  {stats.total}
+                </p>
+                <p className="text-[10px] text-stone-500 sm:text-xs">รายการ</p>
               </div>
               <button
                 type="button"
                 onClick={() =>
                   setStatusFilter(statusFilter === "available" ? "all" : "available")
                 }
-                className={`rounded-2xl border px-4 py-2.5 text-center transition ${
+                className={`rounded-xl px-2.5 py-1 transition sm:px-3.5 sm:py-1.5 ${
                   statusFilter === "available"
-                    ? "border-emerald-600 bg-emerald-600 text-white shadow-xs"
-                    : "border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:border-emerald-400"
+                    ? "bg-emerald-600 text-white shadow-xs"
+                    : "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-100"
                 }`}
               >
-                <p className="font-display text-lg font-extrabold">{stats.available}</p>
-                <p className="text-[11px] font-medium">
-                  {statusFilter === "available" ? "กำลังดูตัวว่าง ✓" : "ดูเฉพาะตัวว่าง"}
+                <p className="font-display text-sm font-extrabold sm:text-lg">{stats.available}</p>
+                <p className="text-[10px] font-semibold">
+                  {statusFilter === "available" ? "ตัวว่าง ✓" : "ตัวว่าง"}
                 </p>
               </button>
             </div>
           </div>
-        </section>
+        </div>
+      </section>
 
-        {/* Smart Filter Bar */}
-        <section className="mt-6 rounded-3xl border border-[#E6E0D5] bg-white p-4 shadow-2xs sm:p-5">
-          <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => handleGroupChange("all")}
-                className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition sm:text-sm ${
-                  groupFilter === "all"
-                    ? "bg-[#181715] text-white shadow-xs"
-                    : "bg-[#F4F1EB] text-stone-700 hover:bg-[#EAE4D9]"
-                }`}
-              >
-                <span>ทั้งหมด ({stats.total})</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleGroupChange("shirt")}
-                className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition sm:text-sm ${
-                  groupFilter === "shirt"
-                    ? "bg-[#181715] text-white shadow-xs"
-                    : "bg-[#F4F1EB] text-stone-700 hover:bg-[#EAE4D9]"
-                }`}
-              >
-                <Shirt className="h-3.5 w-3.5" />
-                <span>เสื้อ ({stats.shirts})</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleGroupChange("pants")}
-                className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition sm:text-sm ${
-                  groupFilter === "pants"
-                    ? "bg-[#181715] text-white shadow-xs"
-                    : "bg-[#F4F1EB] text-stone-700 hover:bg-[#EAE4D9]"
-                }`}
-              >
-                <span>กางเกง ({stats.pants})</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleGroupChange("bag")}
-                className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold transition sm:text-sm ${
-                  groupFilter === "bag"
-                    ? "bg-[#181715] text-white shadow-xs"
-                    : "bg-[#F4F1EB] text-stone-700 hover:bg-[#EAE4D9]"
-                }`}
-              >
-                <ShoppingBag className="h-3.5 w-3.5" />
-                <span>กระเป๋า ({stats.bags})</span>
-              </button>
-            </div>
+      {/* ==================== MOBILE / TABLET STICKY TOP FILTER DOCK ==================== */}
+      <div className="sticky top-[54px] z-30 border-b border-[#E6E0D5] bg-[#FAF8F4]/96 shadow-2xs backdrop-blur-md sm:top-16 lg:hidden">
+        {/* Sticky Row 1: Category Tabs + Filter Drawer Toggle */}
+        <div className="flex items-center gap-1.5 overflow-x-auto px-3 py-2 no-scrollbar">
+          <button
+            type="button"
+            onClick={() => setMobileFiltersOpen((v) => !v)}
+            className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-bold transition ${
+              mobileFiltersOpen || activeAdvancedFilterCount > 0
+                ? "border-[#181715] bg-[#181715] text-white"
+                : "border-[#D8D0C3] bg-white text-[#181715]"
+            }`}
+          >
+            <SlidersHorizontal className="h-3 w-3" />
+            <span>กรอง</span>
+            {activeAdvancedFilterCount > 0 && (
+              <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-400 px-1 text-[10px] font-extrabold text-[#181715]">
+                {activeAdvancedFilterCount}
+              </span>
+            )}
+            <ChevronDown
+              className={`h-3 w-3 transition-transform ${mobileFiltersOpen ? "rotate-180" : ""}`}
+            />
+          </button>
 
-            <div className="flex flex-1 flex-col gap-2 sm:flex-row md:max-w-md">
-              <div className="relative flex-1">
-                <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-stone-400" />
+          <button
+            type="button"
+            onClick={() =>
+              setStatusFilter(statusFilter === "available" ? "all" : "available")
+            }
+            className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-bold transition ${
+              statusFilter === "available"
+                ? "border-emerald-600 bg-emerald-600 text-white"
+                : "border-emerald-200 bg-emerald-50 text-emerald-900"
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                statusFilter === "available" ? "bg-white" : "bg-emerald-500"
+              }`}
+            />
+            <span>เฉพาะตัวว่าง</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleGroupChange("all")}
+            className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-bold transition ${
+              groupFilter === "all"
+                ? "bg-[#181715] text-white"
+                : "bg-white text-stone-700 ring-1 ring-[#E2DCD1]"
+            }`}
+          >
+            ทั้งหมด
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleGroupChange("shirt")}
+            className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-bold transition ${
+              groupFilter === "shirt"
+                ? "bg-[#181715] text-white"
+                : "bg-white text-stone-700 ring-1 ring-[#E2DCD1]"
+            }`}
+          >
+            เสื้อ ({stats.shirts})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleGroupChange("pants")}
+            className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-bold transition ${
+              groupFilter === "pants"
+                ? "bg-[#181715] text-white"
+                : "bg-white text-stone-700 ring-1 ring-[#E2DCD1]"
+            }`}
+          >
+            กางเกง ({stats.pants})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleGroupChange("bag")}
+            className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-bold transition ${
+              groupFilter === "bag"
+                ? "bg-[#181715] text-white"
+                : "bg-white text-stone-700 ring-1 ring-[#E2DCD1]"
+            }`}
+          >
+            กระเป๋า ({stats.bags})
+          </button>
+        </div>
+
+        {/* Sticky Row 2: Always-Visible One-Tap Color Swatches + Inline Size Dropdown */}
+        <div className="flex items-center gap-1.5 overflow-x-auto border-t border-[#EFECE5] px-3 py-1.5 no-scrollbar">
+          {/* Quick Size Select Pill */}
+          <select
+            aria-label="เลือกไซส์ด่วน"
+            value={sizeFilter}
+            onChange={(e) => setSizeFilter(e.target.value)}
+            className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
+              sizeFilter !== "all"
+                ? "border-[#181715] bg-[#181715] text-white"
+                : "border-[#DCD5C9] bg-white text-stone-700"
+            }`}
+          >
+            <option value="all" className="bg-white text-[#181715]">
+              ไซส์: ทุกไซส์
+            </option>
+            {availableSizes.map((sz) => (
+              <option key={sz} value={sz} className="bg-white text-[#181715]">
+                ไซส์: {sz}
+              </option>
+            ))}
+          </select>
+
+          <span className="h-4 w-px shrink-0 bg-[#DFD8CC]" />
+
+          <button
+            type="button"
+            onClick={() => setColorFilter("all")}
+            className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+              colorFilter === "all"
+                ? "border-[#181715] bg-[#181715] text-white"
+                : "border-[#E2DCD1] bg-white text-stone-600"
+            }`}
+          >
+            ทุกสี
+          </button>
+
+          {availableColors.map((c) => {
+            const active = colorFilter === c.name;
+            return (
+              <button
+                key={c.name}
+                type="button"
+                onClick={() => setColorFilter(active ? "all" : c.name)}
+                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                  active
+                    ? "border-[#181715] bg-[#181715] text-white"
+                    : "border-[#E2DCD1] bg-white text-stone-700"
+                }`}
+              >
+                <span
+                  className="h-2.5 w-2.5 rounded-full border border-black/15"
+                  style={{ backgroundColor: c.hex }}
+                />
+                <span>{c.name}</span>
+              </button>
+            );
+          })}
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 ring-1 ring-rose-200"
+            >
+              <X className="h-3 w-3" />
+              ล้าง
+            </button>
+          )}
+        </div>
+
+        {/* Collapsible Mobile Advanced Filter Drawer */}
+        {mobileFiltersOpen && (
+          <div className="border-t border-[#E6E0D5] bg-white px-3 py-3 shadow-lg">
+            <div className="grid grid-cols-2 gap-2">
+              <div className="relative col-span-2">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="ค้นหารหัส L238, ขาบาน, ย่าม, โท้ท..."
-                  className="w-full rounded-2xl border border-[#E2DCD1] bg-[#FAF8F4] py-2 pr-3 pl-9 text-sm text-[#181715] placeholder:text-stone-400 focus:border-[#181715] focus:bg-white focus:outline-none"
+                  className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] py-2 pr-3 pl-8 text-xs text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none"
                 />
               </div>
 
-              <select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
-                aria-label="เรียงลำดับสินค้า"
-                className="rounded-2xl border border-[#E2DCD1] bg-[#FAF8F4] px-3.5 py-2 text-xs font-semibold text-stone-700 focus:border-[#181715] focus:bg-white focus:outline-none"
-              >
-                <option value="newest">ล่าสุดจาก IG</option>
-                <option value="price_asc">ราคา: น้อย → มาก</option>
-                <option value="price_desc">ราคา: มาก → น้อย</option>
-              </select>
-            </div>
-          </div>
+              <div>
+                <label className="mb-0.5 block text-[10px] font-semibold text-stone-500">
+                  ประเภทสินค้า
+                </label>
+                <select
+                  value={categoryFilter}
+                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-medium text-[#181715]"
+                >
+                  <option value="all">ทุกประเภท</option>
+                  {availableCategories.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-          {/* Dropdown Filters Row */}
-          <div className="mt-4 grid grid-cols-2 gap-2.5 border-t border-[#EFECE5] pt-4 sm:grid-cols-3 lg:grid-cols-5">
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-stone-500">
-                ประเภทสินค้า
-              </label>
-              <select
-                value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
-                className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-3 py-2 text-sm font-medium text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none"
-              >
-                <option value="all">ทุกประเภท</option>
-                {availableCategories.map((cat) => (
-                  <option key={cat} value={cat}>
-                    {cat}
-                  </option>
-                ))}
-              </select>
-            </div>
+              <div>
+                <label className="mb-0.5 block text-[10px] font-semibold text-stone-500">
+                  สไตล์ / ใส่แบบไหน
+                </label>
+                <select
+                  value={styleFilter}
+                  onChange={(e) => setStyleFilter(e.target.value)}
+                  className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-medium text-[#181715]"
+                >
+                  <option value="all">ทุกสไตล์</option>
+                  {availableStyles.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-stone-500">
-                โทนสี (Color)
-              </label>
-              <select
-                value={colorFilter}
-                onChange={(e) => setColorFilter(e.target.value)}
-                className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-3 py-2 text-sm font-medium text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none"
-              >
-                <option value="all">ทุกสี</option>
-                {availableColors.map((c) => (
-                  <option key={c.name} value={c.name}>
-                    สี{c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
+              <div>
+                <label className="mb-0.5 block text-[10px] font-semibold text-stone-500">
+                  สถานะสินค้า
+                </label>
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value as "all" | StockStatus)}
+                  className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-medium text-[#181715]"
+                >
+                  <option value="all">ทั้งหมด</option>
+                  <option value="available">ตัวว่างเท่านั้น</option>
+                  <option value="reserved">ติดจอง</option>
+                  <option value="sold">ขายแล้ว (SOLD)</option>
+                </select>
+              </div>
 
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-stone-500">
-                {groupFilter === "bag" ? "ขนาดกระเป๋า" : "ไซส์ / ขนาด"}
-              </label>
-              <select
-                value={sizeFilter}
-                onChange={(e) => setSizeFilter(e.target.value)}
-                className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-3 py-2 text-sm font-medium text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none"
-              >
-                <option value="all">ทุกไซส์</option>
-                {availableSizes.map((sz) => (
-                  <option key={sz} value={sz}>
-                    {sz}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] font-semibold text-stone-500">
-                สไตล์ / ใส่แบบไหน
-              </label>
-              <select
-                value={styleFilter}
-                onChange={(e) => setStyleFilter(e.target.value)}
-                className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-3 py-2 text-sm font-medium text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none"
-              >
-                <option value="all">ทุกสไตล์</option>
-                {availableStyles.map((st) => (
-                  <option key={st} value={st}>
-                    {st}
-                  </option>
-                ))}
-              </select>
+              <div>
+                <label className="mb-0.5 block text-[10px] font-semibold text-stone-500">
+                  เรียงลำดับ
+                </label>
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+                  className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-medium text-[#181715]"
+                >
+                  <option value="newest">ล่าสุดจาก IG</option>
+                  <option value="price_asc">ราคา: น้อย → มาก</option>
+                  <option value="price_desc">ราคา: มาก → น้อย</option>
+                </select>
+              </div>
             </div>
 
-            <div className="col-span-2 sm:col-span-1">
-              <label className="mb-1 block text-[11px] font-semibold text-stone-500">
-                สถานะ (ว่าง / ขายแล้ว)
-              </label>
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value as "all" | StockStatus)}
-                className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-3 py-2 text-sm font-medium text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none"
-              >
-                <option value="all">ทั้งหมด (รวมขายแล้ว)</option>
-                <option value="available">ตัวว่างพร้อมส่งเท่านั้น</option>
-                <option value="reserved">ติดจอง</option>
-                <option value="sold">ขายแล้ว (SOLD)</option>
-              </select>
-            </div>
-          </div>
-
-          {/* Quick Color Swatch Strip */}
-          <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 pt-1">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-medium text-stone-500">
-                <SlidersHorizontal className="h-3 w-3" />
-                เลือกสีด่วน:
+            <div className="mt-2.5 flex items-center justify-between pt-1">
+              <span className="text-[11px] font-semibold text-stone-500">
+                พบ {filteredProducts.length} จาก {visibleCatalog.length} รายการ
               </span>
-              {availableColors.map((c) => {
-                const active = colorFilter === c.name;
-                return (
+              <div className="flex items-center gap-2">
+                {hasActiveFilters && (
                   <button
-                    key={c.name}
                     type="button"
-                    onClick={() => setColorFilter(active ? "all" : c.name)}
-                    className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition ${
-                      active
+                    onClick={resetFilters}
+                    className="rounded-full bg-stone-100 px-3 py-1 text-[11px] font-bold text-stone-700"
+                  >
+                    ล้างทั้งหมด
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setMobileFiltersOpen(false)}
+                  className="rounded-full bg-[#181715] px-4 py-1 text-[11px] font-bold text-white"
+                >
+                  ดูผลลัพธ์
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* ==================== MAIN LAYOUT: STICKY SIDEBAR (Desktop) + IG GRID ==================== */}
+      <main className="mx-auto max-w-7xl px-1 pt-2 pb-16 sm:px-6 sm:pt-5 lg:px-8">
+        <div className="lg:flex lg:items-start lg:gap-6">
+          {/* Desktop Sticky Left Sidebar Filters */}
+          <aside className="hidden lg:sticky lg:top-[84px] lg:block lg:w-64 lg:shrink-0">
+            <div className="rounded-3xl border border-[#E6E0D5] bg-white p-4 shadow-2xs">
+              <div className="flex items-center justify-between border-b border-[#EFECE5] pb-3">
+                <div className="flex items-center gap-1.5 text-sm font-extrabold text-[#181715]">
+                  <SlidersHorizontal className="h-4 w-4" />
+                  <span>ตัวกรองสินค้า</span>
+                </div>
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={resetFilters}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700 hover:underline"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    ล้างค่า
+                  </button>
+                )}
+              </div>
+
+              {/* Search */}
+              <div className="relative mt-3">
+                <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="ค้นหารหัส L238, ขาบาน..."
+                  className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] py-2 pr-3 pl-8 text-xs text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              {/* Quick Available Toggle */}
+              <button
+                type="button"
+                onClick={() =>
+                  setStatusFilter(statusFilter === "available" ? "all" : "available")
+                }
+                className={`mt-3 flex w-full items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                  statusFilter === "available"
+                    ? "border-emerald-600 bg-emerald-600 text-white"
+                    : "border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100"
+                }`}
+              >
+                <span>แสดงเฉพาะตัวว่าง</span>
+                <span>{stats.available} ชิ้น</span>
+              </button>
+
+              {/* Group Pills */}
+              <div className="mt-4">
+                <p className="mb-1.5 text-[11px] font-bold text-stone-500">หมวดสินค้า</p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: "all", label: `ทั้งหมด (${stats.total})` },
+                      { id: "shirt", label: `เสื้อ (${stats.shirts})` },
+                      { id: "pants", label: `กางเกง (${stats.pants})` },
+                      { id: "bag", label: `กระเป๋า (${stats.bags})` },
+                    ] as const
+                  ).map((g) => (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => handleGroupChange(g.id)}
+                      className={`rounded-xl px-2.5 py-1.5 text-left text-xs font-bold transition ${
+                        groupFilter === g.id
+                          ? "bg-[#181715] text-white"
+                          : "bg-[#FAF8F4] text-stone-700 hover:bg-[#EFEBE2]"
+                      }`}
+                    >
+                      {g.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Color Swatches */}
+              <div className="mt-4">
+                <p className="mb-1.5 text-[11px] font-bold text-stone-500">โทนสี</p>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setColorFilter("all")}
+                    className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
+                      colorFilter === "all"
                         ? "border-[#181715] bg-[#181715] text-white"
-                        : "border-[#E6E0D5] bg-[#FAF8F4] text-stone-700 hover:border-stone-400"
+                        : "border-[#E2DCD1] bg-[#FAF8F4] text-stone-600"
                     }`}
                   >
-                    <span
-                      className="h-2.5 w-2.5 rounded-full border border-black/15"
-                      style={{ backgroundColor: c.hex }}
-                    />
-                    <span>{c.name}</span>
+                    ทุกสี
                   </button>
-                );
-              })}
-            </div>
+                  {availableColors.map((c) => {
+                    const active = colorFilter === c.name;
+                    return (
+                      <button
+                        key={c.name}
+                        type="button"
+                        onClick={() => setColorFilter(active ? "all" : c.name)}
+                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
+                          active
+                            ? "border-[#181715] bg-[#181715] text-white"
+                            : "border-[#E2DCD1] bg-[#FAF8F4] text-stone-700 hover:border-stone-400"
+                        }`}
+                      >
+                        <span
+                          className="h-2.5 w-2.5 rounded-full border border-black/15"
+                          style={{ backgroundColor: c.hex }}
+                        />
+                        <span>{c.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
 
-            <div className="flex items-center gap-3">
-              <span className="text-xs font-semibold text-stone-600">
-                แสดง {filteredProducts.length} จาก {visibleCatalog.length} รายการ
-              </span>
+              {/* Dropdowns */}
+              <div className="mt-4 space-y-2.5">
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-stone-500">
+                    ประเภท
+                  </label>
+                  <select
+                    value={categoryFilter}
+                    onChange={(e) => setCategoryFilter(e.target.value)}
+                    className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-2.5 py-2 text-xs font-medium text-[#181715]"
+                  >
+                    <option value="all">ทุกประเภท</option>
+                    {availableCategories.map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-stone-500">
+                    ไซส์ / ขนาด
+                  </label>
+                  <select
+                    value={sizeFilter}
+                    onChange={(e) => setSizeFilter(e.target.value)}
+                    className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-2.5 py-2 text-xs font-medium text-[#181715]"
+                  >
+                    <option value="all">ทุกไซส์</option>
+                    {availableSizes.map((sz) => (
+                      <option key={sz} value={sz}>
+                        {sz}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-stone-500">
+                    สไตล์
+                  </label>
+                  <select
+                    value={styleFilter}
+                    onChange={(e) => setStyleFilter(e.target.value)}
+                    className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-2.5 py-2 text-xs font-medium text-[#181715]"
+                  >
+                    <option value="all">ทุกสไตล์</option>
+                    {availableStyles.map((st) => (
+                      <option key={st} value={st}>
+                        {st}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-stone-500">
+                    สถานะ & เรียงลำดับ
+                  </label>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <select
+                      value={statusFilter}
+                      onChange={(e) => setStatusFilter(e.target.value as "all" | StockStatus)}
+                      className="rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-2 py-2 text-[11px] font-medium text-[#181715]"
+                    >
+                      <option value="all">ทุกสถานะ</option>
+                      <option value="available">ตัวว่าง</option>
+                      <option value="reserved">ติดจอง</option>
+                      <option value="sold">SOLD</option>
+                    </select>
+                    <select
+                      value={sortBy}
+                      onChange={(e) => setSortBy(e.target.value as typeof sortBy)}
+                      className="rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-2 py-2 text-[11px] font-medium text-[#181715]"
+                    >
+                      <option value="newest">ล่าสุด</option>
+                      <option value="price_asc">ถูก → แพง</option>
+                      <option value="price_desc">แพง → ถูก</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </aside>
+
+          {/* Right: Instagram-Style Product Grid */}
+          <div className="min-w-0 flex-1">
+            {/* Desktop Result Header */}
+            <div className="mb-3 hidden items-center justify-between sm:flex">
+              <p className="text-xs font-semibold text-stone-600">
+                แสดง <span className="font-bold text-[#181715]">{filteredProducts.length}</span> จาก{" "}
+                {visibleCatalog.length} รายการ (แตะที่รูปเพื่อดูรายละเอียด / เปิดดูรูปเพิ่มบน IG)
+              </p>
               {hasActiveFilters && (
                 <button
                   type="button"
                   onClick={resetFilters}
-                  className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-3 py-1 text-xs font-semibold text-stone-700 transition hover:bg-[#181715] hover:text-white"
+                  className="inline-flex items-center gap-1 rounded-full bg-white px-3 py-1 text-xs font-semibold text-stone-700 ring-1 ring-[#E2DCD1] hover:bg-[#181715] hover:text-white"
                 >
                   <RotateCcw className="h-3 w-3" />
                   ล้างตัวกรอง
                 </button>
               )}
             </div>
-          </div>
-        </section>
 
-        {/* Product Grid */}
-        {filteredProducts.length === 0 ? (
-          <div className="mt-8 rounded-3xl border border-dashed border-[#D6CEC0] bg-white px-6 py-16 text-center">
-            <p className="text-lg font-bold text-[#181715]">
-              ไม่พบสินค้าที่ตรงกับตัวกรองที่เลือก
-            </p>
-            <p className="mt-1 text-sm text-stone-500">
-              ลองเปลี่ยนหมวด สี ไซส์ หรือกดล้างตัวกรองเพื่อดูสินค้าทั้งหมดใน LOT ล่าสุด
-            </p>
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="mt-4 inline-flex items-center gap-2 rounded-full bg-[#181715] px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-stone-800"
-            >
-              <X className="h-4 w-4" />
-              แสดงสินค้าทั้งหมด
-            </button>
-          </div>
-        ) : (
-          <section className="mt-6 grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            {filteredProducts.map((product) => {
-              const statusMeta = STATUS_LABELS[product.status];
-              const isSold = product.status === "sold";
-              return (
-                <article
-                  key={product.id}
-                  onClick={() => setSelectedProduct(product)}
-                  className="group flex cursor-pointer flex-col overflow-hidden rounded-3xl border border-[#E6E0D5] bg-white shadow-2xs transition-all duration-200 hover:-translate-y-0.5 hover:border-[#C9BFAF] hover:shadow-md"
+            {filteredProducts.length === 0 ? (
+              <div className="mx-2 mt-4 rounded-3xl border border-dashed border-[#D6CEC0] bg-white px-6 py-16 text-center sm:mx-0">
+                <p className="text-base font-bold text-[#181715] sm:text-lg">
+                  ไม่พบสินค้าที่ตรงกับตัวกรอง
+                </p>
+                <p className="mt-1 text-xs text-stone-500 sm:text-sm">
+                  ลองเปลี่ยนสี ไซส์ หรือกดล้างตัวกรองเพื่อดูรายการทั้งหมด
+                </p>
+                <button
+                  type="button"
+                  onClick={resetFilters}
+                  className="mt-4 inline-flex items-center gap-2 rounded-full bg-[#181715] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-stone-800 sm:text-sm"
                 >
-                  {/* 3:4 Portrait Image matching real @sapapsupap.store photography */}
-                  <div className="relative aspect-[3/4] overflow-hidden bg-[#D9D9D9]">
-                    <img
-                      src={product.imageUrl}
-                      alt={product.title}
-                      className={`h-full w-full object-cover transition-transform duration-500 group-hover:scale-105 ${
-                        isSold ? "opacity-75 grayscale-[30%]" : ""
-                      }`}
-                    />
+                  <X className="h-4 w-4" />
+                  แสดงสินค้าทั้งหมด
+                </button>
+              </div>
+            ) : (
+              /* Mobile: 3-column IG Grid (gap-1); Tablet/Desktop: Refined Boutique Grid */
+              <section className="grid grid-cols-3 gap-1 sm:grid-cols-3 sm:gap-3.5 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4">
+                {filteredProducts.map((product) => {
+                  const statusMeta = STATUS_LABELS[product.status];
+                  const isSold = product.status === "sold";
+                  const photoCount = product.images?.length ?? 1;
 
-                    <div className="absolute top-3 right-3 left-3 flex items-center justify-between gap-2">
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold shadow-xs ${statusMeta.badgeClass}`}
-                      >
-                        <span className={`h-1.5 w-1.5 rounded-full ${statusMeta.dotClass}`} />
-                        {statusMeta.label}
-                      </span>
-                      <span className="rounded-full bg-white/95 px-2.5 py-1 font-display text-[11px] font-extrabold text-[#233754] shadow-xs backdrop-blur-xs">
-                        {product.code}
-                      </span>
-                    </div>
+                  return (
+                    <article
+                      key={product.id}
+                      onClick={() => setSelectedProduct(product)}
+                      className="group relative flex cursor-pointer flex-col overflow-hidden rounded-md bg-white transition-all sm:rounded-2xl sm:border sm:border-[#E6E0D5] sm:shadow-2xs sm:hover:-translate-y-0.5 sm:hover:shadow-md"
+                    >
+                      {/* 3:4 Portrait Studio Photo */}
+                      <div className="relative aspect-[3/4] overflow-hidden bg-[#D9D9D9]">
+                        <img
+                          src={product.imageUrl}
+                          alt={product.title}
+                          loading="lazy"
+                          className={`h-full w-full object-cover transition-transform duration-300 group-hover:scale-105 ${
+                            isSold ? "opacity-70 grayscale-[35%]" : ""
+                          }`}
+                        />
 
-                    {isSold && (
-                      <div className="absolute inset-0 flex items-center justify-center bg-black/20">
-                        <div className="rounded-2xl bg-[#181715]/88 px-4 py-2 text-center text-white backdrop-blur-xs">
-                          <p className="font-display text-sm font-extrabold tracking-widest">
-                            SOLD OUT
-                          </p>
-                          <p className="text-[10px] text-stone-300">
-                            {STATUS_SOURCE_LABELS[product.statusSource]}
-                          </p>
+                        {/* Top Bar: Compact on Mobile, Full Badge on Desktop */}
+                        <div className="absolute top-1.5 right-1.5 left-1.5 flex items-center justify-between gap-1 sm:top-2.5 sm:right-2.5 sm:left-2.5">
+                          {/* Mobile ultra-compact status pill */}
+                          <span
+                            className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9px] font-bold shadow-xs sm:px-2.5 sm:py-1 sm:text-[11px] ${statusMeta.badgeClass}`}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${statusMeta.dotClass}`}
+                            />
+                            <span className="sm:hidden">{statusMeta.shortLabel}</span>
+                            <span className="hidden sm:inline">{statusMeta.label}</span>
+                          </span>
+
+                          <div className="flex items-center gap-1">
+                            {photoCount > 1 && (
+                              <span
+                                title={`${photoCount} รูป`}
+                                className="flex h-4 w-4 items-center justify-center rounded-full bg-black/55 text-white sm:h-5 sm:w-5"
+                              >
+                                <Copy className="h-2.5 w-2.5" />
+                              </span>
+                            )}
+                            <span className="rounded-full bg-white/92 px-1.5 py-0.5 font-display text-[9px] font-extrabold text-[#233754] shadow-xs sm:px-2 sm:text-[10px]">
+                              {product.code}
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* SOLD Center Overlay */}
+                        {isSold && (
+                          <div className="absolute inset-0 flex items-center justify-center bg-black/22">
+                            <span className="rounded-lg bg-[#181715]/88 px-2 py-1 font-display text-[10px] font-extrabold tracking-wider text-white sm:rounded-xl sm:px-3.5 sm:py-1.5 sm:text-xs">
+                              SOLD OUT
+                            </span>
+                          </div>
+                        )}
+
+                        {/* Mobile-Only IG-Style Bottom Price & Color Overlay */}
+                        <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/75 via-black/35 to-transparent px-1.5 pt-5 pb-1.5 text-white sm:hidden">
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="font-display text-[11px] font-extrabold leading-none">
+                              {isSold
+                                ? "SOLD"
+                                : product.price
+                                ? `฿${product.price.toLocaleString()}`
+                                : "DM"}
+                            </span>
+                            <span className="inline-flex items-center gap-1 rounded-full bg-black/45 px-1.5 py-0.5 text-[9px] font-semibold">
+                              <span
+                                className="h-2 w-2 rounded-full border border-white/50"
+                                style={{ backgroundColor: product.colorHex }}
+                              />
+                              <span className="max-w-[42px] truncate">{product.size}</span>
+                            </span>
+                          </div>
+                        </div>
+
+                        {/* Desktop Category Chip on Image */}
+                        <div className="absolute bottom-2.5 left-2.5 hidden sm:block">
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#181715]/78 px-2.5 py-1 text-[10px] font-semibold text-white backdrop-blur-xs">
+                            {product.group === "bag" ? (
+                              <ShoppingBag className="h-3 w-3" />
+                            ) : (
+                              <Shirt className="h-3 w-3" />
+                            )}
+                            {product.category}
+                          </span>
                         </div>
                       </div>
-                    )}
 
-                    <div className="absolute bottom-3 left-3">
-                      <span className="inline-flex items-center gap-1 rounded-full bg-[#181715]/78 px-2.5 py-1 text-[11px] font-semibold text-white backdrop-blur-xs">
-                        {product.group === "bag" ? (
-                          <ShoppingBag className="h-3 w-3" />
-                        ) : (
-                          <Shirt className="h-3 w-3" />
-                        )}
-                        {product.category}
-                      </span>
-                    </div>
-                  </div>
+                      {/* Desktop / Tablet Card Details Footer (Hidden on small mobile to keep crisp 3-col IG look!) */}
+                      <div className="hidden flex-1 flex-col justify-between p-3 sm:flex">
+                        <div>
+                          <div className="flex items-center justify-between gap-1.5 text-[11px] text-stone-500">
+                            <span className="inline-flex items-center gap-1 font-medium text-stone-700">
+                              <span
+                                className="h-2.5 w-2.5 rounded-full border border-stone-300"
+                                style={{ backgroundColor: product.colorHex }}
+                              />
+                              สี{product.color}
+                            </span>
+                            <span className="rounded-md bg-[#F4F1EB] px-1.5 py-0.5 text-[10px] font-bold text-stone-700">
+                              {product.size}
+                            </span>
+                          </div>
 
-                  {/* Card Body */}
-                  <div className="flex flex-1 flex-col justify-between p-4">
-                    <div>
-                      <div className="flex items-center justify-between gap-2 text-xs text-stone-500">
-                        <span className="inline-flex items-center gap-1.5 font-medium text-stone-700">
-                          <span
-                            className="h-3 w-3 rounded-full border border-stone-300"
-                            style={{ backgroundColor: product.colorHex }}
-                          />
-                          สี{product.color}
-                        </span>
-                        <span className="rounded-md bg-[#F4F1EB] px-2 py-0.5 text-[11px] font-bold text-stone-700">
-                          {product.size}
-                        </span>
-                      </div>
+                          <h3 className="mt-1.5 line-clamp-2 text-xs font-bold leading-snug text-[#181715] group-hover:underline sm:text-sm">
+                            {product.title}
+                          </h3>
 
-                      <h3 className="mt-2 line-clamp-2 text-sm font-bold leading-snug text-[#181715] group-hover:underline">
-                        {product.title}
-                      </h3>
+                          <p className="mt-1 text-[11px] text-stone-500">{product.measurements}</p>
 
-                      <p className="mt-1 text-xs text-stone-500">{product.measurements}</p>
+                          {product.defectNote && (
+                            <p className="mt-1 text-[10px] font-medium text-amber-700">
+                              • ตำหนิ: {product.defectNote}
+                            </p>
+                          )}
+                        </div>
 
-                      {product.defectNote && (
-                        <p className="mt-1 text-[11px] font-medium text-amber-700">
-                          • ตำหนิ: {product.defectNote}
-                        </p>
-                      )}
-
-                      <div className="mt-2.5 flex flex-wrap gap-1">
-                        {product.styles.slice(0, 3).map((st) => (
-                          <span
-                            key={st}
-                            className="rounded-full bg-[#FAF8F4] px-2 py-0.5 text-[10px] font-medium text-stone-600 ring-1 ring-[#EAE4D9]"
-                          >
-                            {st}
+                        <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#F1EDE5] pt-2.5">
+                          <span className="font-display text-base font-extrabold text-[#181715]">
+                            {isSold
+                              ? "SOLD"
+                              : product.price
+                              ? `฿${product.price.toLocaleString()}`
+                              : "DM"}
                           </span>
-                        ))}
-                      </div>
-                    </div>
 
-                    <div className="mt-4 flex items-center justify-between gap-2 border-t border-[#F1EDE5] pt-3">
-                      <div>
-                        <p className="font-display text-lg font-extrabold text-[#181715]">
-                          {isSold
-                            ? "SOLD"
-                            : product.price
-                            ? `฿${product.price.toLocaleString()}`
-                            : "DM ถามราคา"}
-                        </p>
+                          {isSold ? (
+                            <a
+                              href={product.igPermalink}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1 rounded-xl bg-stone-100 px-2.5 py-1.5 text-[11px] font-semibold text-stone-600 hover:bg-stone-200"
+                            >
+                              <Instagram className="h-3 w-3" />
+                              <span>ดูโพสต์</span>
+                            </a>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={(e) => handleDirectIgOrder(e, product)}
+                              className="inline-flex items-center gap-1 rounded-xl bg-[#181715] px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-gradient-to-r hover:from-[#833AB4] hover:via-[#E1306C] hover:to-[#F77737]"
+                            >
+                              <MessageCircle className="h-3 w-3" />
+                              <span>สั่ง IG</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
+                    </article>
+                  );
+                })}
+              </section>
+            )}
 
-                      {isSold ? (
-                        <a
-                          href={product.igPermalink}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          onClick={(e) => e.stopPropagation()}
-                          className="inline-flex items-center gap-1 rounded-xl bg-stone-100 px-3 py-2 text-xs font-semibold text-stone-600 hover:bg-stone-200"
-                        >
-                          <Instagram className="h-3.5 w-3.5" />
-                          <span>ดูโพสต์ IG</span>
-                        </a>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={(e) => handleDirectIgOrder(e, product)}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-[#181715] px-3 py-2 text-xs font-bold text-white transition hover:bg-gradient-to-r hover:from-[#833AB4] hover:via-[#E1306C] hover:to-[#F77737]"
-                        >
-                          <MessageCircle className="h-3.5 w-3.5" />
-                          <span>สั่งทาง IG</span>
-                        </button>
-                      )}
-                    </div>
+            {/* Mobile Tap Hint + Clean Customer Footer */}
+            <footer className="mx-2 mt-8 rounded-3xl border border-[#E6E0D5] bg-white p-5 text-center sm:mx-0 sm:mt-12 sm:text-left">
+              <div className="flex flex-col items-center justify-between gap-4 sm:flex-row">
+                <div className="flex items-center gap-3">
+                  <img
+                    src="/logo.jpg"
+                    alt="สภาพสุภาพ สโตร์"
+                    className="h-10 w-10 rounded-xl border border-[#D8C7B8] object-cover"
+                  />
+                  <div className="text-left">
+                    <p className="font-display text-xs font-extrabold text-[#181715] sm:text-sm">
+                      สภาพสุภาพ สโตร์ · SAPAPSUPAP.STORE
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-stone-500">
+                      📍 {config.storeLocation || "PRARAM9 Soi43 BKK TH"} · ส่งเอกชน +40฿ (ฝากถุงได้)
+                    </p>
                   </div>
-                </article>
-              );
-            })}
-          </section>
-        )}
-
-        {/* Clean Customer-Only Footer */}
-        <footer className="mt-14 rounded-3xl border border-[#E6E0D5] bg-white p-6 text-center sm:text-left">
-          <div className="flex flex-col items-center justify-between gap-4 sm:flex-row">
-            <div className="flex items-center gap-3">
-              <img
-                src="/logo.jpg"
-                alt="สภาพสุภาพ สโตร์"
-                className="h-11 w-11 rounded-xl border border-[#D8C7B8] object-cover"
-              />
-              <div>
-                <p className="font-display text-sm font-extrabold text-[#181715]">
-                  สภาพสุภาพ สโตร์ · SAPAPSUPAP.STORE
-                </p>
-                <p className="mt-0.5 text-xs text-stone-500">
-                  📍 {config.storeLocation || "PRARAM9 Soi43 BKK TH"} ·{" "}
-                  {config.shippingNote || "ส่งเอกชน +40฿ (ไม่จำกัดชิ้น · ฝากถุงได้)"}
-                </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <a
+                    href={`https://www.instagram.com/${config.igUsername}/`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded-full border border-[#D8D0C3] px-3.5 py-2 text-xs font-semibold text-[#181715] transition hover:border-[#181715]"
+                  >
+                    ดูฟีด IG
+                  </a>
+                  <a
+                    href={`https://ig.me/m/${config.igUsername}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#181715] px-4 py-2 text-xs font-semibold text-white transition hover:bg-stone-800"
+                  >
+                    <Instagram className="h-3.5 w-3.5" />
+                    <span>ทักแชท @{config.igUsername}</span>
+                  </a>
+                </div>
               </div>
-            </div>
-            <div className="flex items-center gap-3">
-              <a
-                href={`https://www.instagram.com/${config.igUsername}/`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="rounded-full border border-[#D8D0C3] px-4 py-2 text-xs font-semibold text-[#181715] transition hover:border-[#181715]"
-              >
-                ดูฟีด Instagram
-              </a>
-              <a
-                href={`https://ig.me/m/${config.igUsername}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-full bg-[#181715] px-4 py-2 text-xs font-semibold text-white transition hover:bg-stone-800"
-              >
-                <Instagram className="h-3.5 w-3.5" />
-                <span>ทักแชท @{config.igUsername}</span>
-              </a>
-            </div>
+            </footer>
           </div>
-        </footer>
+        </div>
       </main>
 
       <ProductModal product={selectedProduct} onClose={() => setSelectedProduct(null)} />
