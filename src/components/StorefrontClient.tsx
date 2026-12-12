@@ -44,6 +44,7 @@ export function StorefrontClient({
   const [toast, setToast] = useState<string | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<ProductRecord | null>(null);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(48);
 
   // Filter states (Clean S/M/L/XL/XXL/Freesize + Bag sizes powered by AI measurement mapping!)
   const [groupFilter, setGroupFilter] = useState<"all" | ProductGroup>("all");
@@ -164,6 +165,25 @@ export function StorefrontClient({
     searchQuery,
     sortBy,
   ]);
+
+  useEffect(() => {
+    setVisibleCount(48);
+  }, [
+    groupFilter,
+    lotFilter,
+    categoryFilter,
+    colorFilter,
+    sizeFilter,
+    styleFilter,
+    statusFilter,
+    searchQuery,
+    sortBy,
+  ]);
+
+  const displayedProducts = useMemo(
+    () => filteredProducts.slice(0, visibleCount),
+    [filteredProducts, visibleCount]
+  );
 
   const stats = useMemo(() => {
     const shirts = visibleCatalog.filter((p) => p.group === "shirt").length;
@@ -850,7 +870,7 @@ export function StorefrontClient({
               </div>
             ) : (
               <section className="grid grid-cols-3 gap-1 sm:grid-cols-3 sm:gap-3.5 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4">
-                {filteredProducts.map((product) => {
+                {displayedProducts.map((product) => {
                   const statusMeta = STATUS_LABELS[product.status];
                   const isSold = product.status === "sold";
                   const photoCount = product.images?.length ?? 1;
@@ -1012,6 +1032,27 @@ export function StorefrontClient({
                   );
                 })}
               </section>
+            )}
+
+            {/* Smooth Pagination Load More for 500+ Multi-LOT Catalog */}
+            {filteredProducts.length > visibleCount && (
+              <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5 px-2">
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount((c) => c + 48)}
+                  className="rounded-full bg-[#181715] px-6 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-stone-800 sm:text-sm dark:bg-[#F3EFE8] dark:text-[#111110] dark:hover:bg-white"
+                >
+                  ดูสินค้าเพิ่มอีก {Math.min(48, filteredProducts.length - visibleCount)} รายการ
+                  (เหลืออีก {filteredProducts.length - visibleCount} ชิ้น)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setVisibleCount(filteredProducts.length)}
+                  className="rounded-full border border-[#D8D0C3] bg-white px-4 py-2.5 text-xs font-semibold text-stone-700 transition hover:border-[#181715] dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
+                >
+                  แสดงทั้งหมด ({filteredProducts.length})
+                </button>
+              </div>
             )}
           </div>
         </div>

@@ -1,11 +1,17 @@
 import jpeg from "jpeg-js";
+import staticColorCacheJson from "./color-cache.json";
 
 export interface DetectedColor {
   color: string;
   colorHex: string;
 }
 
+const staticColorCache = staticColorCacheJson as Record<string, DetectedColor>;
 const colorCache = new Map<string, DetectedColor>();
+
+export function getCachedGarmentColor(postId: string): DetectedColor | null {
+  return colorCache.get(postId) ?? staticColorCache[postId] ?? null;
+}
 
 function rgbToHsv(r: number, g: number, b: number): [number, number, number] {
   const rn = r / 255;

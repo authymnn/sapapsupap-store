@@ -1,3 +1,4 @@
+import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import { runInstagramSync } from "@/lib/ig-sync";
 import { getRuntimeIntegrationStatus } from "@/lib/store";
@@ -8,6 +9,11 @@ export const maxDuration = 60;
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
+    try {
+      revalidateTag("ig-catalog");
+    } catch {
+      // ignore
+    }
     const { log, db } = await runInstagramSync({
       pullNextPendingDrop: Boolean(body.pullNextPendingDrop),
       beholdFeedUrl:

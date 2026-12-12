@@ -32,21 +32,61 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
   const [copied, setCopied] = useState(false);
   const [showRawCaption, setShowRawCaption] = useState(false);
   const [activeImageIdx, setActiveImageIdx] = useState(0);
+  const [fetchedGallery, setFetchedGallery] = useState<string[] | null>(null);
+  const [loadingGallery, setLoadingGallery] = useState(false);
+  const [liveStatusOverride, setLiveStatusOverride] = useState<
+    ProductRecord["status"] | null
+  >(null);
 
   useEffect(() => {
     setActiveImageIdx(0);
     setShowRawCaption(false);
     setCopied(false);
-  }, [product?.id]);
+    setFetchedGallery(null);
+    setLiveStatusOverride(null);
+
+    if (!product?.igPostId || !/^\d+$/.test(product.igPostId)) return;
+    let cancelled = false;
+    setLoadingGallery(true);
+
+    fetch(`/api/ig-media/${encodeURIComponent(product.igPostId)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        if (Array.isArray(data.images) && data.images.length > 0) {
+          setFetchedGallery(data.images);
+        }
+        if (
+          data.liveStatus === "available" ||
+          data.liveStatus === "reserved" ||
+          data.liveStatus === "sold"
+        ) {
+          setLiveStatusOverride(data.liveStatus);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setLoadingGallery(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [product?.id, product?.igPostId]);
 
   if (!product) return null;
 
   const gallery =
-    product.images && product.images.length > 0 ? product.images : [product.imageUrl];
+    fetchedGallery && fetchedGallery.length > 0
+      ? fetchedGallery
+      : product.images && product.images.length > 0
+      ? product.images
+      : [product.imageUrl];
   const currentImg = gallery[Math.min(activeImageIdx, gallery.length - 1)] || product.imageUrl;
   const hasMultiImages = gallery.length > 1;
+  const effectiveStatus = liveStatusOverride ?? product.status;
 
-  const statusMeta = STATUS_LABELS[product.status];
+  const statusMeta = STATUS_LABELS[effectiveStatus];
   const dmUrl = `https://ig.me/m/${product.igUsername}`;
   const orderMessage = `สวัสดีครับ สนใจ [${product.code}] ${product.title} (${product.size}${
     product.price ? ` · ฿${product.price.toLocaleString()}` : ""
@@ -120,11 +160,15 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
                 <span className="rounded-full bg-white/95 px-2.5 py-1 font-display text-[11px] font-extrabold text-[#233754] shadow-xs">
                   {product.code}
                 </span>
-                {hasMultiImages && (
+                {hasMultiImages ? (
                   <span className="rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-bold text-white">
                     {activeImageIdx + 1}/{gallery.length}
                   </span>
-                )}
+                ) : loadingGallery ? (
+                  <span className="rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white">
+                    โหลดรูปเพิ่ม...
+                  </span>
+                ) : null}
               </div>
 
               {hasMultiImages && (
@@ -148,7 +192,7 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
                 </>
               )}
 
-              {product.status === "sold" && (
+              {effectiveStatus === "sold" && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25">
                   <div className="rounded-2xl bg-[#181715]/90 px-5 py-2.5 text-center text-white shadow-xl">
                     <p className="font-display text-base font-extrabold tracking-widest">
@@ -222,7 +266,7 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
 
               <div className="mt-1.5 flex items-baseline gap-2.5">
                 <span className="font-display text-2xl font-extrabold text-[#181715] dark:text-[#F5F2EB]">
-                  {product.status === "sold"
+                  {effectiveStatus === "sold"
                     ? "SOLD OUT"
                     : product.price
                     ? `฿${product.price.toLocaleString()}`
@@ -390,16 +434,16 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
               <button
                 type="button"
                 onClick={handleOrderViaIg}
-                disabled={product.status === "sold"}
+                disabled={effectiveStatus === "sold"}
                 className={`flex flex-1 items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-bold text-white shadow-sm transition ${
-                  product.status === "sold"
+                  effectiveStatus === "sold"
                     ? "cursor-not-allowed bg-stone-500"
                     : "bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] hover:brightness-105"
                 }`}
               >
                 <MessageCircle className="h-4 w-4" />
                 <span>
-                  {product.status === "sold"
+                  {effectiveStatus === "sold"
                     ? "สินค้านี้ขายแล้ว"
                     : copied
                     ? "คัดลอกแล้ว · เปิดแชท IG..."
@@ -435,16 +479,16 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
           <button
             type="button"
             onClick={handleOrderViaIg}
-            disabled={product.status === "sold"}
+            disabled={effectiveStatus === "sold"}
             className={`flex flex-1 items-center justify-center gap-1.5 rounded-2xl px-4 py-3 text-xs font-bold text-white shadow-sm ${
-              product.status === "sold"
+              effectiveStatus === "sold"
                 ? "cursor-not-allowed bg-stone-500"
                 : "bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737]"
             }`}
           >
             <MessageCircle className="h-4 w-4" />
             <span>
-              {product.status === "sold"
+              {effectiveStatus === "sold"
                 ? "สินค้านี้ขายแล้ว (SOLD)"
                 : copied
                 ? "คัดลอกแล้ว · เปิดแชท IG..."

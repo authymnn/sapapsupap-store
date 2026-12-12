@@ -1,15 +1,9 @@
+import { revalidateTag, unstable_cache } from "next/cache";
 import { classifyIgPostWithAI, detectStatusFromIg } from "./ai-classifier";
-import { detectDominantGarmentColor } from "./color-vision";
-import { simpleHash } from "./seed-data";
+import { detectDominantGarmentColor, getCachedGarmentColor } from "./color-vision";
+import { DEFAULT_CONFIG, simpleHash } from "./seed-data";
 import { readStore, writeStore } from "./store";
 import type { IgComment, ProductRecord, RawIgPost, StoreDatabase, SyncLogEntry } from "./types";
-
-interface GraphIgChildNode {
-  id: string;
-  media_type?: string;
-  media_url?: string;
-  thumbnail_url?: string;
-}
 
 interface GraphIgMediaNode {
   id: string;
@@ -19,7 +13,6 @@ interface GraphIgMediaNode {
   thumbnail_url?: string;
   permalink?: string;
   timestamp?: string;
-  children?: { data?: GraphIgChildNode[] };
 }
 
 interface BeholdChildNode {
@@ -51,11 +44,9 @@ interface ApifyPostNode {
   childPosts?: { displayUrl?: string; url?: string }[];
 }
 
-// Track live auto-sync freshness across requests in warm serverless instances
-let lastLiveSyncMs = 0;
-let hasCompletedLiveSync = false;
-let inFlightSync: Promise<StoreDatabase> | null = null;
-const LIVE_SYNC_TTL_MS = 3 * 60 * 1000; // 3 minutes near real-time refresh
+const MAX_LIVE_IG_PAGES = 12; // 1,200 posts (~24 LOTs back!)
+const MAX_CATALOG_ITEMS = 600; // Hard safety cap — prioritizes STILL AVAILABLE items
+const MAX_LIVE_COLOR_DECODES_PER_SYNC = 12; // Prevents cold-start timeout on brand-new LOTs
 
 // ============================================================================
 // Connector 1: Behold.so JSON Feed
@@ -172,7 +163,9 @@ export async function fetchApifyFeed(params: {
 }
 
 // ============================================================================
-// Connector 3: Meta Official Instagram API (Supports BOTH Unified Login EAA... & IG Login IGAA...)
+// Connector 3: Meta Official Instagram API — Multi-LOT Paginated Sync!
+// Page 1 (latest 100): keeps ALL (available + sold)
+// Pages 2..12 (posts 101..1,200): keeps ONLY STILL-AVAILABLE items!
 // ============================================================================
 async function resolveUnifiedIgUserId(token: string): Promise<string> {
   const configured = process.env.IG_USER_ID?.trim();
@@ -193,7 +186,38 @@ async function resolveUnifiedIgUserId(token: string): Promise<string> {
   return firstId;
 }
 
-export async function fetchLiveInstagramFeed(): Promise<RawIgPost[] | null> {
+function isQuickSoldCaption(caption: string): boolean {
+  return /ราคา\s*❌?\s*sold|❌\s*(sold|ขายแล้ว|ปิด)|sold\s*out|\bsold\b|ขายแล้ว|ปิดการขาย/i.test(
+    caption
+  );
+}
+
+function isQuickProductCaption(caption: string): boolean {
+  const head = caption.split(/\r?\n/).slice(0, 4).join(" ");
+  if (
+    /จัดส่งให้แล้ว|เช็คเลขแทรค|new\s*arrivals\s*lot|ลงครบแล้ว|แวะมาดูกันได้เลย|ประกาศ|วันหยุดร้าน/i.test(
+      head
+    )
+  ) {
+    return false;
+  }
+  return /\bL\d{2,4}\.\d+/i.test(head) || /▪️\s*ราคา/.test(caption);
+}
+
+function trimBoilerplateCaption(caption: string): string {
+  // Trim repeated store footer boilerplate so 550+ items stay compact (< 400KB) for fast global caching
+  const cutoff = caption.indexOf("❗️โปรดอ่านก่อนสั่งซื้อ");
+  if (cutoff > 40) {
+    return caption.slice(0, cutoff).trim();
+  }
+  return caption.slice(0, 460).trim();
+}
+
+export async function fetchLiveInstagramFeed(): Promise<{
+  posts: RawIgPost[];
+  totalScanned: number;
+  skippedOldSold: number;
+} | null> {
   const token = process.env.IG_ACCESS_TOKEN?.trim();
   if (!token) return null;
 
@@ -206,58 +230,81 @@ export async function fetchLiveInstagramFeed(): Promise<RawIgPost[] | null> {
     ? await resolveUnifiedIgUserId(token)
     : process.env.IG_USER_ID?.trim() || "me";
 
-  const fields =
-    "id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,children{id,media_type,media_url,thumbnail_url}";
-  const url = `${baseHost}/${encodeURIComponent(
+  // Lightweight fields for ultra-fast multi-page scanning; multi-slide carousel children load on-demand via /api/ig-media/[postId]!
+  const fields = "id,caption,media_type,media_url,thumbnail_url,permalink,timestamp";
+  let nextUrl: string | null = `${baseHost}/${encodeURIComponent(
     userId
   )}/media?fields=${encodeURIComponent(fields)}&limit=100&access_token=${encodeURIComponent(
     token
   )}`;
 
-  const res = await fetch(url, {
-    cache: "no-store",
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Instagram Graph API error (${res.status}): ${errText.slice(0, 220)}`);
+  const kept: RawIgPost[] = [];
+  let totalScanned = 0;
+  let skippedOldSold = 0;
+
+  for (let page = 1; page <= MAX_LIVE_IG_PAGES && nextUrl; page++) {
+    if (kept.length >= MAX_CATALOG_ITEMS) break;
+
+    const res = await fetch(nextUrl, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!res.ok) {
+      if (page === 1) {
+        const errText = await res.text();
+        throw new Error(`Instagram Graph API error (${res.status}): ${errText.slice(0, 220)}`);
+      }
+      break;
+    }
+
+    const json = (await res.json()) as {
+      data?: GraphIgMediaNode[];
+      paging?: { next?: string };
+    };
+    const rows = json.data ?? [];
+    totalScanned += rows.length;
+
+    for (const item of rows) {
+      if (kept.length >= MAX_CATALOG_ITEMS) break;
+
+      const primaryImage =
+        item.media_type === "VIDEO"
+          ? item.thumbnail_url || item.media_url
+          : item.media_url || item.thumbnail_url;
+      if (!primaryImage) continue;
+
+      const rawCap = item.caption || "";
+
+      // Page 1 (latest 100 posts): keep ALL (available + sold + notices so Admin shows filtered notices)
+      // Pages 2..12 (older LOTs): keep ONLY STILL-AVAILABLE product posts!
+      if (page > 1) {
+        if (!isQuickProductCaption(rawCap)) continue;
+        if (isQuickSoldCaption(rawCap)) {
+          skippedOldSold++;
+          continue;
+        }
+      }
+
+      const shortcodeMatch = item.permalink?.match(/\/(?:p|reel)\/([^/]+)/);
+      kept.push({
+        id: item.id,
+        shortcode: shortcodeMatch?.[1] || item.id,
+        permalink:
+          item.permalink ||
+          `https://www.instagram.com/${process.env.IG_USERNAME || "sapapsupap.store"}/`,
+        mediaUrl: primaryImage,
+        mediaUrls: [primaryImage],
+        caption: trimBoilerplateCaption(rawCap),
+        timestamp: item.timestamp || new Date().toISOString(),
+        comments: [] as IgComment[],
+        isSimulated: false,
+      });
+    }
+
+    nextUrl = json.paging?.next || null;
   }
 
-  const json = (await res.json()) as { data?: GraphIgMediaNode[] };
-  const rows = (json.data ?? []).filter((item) => item.media_url || item.thumbnail_url);
-
-  return rows.map((item): RawIgPost => {
-    const shortcodeMatch = item.permalink?.match(/\/(?:p|reel)\/([^/]+)/);
-    const childImages = (item.children?.data ?? [])
-      .map((ch) =>
-        ch.media_type === "VIDEO"
-          ? ch.thumbnail_url || ch.media_url
-          : ch.media_url || ch.thumbnail_url
-      )
-      .filter((u): u is string => Boolean(u));
-
-    const primaryImage =
-      childImages[0] ||
-      (item.media_type === "VIDEO"
-        ? item.thumbnail_url || item.media_url
-        : item.media_url || item.thumbnail_url) ||
-      "/logo.jpg";
-    const allImages = childImages.length > 0 ? childImages : [primaryImage];
-
-    return {
-      id: item.id,
-      shortcode: shortcodeMatch?.[1] || item.id,
-      permalink:
-        item.permalink ||
-        `https://www.instagram.com/${process.env.IG_USERNAME || "sapapsupap.store"}/`,
-      mediaUrl: primaryImage,
-      mediaUrls: allImages,
-      caption: item.caption || "",
-      timestamp: item.timestamp || new Date().toISOString(),
-      comments: [] as IgComment[],
-      isSimulated: false,
-    };
-  });
+  return { posts: kept, totalScanned, skippedOldSold };
 }
 
 function nextProductCode(products: ProductRecord[]): string {
@@ -291,8 +338,18 @@ export async function runInstagramSync(options?: {
   apifyToken?: string;
   apifyResultsLimit?: number;
   replaceCatalog?: boolean;
+  skipWriteStore?: boolean;
 }): Promise<{ log: SyncLogEntry; db: StoreDatabase }> {
-  const db = readStore();
+  const db: StoreDatabase = options?.skipWriteStore
+    ? {
+        config: { ...DEFAULT_CONFIG },
+        products: [],
+        simulatedIgFeed: [],
+        pendingIgDrops: [],
+        syncLogs: [],
+      }
+    : readStore();
+
   const nowIso = new Date().toISOString();
   const details: string[] = [];
 
@@ -307,6 +364,8 @@ export async function runInstagramSync(options?: {
 
   let feed: RawIgPost[] = db.simulatedIgFeed;
   let mode: SyncLogEntry["mode"] = "demo-simulator";
+  let scannedTotal = feed.length;
+  let skippedOldSold = 0;
 
   const beholdUrl =
     options?.beholdFeedUrl?.trim() ||
@@ -320,21 +379,29 @@ export async function runInstagramSync(options?: {
       username: db.config.igUsername,
       resultsLimit: options.apifyResultsLimit ?? db.config.apifyResultsLimit ?? 60,
     });
+    scannedTotal = feed.length;
     mode = "apify";
     details.push(`ดึงข้อมูลจาก Apify (@${db.config.igUsername}) ได้ ${feed.length} โพสต์`);
   } else if (options?.beholdFeedUrl?.trim()) {
     feed = await fetchBeholdFeed(options.beholdFeedUrl.trim());
+    scannedTotal = feed.length;
     db.config.beholdFeedUrl = options.beholdFeedUrl.trim();
     mode = "behold";
     details.push(`ดึงข้อมูลจาก Behold.so JSON Feed ได้ ${feed.length} โพสต์`);
   } else if (process.env.IG_ACCESS_TOKEN?.trim()) {
-    const liveFeed = await fetchLiveInstagramFeed();
-    if (liveFeed) {
-      feed = liveFeed;
+    const live = await fetchLiveInstagramFeed();
+    if (live) {
+      feed = live.posts;
+      scannedTotal = live.totalScanned;
+      skippedOldSold = live.skippedOldSold;
       mode = "live-ig";
+      details.push(
+        `กวาดโพสต์ย้อนหลัง ${scannedTotal} โพสต์ (คัดเฉพาะตัวว่างจาก LOT เก่า · ข้ามตัวเก่าที่ขายแล้ว ${skippedOldSold} โพสต์)`
+      );
     }
   } else if (beholdUrl) {
     feed = await fetchBeholdFeed(beholdUrl);
+    scannedTotal = feed.length;
     mode = "behold";
   } else if (apifyToken) {
     feed = await fetchApifyFeed({
@@ -342,10 +409,10 @@ export async function runInstagramSync(options?: {
       username: db.config.igUsername,
       resultsLimit: options?.apifyResultsLimit ?? db.config.apifyResultsLimit ?? 60,
     });
+    scannedTotal = feed.length;
     mode = "apify";
   }
 
-  // On first live API sync, replace static local seed records so only 100% live posts appear
   const isOnlyStaticSeed =
     db.products.length > 0 &&
     db.products.every(
@@ -360,7 +427,6 @@ export async function runInstagramSync(options?: {
   let statusUpdatedCount = 0;
   let usedEngine: "gemini" | "local-ai" = "local-ai";
 
-  // Separate new posts vs existing posts so we can visually inspect colors for new posts in fast parallel batches!
   const newPosts: RawIgPost[] = [];
   const existingPairs: { post: RawIgPost; existing: ProductRecord; payloadHash: string }[] = [];
 
@@ -376,7 +442,6 @@ export async function runInstagramSync(options?: {
     }
   }
 
-  // Process existing posts (refresh fresh IG CDN image URLs + detect SOLD edits!)
   for (const { post, existing, payloadHash } of existingPairs) {
     if (mode !== "demo-simulator" && post.mediaUrl) {
       existing.imageUrl = post.mediaUrl;
@@ -393,9 +458,7 @@ export async function runInstagramSync(options?: {
 
       if (existing.isProduct) {
         if (existing.lockStatusFromIgSync) {
-          details.push(
-            `🔒 ข้ามการอัปเดตสถานะ [${existing.code}] เพราะแอดมินเปิดล็อกสถานะไว้`
-          );
+          details.push(`🔒 ข้ามการอัปเดตสถานะ [${existing.code}] เพราะแอดมินเปิดล็อกไว้`);
         } else {
           const detected = detectStatusFromIg(
             post.caption,
@@ -421,13 +484,19 @@ export async function runInstagramSync(options?: {
     }
   }
 
-  // Process new posts in concurrent batches of 14 (fast visual color analysis + AI categorization!)
-  const newRecords = await runInBatches(newPosts, 14, async (post): Promise<ProductRecord> => {
+  // Cap live JPEG decodes per sync so brand-new uncached posts never trigger a serverless timeout
+  let liveDecodesUsed = 0;
+  const newRecords = await runInBatches(newPosts, 12, async (post): Promise<ProductRecord> => {
     const payloadHash = simpleHash(post.caption + JSON.stringify(post.comments));
-    let visualColorHint = post.visualColorHint;
+    let visualColorHint = post.visualColorHint || getCachedGarmentColor(post.id) || undefined;
 
-    // Extract real garment color from the live Instagram photo when no Gemini key or color hint exists
-    if (!visualColorHint && !process.env.GEMINI_API_KEY?.trim() && post.mediaUrl) {
+    if (
+      !visualColorHint &&
+      !process.env.GEMINI_API_KEY?.trim() &&
+      post.mediaUrl &&
+      liveDecodesUsed < MAX_LIVE_COLOR_DECODES_PER_SYNC
+    ) {
+      liveDecodesUsed++;
       const detected = await detectDominantGarmentColor(post.mediaUrl, post.id);
       if (detected) visualColorHint = detected;
     }
@@ -497,7 +566,6 @@ export async function runInstagramSync(options?: {
     };
   });
 
-  // Insert newly discovered records preserving Instagram reverse-chronological order
   if (newRecords.length > 0) {
     db.products = [...newRecords, ...db.products].sort(
       (a, b) => new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime()
@@ -505,7 +573,7 @@ export async function runInstagramSync(options?: {
     for (const r of newRecords) {
       if (r.isProduct) {
         newProductsCount++;
-        if (details.length < 12) {
+        if (details.length < 10) {
           details.push(`+ [${r.code}] ${r.title} → ${r.category} / สี${r.color} / ${r.size}`);
         }
       } else {
@@ -515,25 +583,22 @@ export async function runInstagramSync(options?: {
   }
 
   db.config.lastSyncAt = nowIso;
-  if (mode !== "demo-simulator") {
-    lastLiveSyncMs = Date.now();
-    hasCompletedLiveSync = true;
-  }
 
   const summaryParts: string[] = [];
-  if (newProductsCount > 0) summaryParts.push(`เพิ่มสินค้าใหม่ ${newProductsCount} รายการ`);
-  if (statusUpdatedCount > 0) summaryParts.push(`อัปเดตสถานะจาก IG ${statusUpdatedCount} รายการ`);
+  if (newProductsCount > 0) summaryParts.push(`ดึงสินค้า ${newProductsCount} รายการ`);
+  if (skippedOldSold > 0) summaryParts.push(`ข้ามตัวเก่าที่ขายแล้ว ${skippedOldSold} ชิ้น`);
+  if (statusUpdatedCount > 0) summaryParts.push(`อัปเดตสถานะ ${statusUpdatedCount} รายการ`);
   if (filteredOutNonProductCount > 0)
-    summaryParts.push(`คัดโพสต์ไม่ใช่สินค้าออก ${filteredOutNonProductCount} โพสต์`);
+    summaryParts.push(`คัดประกาศออก ${filteredOutNonProductCount} โพสต์`);
   if (summaryParts.length === 0)
-    summaryParts.push("ข้อมูลทั้งหมดเป็นปัจจุบันแล้ว (อัปเดตลิงก์รูปและสถานะล่าสุดแล้ว)");
+    summaryParts.push("ข้อมูลทั้งหมดเป็นปัจจุบันแล้ว");
 
   const log: SyncLogEntry = {
     id: `log_${Date.now()}`,
     timestamp: nowIso,
     mode,
     aiEngine: usedEngine,
-    fetchedCount: feed.length,
+    fetchedCount: scannedTotal,
     newProductsCount,
     filteredOutNonProductCount,
     statusUpdatedCount,
@@ -542,16 +607,36 @@ export async function runInstagramSync(options?: {
   };
 
   db.syncLogs.unshift(log);
-  db.syncLogs = db.syncLogs.slice(0, 20);
-  writeStore(db);
+  db.syncLogs = db.syncLogs.slice(0, 12);
+
+  if (!options?.skipWriteStore) {
+    writeStore(db);
+    try {
+      revalidateTag("ig-catalog");
+    } catch {
+      // safe outside request context
+    }
+  }
 
   return { log, db };
 }
 
-/**
- * Automatically ensures the storefront always serves fresh live Instagram data
- * (on cold start & every 3 minutes) whenever IG_ACCESS_TOKEN or BEHOLD_FEED_URL is configured.
- */
+// Global Vercel Data Cache (shared across serverless instances, auto-revalidates every 5 minutes!)
+const getCachedLiveCatalog = unstable_cache(
+  async (): Promise<StoreDatabase> => {
+    const { db } = await runInstagramSync({
+      replaceCatalog: true,
+      skipWriteStore: true,
+    });
+    return db;
+  },
+  ["sapapsupap-live-ig-multi-lot-v2"],
+  {
+    revalidate: 300,
+    tags: ["ig-catalog"],
+  }
+);
+
 export async function ensureLiveStoreFresh(): Promise<StoreDatabase> {
   const hasLiveSource = Boolean(
     process.env.IG_ACCESS_TOKEN?.trim() || process.env.BEHOLD_FEED_URL?.trim()
@@ -560,24 +645,13 @@ export async function ensureLiveStoreFresh(): Promise<StoreDatabase> {
     return readStore();
   }
 
-  const age = Date.now() - lastLiveSyncMs;
-  if (hasCompletedLiveSync && age < LIVE_SYNC_TTL_MS) {
+  try {
+    const cached = await getCachedLiveCatalog();
+    // Sync into local writable store so Admin edits work cleanly too
+    writeStore(cached);
+    return cached;
+  } catch (err) {
+    console.error("[Live Auto-Sync] Cache fetch failed, falling back:", err);
     return readStore();
   }
-
-  if (inFlightSync) {
-    return inFlightSync;
-  }
-
-  inFlightSync = runInstagramSync()
-    .then(({ db }) => db)
-    .catch((err) => {
-      console.error("[Live Auto-Sync] Failed, falling back to cached store:", err);
-      return readStore();
-    })
-    .finally(() => {
-      inFlightSync = null;
-    });
-
-  return inFlightSync;
 }
