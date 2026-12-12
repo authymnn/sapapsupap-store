@@ -1,10 +1,12 @@
 import { AdminClient } from "@/components/AdminClient";
-import { getRuntimeIntegrationStatus, readStore } from "@/lib/store";
+import { ensureLiveStoreFresh } from "@/lib/ig-sync";
+import { getRuntimeIntegrationStatus } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
-export default function AdminPage() {
-  const db = readStore();
+export default async function AdminPage() {
+  const db = await ensureLiveStoreFresh();
   const runtime = getRuntimeIntegrationStatus();
 
   return (

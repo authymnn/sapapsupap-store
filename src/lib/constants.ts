@@ -47,11 +47,12 @@ export const COLOR_PALETTE: { name: string; hex: string; keywords: string[] }[] 
 ];
 
 export const SHIRT_CATEGORIES = [
-  "เสื้อยืด",
   "เสื้อเชิ้ต",
-  "เสื้อโปโล",
+  "เสื้อคอจีน",
   "แจ็คเก็ต / เสื้อคลุม",
   "สเวตเตอร์",
+  "เสื้อยืด",
+  "เสื้อโปโล",
 ] as const;
 
 export const PANTS_CATEGORIES = [

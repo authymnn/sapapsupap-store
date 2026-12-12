@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { ensureLiveStoreFresh } from "@/lib/ig-sync";
 import {
   getRuntimeIntegrationStatus,
   readStore,
@@ -7,9 +8,10 @@ import {
 } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export async function GET() {
-  const db = readStore();
+  const db = await ensureLiveStoreFresh();
   const runtime = getRuntimeIntegrationStatus();
   return NextResponse.json({
     config: db.config,

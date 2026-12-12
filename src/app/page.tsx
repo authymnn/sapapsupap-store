@@ -1,10 +1,11 @@
 import { StorefrontClient } from "@/components/StorefrontClient";
-import { readStore } from "@/lib/store";
+import { ensureLiveStoreFresh } from "@/lib/ig-sync";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
-export default function HomePage() {
-  const db = readStore();
+export default async function HomePage() {
+  const db = await ensureLiveStoreFresh();
   return (
     <StorefrontClient
       initialProducts={db.products}

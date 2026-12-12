@@ -180,55 +180,69 @@ function detectCategoryAndGroup(text: string): {
   group: ProductGroup;
   category: string;
 } {
-  const headText = text.split(/\r?\n/).slice(0, 4).join(" ").toLowerCase();
+  const headText = text.split(/\r?\n/).slice(0, 5).join(" ").toLowerCase();
   const withoutPockets = headText.replace(
     /กระเป๋า(?:หน้า|ข้าง|เสื้อ|หลัง|อก|ลับ|เจาะ|แปะ)/g,
     ""
   );
 
+  // 1. Deterministic measurement line markers used by @sapapsupap.store
+  const hasChestMarker = /รอบอก/.test(headText);
+  const hasWaistMarker = /รอบเอว/.test(headText);
+  const hasBagMarker = /สายพร้อมกระเป๋า/.test(headText);
+
   // Pants
-  if (/กางเกงขาบาน|ขาบาน/.test(headText)) {
-    return { group: "pants", category: "กางเกงขาบาน" };
-  }
-  if (/กางเกงทรงกระบอก|ทรงกระบอก/.test(headText)) {
-    return { group: "pants", category: "กางเกงทรงกระบอก" };
-  }
-  if (/กางเกง|pants|trousers|jeans|ยีนส์/.test(headText)) {
+  if (hasWaistMarker || /กางเกง|pants|trousers|jeans/.test(headText)) {
+    if (/ขาบาน/.test(headText)) return { group: "pants", category: "กางเกงขาบาน" };
+    if (/ทรงกระบอก/.test(headText)) return { group: "pants", category: "กางเกงทรงกระบอก" };
     return { group: "pants", category: "กางเกงวินเทจ / อื่นๆ" };
   }
 
-  // Bags (handles store typo "กระเป๋าสะพาน")
-  if (/กระเป๋าย่าม|ย่าม/.test(withoutPockets)) {
-    return { group: "bag", category: "กระเป๋าย่าม" };
-  }
-  if (/สะพายได้หลายแบบ|หูรูด|กระเป๋าเป้|backpack/.test(withoutPockets)) {
-    return { group: "bag", category: "กระเป๋าเป้ / หูรูด" };
-  }
-  if (/tote|โท้ท|ถุงผ้า|กระเป๋าผ้า/.test(withoutPockets)) {
-    return { group: "bag", category: "กระเป๋าโท้ท" };
-  }
-  if (/messenger|เมสเซนเจอร์/.test(withoutPockets)) {
-    return { group: "bag", category: "กระเป๋าเมสเซนเจอร์" };
-  }
-  if (/กระเป๋าสะพาย|กระเป๋าสะพาน|crossbody|sling|shoulder\s*bag|กระเป๋าหนัง/.test(withoutPockets)) {
+  // Bags (including store typo "กระเป๋าสะพาน")
+  if (
+    hasBagMarker ||
+    /กระเป๋าย่าม|ย่าม|กระเป๋าเป้|backpack|กระเป๋าทรงโท้ท|tote|โท้ท|เมสเซนเจอร์|messenger|กระเป๋าสะพาย|กระเป๋าสะพาน|crossbody|shoulder\s*bag/.test(
+      withoutPockets
+    )
+  ) {
+    if (/กระเป๋าย่าม|ย่าม/.test(withoutPockets)) {
+      return { group: "bag", category: "กระเป๋าย่าม" };
+    }
+    if (/สะพายได้หลายแบบ|หูรูด|กระเป๋าเป้|backpack/.test(withoutPockets)) {
+      return { group: "bag", category: "กระเป๋าเป้ / หูรูด" };
+    }
+    if (/tote|โท้ท|ถุงผ้า|กระเป๋าผ้า/.test(withoutPockets)) {
+      return { group: "bag", category: "กระเป๋าโท้ท" };
+    }
+    if (/messenger|เมสเซนเจอร์/.test(withoutPockets)) {
+      return { group: "bag", category: "กระเป๋าเมสเซนเจอร์" };
+    }
     return { group: "bag", category: "กระเป๋าสะพาย" };
   }
 
-  // Shirts / Tops
-  if (/jacket|workwear|chore|แจ็คเก็ต|แจ็กเก็ต|เสื้อคลุม|coat/.test(headText)) {
-    return { group: "shirt", category: "แจ็คเก็ต / เสื้อคลุม" };
-  }
-  if (/sweatshirt|crewneck|hoodie|สเวตเตอร์|คาร์ดิแกน|แขนยาวผ้าสำลี/.test(headText)) {
-    return { group: "shirt", category: "สเวตเตอร์" };
-  }
-  if (/polo|โปโล|คอปก/.test(headText)) {
-    return { group: "shirt", category: "เสื้อโปโล" };
-  }
-  if (/shirt|oxford|เชิ้ต/.test(headText)) {
+  // Shirts / Tops (explicit keywords OR "( รอบอก / ยาว )" marker!)
+  if (
+    hasChestMarker ||
+    /jacket|workwear|chore|แจ็คเก็ต|แจ็กเก็ต|เสื้อคลุม|เสื้อโค้ท|โค้ท|เสื้อสูท|สูท|coat|sweatshirt|crewneck|hoodie|สเวตเตอร์|คาร์ดิแกน|polo|โปโล|คอปก|คอจีน|ทรงจีน|shirt|oxford|เชิ้ต|tee|t-shirt|เสื้อยืด|เสื้อ/.test(
+      headText
+    )
+  ) {
+    if (/jacket|workwear|chore|แจ็คเก็ต|แจ็กเก็ต|เสื้อคลุม|เสื้อโค้ท|โค้ท|เสื้อสูท|สูท|coat/.test(headText)) {
+      return { group: "shirt", category: "แจ็คเก็ต / เสื้อคลุม" };
+    }
+    if (/sweatshirt|crewneck|hoodie|สเวตเตอร์|คาร์ดิแกน|แขนยาวผ้าสำลี/.test(headText)) {
+      return { group: "shirt", category: "สเวตเตอร์" };
+    }
+    if (/คอจีน|ทรงจีน/.test(headText)) {
+      return { group: "shirt", category: "เสื้อคอจีน" };
+    }
+    if (/polo|โปโล|คอปก/.test(headText)) {
+      return { group: "shirt", category: "เสื้อโปโล" };
+    }
+    if (/tee|t-shirt|เสื้อยืด/.test(headText)) {
+      return { group: "shirt", category: "เสื้อยืด" };
+    }
     return { group: "shirt", category: "เสื้อเชิ้ต" };
-  }
-  if (/tee|t-shirt|เสื้อยืด|เสื้อ/.test(headText)) {
-    return { group: "shirt", category: "เสื้อยืด" };
   }
 
   if (/กระเป๋า|\bbag\b/.test(withoutPockets)) {
