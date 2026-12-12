@@ -21,7 +21,8 @@ import {
   BAG_CATEGORIES,
   BAG_SIZE_OPTIONS,
   CLOTHING_SIZE_OPTIONS,
-  COLOR_PALETTE,
+  MAIN_COLOR_FILTER_OPTIONS,
+  MAIN_COLOR_NAMES,
   PANTS_CATEGORIES,
   SHIRT_CATEGORIES,
   STATUS_LABELS,
@@ -85,10 +86,12 @@ export function StorefrontClient({
     [products]
   );
 
+  // Show ONLY LOTs that still have at least 1 available item (hide 100%-sold-out LOTs!)
   const availableLots = useMemo(() => {
     const lots = Array.from(
       new Set(
         visibleCatalog
+          .filter((p) => p.status === "available")
           .map((p) => p.lotCode || p.code.match(/^(L\d+)/i)?.[1]?.toUpperCase())
           .filter((x): x is string => Boolean(x))
       )
@@ -112,13 +115,6 @@ export function StorefrontClient({
     return [...ALL_SIZE_FILTER_OPTIONS];
   }, [groupFilter]);
 
-  const availableColors = useMemo(() => {
-    const presentColors = new Set(visibleCatalog.map((p) => p.color));
-    return COLOR_PALETTE.filter(
-      (c) => presentColors.has(c.name) || c.name === colorFilter
-    );
-  }, [visibleCatalog, colorFilter]);
-
   const availableStyles = useMemo(() => {
     const styleSet = new Set<string>();
     visibleCatalog.forEach((p) => p.styles.forEach((s) => styleSet.add(s)));
@@ -135,7 +131,13 @@ export function StorefrontClient({
           if (itemLot !== lotFilter) return false;
         }
         if (categoryFilter !== "all" && p.category !== categoryFilter) return false;
-        if (colorFilter !== "all" && p.color !== colorFilter) return false;
+        if (colorFilter !== "all") {
+          if (colorFilter === "อื่นๆ") {
+            if (MAIN_COLOR_NAMES.has(p.color)) return false;
+          } else if (p.color !== colorFilter) {
+            return false;
+          }
+        }
         if (sizeFilter !== "all") {
           const buckets = p.standardSizes ?? [];
           if (!buckets.includes(sizeFilter) && p.size !== sizeFilter) return false;
@@ -190,9 +192,29 @@ export function StorefrontClient({
     const pants = visibleCatalog.filter((p) => p.group === "pants").length;
     const bags = visibleCatalog.filter((p) => p.group === "bag").length;
     const available = visibleCatalog.filter((p) => p.status === "available").length;
-    const sold = visibleCatalog.filter((p) => p.status === "sold").length;
-    return { total: visibleCatalog.length, shirts, pants, bags, available, sold };
-  }, [visibleCatalog]);
+    const loadedSold = visibleCatalog.filter((p) => p.status === "sold").length;
+
+    // Reflect @sapapsupap.store's real all-time sold history from Meta IG media_count
+    // while keeping "ตัวว่าง" 100% exact to real available inventory
+    const scannedSold = loadedSold + (config.igScannedSoldCount ?? 0);
+    const allTimeMedia = config.igTotalMediaCount ?? 0;
+    const displaySold =
+      allTimeMedia > available + scannedSold
+        ? Math.max(scannedSold, allTimeMedia - available)
+        : scannedSold;
+    const displayTotal = displaySold + available;
+
+    return {
+      total: visibleCatalog.length,
+      displayTotal,
+      displaySold,
+      shirts,
+      pants,
+      bags,
+      available,
+      sold: loadedSold,
+    };
+  }, [visibleCatalog, config.igTotalMediaCount, config.igScannedSoldCount]);
 
   const activeAdvancedFilterCount = [
     lotFilter !== "all",
@@ -258,12 +280,12 @@ export function StorefrontClient({
       {/* ==================== COMPACT IG-STYLE PROFILE HEADER (No L238 badge) ==================== */}
       <section className="border-b border-[#EAE4D9] bg-white dark:border-[#272522] dark:bg-[#171614]">
         <div className="mx-auto max-w-7xl px-3 py-3 sm:px-6 sm:py-5 lg:px-8">
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
             <div className="flex min-w-0 items-center gap-3 sm:gap-4">
               <img
                 src="/logo.jpg"
                 alt="สภาพสุภาพ สโตร์"
-                className="h-14 w-14 shrink-0 rounded-full border-2 border-[#D8C7B8] object-cover shadow-xs sm:h-16 sm:w-16 dark:border-[#4A433B]"
+                className="h-12 w-12 shrink-0 rounded-full border-2 border-[#D8C7B8] object-cover shadow-xs sm:h-16 sm:w-16 dark:border-[#4A433B]"
               />
               <div className="min-w-0">
                 <h1 className="truncate text-base font-extrabold text-[#181715] sm:text-xl dark:text-[#F5F2EB]">
@@ -282,7 +304,7 @@ export function StorefrontClient({
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5 text-center sm:gap-2.5">
+            <div className="grid grid-cols-3 gap-1.5 text-center sm:flex sm:shrink-0 sm:items-center sm:gap-2.5">
               <button
                 type="button"
                 onClick={() => setStatusFilter("all")}
@@ -292,7 +314,9 @@ export function StorefrontClient({
                     : "bg-[#FAF8F4] text-[#181715] ring-1 ring-[#E6E0D5] hover:bg-[#EFEBE2] dark:bg-[#22201D] dark:text-[#F5F2EB] dark:ring-[#322F2B]"
                 }`}
               >
-                <p className="font-display text-sm font-extrabold sm:text-lg">{stats.total}</p>
+                <p className="font-display text-sm font-extrabold sm:text-lg">
+                  {stats.displayTotal.toLocaleString()}
+                </p>
                 <p className="text-[9.5px] font-semibold sm:text-[10px]">รายการทั้งหมด</p>
               </button>
 
@@ -305,7 +329,9 @@ export function StorefrontClient({
                     : "bg-stone-100 text-stone-700 ring-1 ring-stone-200 hover:bg-stone-200 dark:bg-[#262421] dark:text-stone-300 dark:ring-[#38342F]"
                 }`}
               >
-                <p className="font-display text-sm font-extrabold sm:text-lg">{stats.sold}</p>
+                <p className="font-display text-sm font-extrabold sm:text-lg">
+                  {stats.displaySold.toLocaleString()}
+                </p>
                 <p className="text-[9.5px] font-semibold sm:text-[10px]">ขายแล้ว</p>
               </button>
 
@@ -320,7 +346,9 @@ export function StorefrontClient({
                     : "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-800"
                 }`}
               >
-                <p className="font-display text-sm font-extrabold sm:text-lg">{stats.available}</p>
+                <p className="font-display text-sm font-extrabold sm:text-lg">
+                  {stats.available.toLocaleString()}
+                </p>
                 <p className="text-[9.5px] font-semibold sm:text-[10px]">
                   {statusFilter === "available" ? "ตัวว่าง ✓" : "ตัวว่าง"}
                 </p>
@@ -397,7 +425,7 @@ export function StorefrontClient({
           ))}
         </div>
 
-        {/* Sticky Row 2: Simple AI-Mapped Size Dropdown (S/M/L/XL/Freesize) + Quick Color Swatches */}
+        {/* Sticky Row 2: Compact Dropdowns — ไซส์ · สี (หลัก + อื่นๆ) · LOT (เฉพาะที่ยังว่าง) */}
         <div className="flex items-center gap-1.5 overflow-x-auto border-t border-[#EFECE5] px-3 py-1.5 no-scrollbar dark:border-[#24221F]">
           <select
             aria-label="เลือกไซส์ด่วน"
@@ -418,12 +446,36 @@ export function StorefrontClient({
                 value={opt.id}
                 className="bg-white text-[#181715] dark:bg-[#1C1B19] dark:text-white"
               >
-                ไซส์: {opt.id}
+                ไซส์: {opt.label}
               </option>
             ))}
           </select>
 
-          {availableLots.length > 1 && (
+          <select
+            aria-label="เลือกสีด่วน"
+            value={colorFilter}
+            onChange={(e) => setColorFilter(e.target.value)}
+            className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
+              colorFilter !== "all"
+                ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
+                : "border-[#DCD5C9] bg-white text-stone-700 dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
+            }`}
+          >
+            <option value="all" className="bg-white text-[#181715] dark:bg-[#1C1B19] dark:text-white">
+              สี: ทุกสี
+            </option>
+            {MAIN_COLOR_FILTER_OPTIONS.map((c) => (
+              <option
+                key={c.id}
+                value={c.id}
+                className="bg-white text-[#181715] dark:bg-[#1C1B19] dark:text-white"
+              >
+                {c.label}
+              </option>
+            ))}
+          </select>
+
+          {availableLots.length > 0 && (
             <select
               aria-label="เลือก LOT"
               value={lotFilter}
@@ -448,42 +500,6 @@ export function StorefrontClient({
               ))}
             </select>
           )}
-
-          <span className="h-4 w-px shrink-0 bg-[#DFD8CC] dark:bg-[#34312D]" />
-
-          <button
-            type="button"
-            onClick={() => setColorFilter("all")}
-            className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
-              colorFilter === "all"
-                ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
-                : "border-[#E2DCD1] bg-white text-stone-600 dark:border-[#322F2B] dark:bg-[#1C1B19] dark:text-stone-300"
-            }`}
-          >
-            ทุกสี
-          </button>
-
-          {availableColors.map((c) => {
-            const active = colorFilter === c.name;
-            return (
-              <button
-                key={c.name}
-                type="button"
-                onClick={() => setColorFilter(active ? "all" : c.name)}
-                className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
-                  active
-                    ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
-                    : "border-[#E2DCD1] bg-white text-stone-700 dark:border-[#322F2B] dark:bg-[#1C1B19] dark:text-stone-300"
-                }`}
-              >
-                <span
-                  className="h-2.5 w-2.5 rounded-full border border-black/15 dark:border-white/25"
-                  style={{ backgroundColor: c.hex }}
-                />
-                <span>{c.name}</span>
-              </button>
-            );
-          })}
 
           {hasActiveFilters && (
             <button
@@ -686,49 +702,26 @@ export function StorefrontClient({
                 </div>
               </div>
 
-              {/* Color Swatches */}
-              <div className="mt-4">
-                <p className="mb-1.5 text-[11px] font-bold text-stone-500 dark:text-stone-400">
-                  โทนสี
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setColorFilter("all")}
-                    className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold ${
-                      colorFilter === "all"
-                        ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
-                        : "border-[#E2DCD1] bg-[#FAF8F4] text-stone-600 dark:border-[#322F2B] dark:bg-[#22201D] dark:text-stone-300"
-                    }`}
-                  >
-                    ทุกสี
-                  </button>
-                  {availableColors.map((c) => {
-                    const active = colorFilter === c.name;
-                    return (
-                      <button
-                        key={c.name}
-                        type="button"
-                        onClick={() => setColorFilter(active ? "all" : c.name)}
-                        className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-semibold transition ${
-                          active
-                            ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
-                            : "border-[#E2DCD1] bg-[#FAF8F4] text-stone-700 hover:border-stone-400 dark:border-[#322F2B] dark:bg-[#22201D] dark:text-stone-300"
-                        }`}
-                      >
-                        <span
-                          className="h-2.5 w-2.5 rounded-full border border-black/15 dark:border-white/25"
-                          style={{ backgroundColor: c.hex }}
-                        />
-                        <span>{c.name}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Clean Standard Size Dropdown (AI maps real measurements automatically!) */}
+              {/* Clean Main Dropdowns: สี · ไซส์ · LOT */}
               <div className="mt-4 space-y-2.5">
+                <div>
+                  <label className="mb-1 block text-[11px] font-bold text-stone-500 dark:text-stone-400">
+                    สี (Color)
+                  </label>
+                  <select
+                    value={colorFilter}
+                    onChange={(e) => setColorFilter(e.target.value)}
+                    className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-2.5 py-2 text-xs font-medium text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                  >
+                    <option value="all">ทุกสี</option>
+                    {MAIN_COLOR_FILTER_OPTIONS.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
                 <div>
                   <label className="mb-1 block text-[11px] font-bold text-stone-500 dark:text-stone-400">
                     ไซส์ (AI เทียบจากเอว/อกจริงให้)
@@ -747,7 +740,7 @@ export function StorefrontClient({
                   </select>
                 </div>
 
-                {availableLots.length > 1 && (
+                {availableLots.length > 0 && (
                   <div>
                     <label className="mb-1 block text-[11px] font-bold text-stone-500 dark:text-stone-400">
                       LOT สินค้า

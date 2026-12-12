@@ -300,8 +300,7 @@ export function extractRealMeasurements(
         ? "สะพายได้หลายแบบ · นางแบบสูง 176 cm."
         : "สะพายคล่องตัว · นางแบบสูง 176 cm.";
       const maxDim = Math.max(bagWidth, bagHeight);
-      const bagBucket =
-        maxDim >= 19 ? "ใหญ่ (L)" : maxDim >= 15 ? "กลาง (M)" : "เล็ก (S)";
+      const bagBucket = maxDim >= 19 ? "L" : maxDim >= 15 ? "M" : "S";
       return {
         size,
         shortSize,
@@ -321,7 +320,7 @@ export function extractRealMeasurements(
       shortSize: "หลายแบบ",
       measurements: "สะพายได้หลายแบบ (ดูเทียบสัดส่วนนางแบบ 176 cm.)",
       fitOrCapacity: "สะพายได้หลายแบบ · นางแบบสูง 176 cm.",
-      numeric: { standardSizes: ["กลาง (M)"] },
+      numeric: { standardSizes: ["M"] },
     };
   }
 

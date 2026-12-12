@@ -125,6 +125,8 @@ export interface StoreConfig {
   tagline: string;
   storeLocation: string;
   shippingNote: string;
+  igTotalMediaCount?: number;
+  igScannedSoldCount?: number;
   beholdFeedUrl?: string;
   apifyResultsLimit?: number;
   autoSyncIntervalMinutes: number;

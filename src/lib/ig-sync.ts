@@ -217,6 +217,7 @@ export async function fetchLiveInstagramFeed(): Promise<{
   posts: RawIgPost[];
   totalScanned: number;
   skippedOldSold: number;
+  igTotalMediaCount?: number;
 } | null> {
   const token = process.env.IG_ACCESS_TOKEN?.trim();
   if (!token) return null;
@@ -229,6 +230,25 @@ export async function fetchLiveInstagramFeed(): Promise<{
   const userId = isUnifiedFacebookToken
     ? await resolveUnifiedIgUserId(token)
     : process.env.IG_USER_ID?.trim() || "me";
+
+  // Fetch exact real total post count (media_count) of @sapapsupap.store so sold counter reflects real IG history!
+  let igTotalMediaCount: number | undefined;
+  try {
+    const profileRes = await fetch(
+      `${baseHost}/${encodeURIComponent(userId)}?fields=media_count&access_token=${encodeURIComponent(
+        token
+      )}`,
+      { cache: "no-store", signal: AbortSignal.timeout(6000) }
+    );
+    if (profileRes.ok) {
+      const profileJson = (await profileRes.json()) as { media_count?: number };
+      if (typeof profileJson.media_count === "number" && profileJson.media_count > 0) {
+        igTotalMediaCount = profileJson.media_count;
+      }
+    }
+  } catch {
+    // non-fatal
+  }
 
   // Lightweight fields for ultra-fast multi-page scanning; multi-slide carousel children load on-demand via /api/ig-media/[postId]!
   const fields = "id,caption,media_type,media_url,thumbnail_url,permalink,timestamp";
@@ -304,7 +324,7 @@ export async function fetchLiveInstagramFeed(): Promise<{
     nextUrl = json.paging?.next || null;
   }
 
-  return { posts: kept, totalScanned, skippedOldSold };
+  return { posts: kept, totalScanned, skippedOldSold, igTotalMediaCount };
 }
 
 function nextProductCode(products: ProductRecord[]): string {
@@ -394,6 +414,10 @@ export async function runInstagramSync(options?: {
       feed = live.posts;
       scannedTotal = live.totalScanned;
       skippedOldSold = live.skippedOldSold;
+      if (live.igTotalMediaCount) {
+        db.config.igTotalMediaCount = live.igTotalMediaCount;
+      }
+      db.config.igScannedSoldCount = live.skippedOldSold;
       mode = "live-ig";
       details.push(
         `กวาดโพสต์ย้อนหลัง ${scannedTotal} โพสต์ (คัดเฉพาะตัวว่างจาก LOT เก่า · ข้ามตัวเก่าที่ขายแล้ว ${skippedOldSold} โพสต์)`
@@ -630,7 +654,7 @@ const getCachedLiveCatalog = unstable_cache(
     });
     return db;
   },
-  ["sapapsupap-live-ig-multi-lot-v2"],
+  ["sapapsupap-live-ig-multi-lot-v3"],
   {
     revalidate: 300,
     tags: ["ig-catalog"],

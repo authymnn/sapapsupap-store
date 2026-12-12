@@ -75,26 +75,45 @@ export const ALL_CATEGORIES = [
   ...BAG_CATEGORIES,
 ] as const;
 
-// Standard filterable size buckets (AI automatically maps real เอว/อก/ขนาดกระเป๋า into these!)
+// Main color dropdown options — rare accent colors (ฟ้า, เขียว, etc.) roll into "สีอื่นๆ"
+export const MAIN_COLOR_FILTER_OPTIONS = [
+  { id: "ดำ", label: "สีดำ" },
+  { id: "ขาว", label: "สีขาว" },
+  { id: "น้ำตาล", label: "สีน้ำตาล" },
+  { id: "ครีม / เบจ", label: "สีครีม / เบจ" },
+  { id: "เทา", label: "สีเทา" },
+  { id: "กรมท่า", label: "สีกรมท่า" },
+  { id: "ชมพู / แดง", label: "สีแดง / ชมพู" },
+  { id: "อื่นๆ", label: "สีอื่นๆ (ฟ้า / เขียว / ลายผสม)" },
+] as const;
+
+export const MAIN_COLOR_NAMES = new Set<string>([
+  "ดำ",
+  "ขาว",
+  "น้ำตาล",
+  "ครีม / เบจ",
+  "เทา",
+  "กรมท่า",
+  "ชมพู / แดง",
+]);
+
+// Compact unified size dropdown options (no duplicate S/M/L!)
 export const CLOTHING_SIZE_OPTIONS = [
-  { id: "S", label: "S (อก ≤38\" / เอว 25-28\")" },
-  { id: "M", label: "M (อก 39-42\" / เอว 29-31\")" },
-  { id: "L", label: "L (อก 43-46\" / เอว 32-34\")" },
-  { id: "XL", label: "XL (อก 47-50\" / เอว 35-38\")" },
-  { id: "XXL", label: "XXL (อก 51\"+ / เอว 39\"+)" },
-  { id: "Freesize", label: "Freesize (เอวยืดกว้าง)" },
+  { id: "S", label: "S" },
+  { id: "M", label: "M" },
+  { id: "L", label: "L" },
+  { id: "XL", label: "XL" },
+  { id: "XXL", label: "XXL" },
+  { id: "Freesize", label: "Freesize" },
 ] as const;
 
 export const BAG_SIZE_OPTIONS = [
-  { id: "เล็ก (S)", label: "เล็ก (S) · ต่ำกว่า 15\"" },
-  { id: "กลาง (M)", label: "กลาง (M) · 15–18\"" },
-  { id: "ใหญ่ (L)", label: "ใหญ่ (L) · 19\" ขึ้นไป" },
+  { id: "S", label: "S (ใบเล็ก)" },
+  { id: "M", label: "M (ใบกลาง)" },
+  { id: "L", label: "L (ใบใหญ่)" },
 ] as const;
 
-export const ALL_SIZE_FILTER_OPTIONS = [
-  ...CLOTHING_SIZE_OPTIONS,
-  ...BAG_SIZE_OPTIONS,
-] as const;
+export const ALL_SIZE_FILTER_OPTIONS = [...CLOTHING_SIZE_OPTIONS] as const;
 
 export const WAIST_FILTER_OPTIONS = [
   { id: "24-26", label: "เอว 24–26\"", min: 24, max: 26 },
