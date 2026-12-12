@@ -211,7 +211,11 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
                 className="absolute right-3 bottom-3 left-3 flex items-center justify-center gap-1.5 rounded-full bg-[#181715]/84 px-3.5 py-2 text-xs font-semibold text-white shadow-md backdrop-blur-xs transition hover:bg-[#181715]"
               >
                 <Images className="h-3.5 w-3.5 text-amber-300" />
-                <span>ดูรูปเพิ่มหลายมุม / วีดีโอนายแบบใส่บนโพสต์ IG</span>
+                <span>
+                  {product.group === "hat"
+                    ? "ดูโพสต์หมวกต้นฉบับบน IG (เช็กเลข / เอฟใต้โพสต์)"
+                    : "ดูรูปเพิ่มหลายมุม / วีดีโอนายแบบใส่บนโพสต์ IG"}
+                </span>
                 <ExternalLink className="h-3.5 w-3.5 opacity-80" />
               </a>
             </div>
@@ -248,6 +252,8 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
                 <span className="inline-flex items-center gap-1 rounded-full bg-stone-200/80 px-2.5 py-0.5 font-semibold text-stone-700 dark:bg-[#272522] dark:text-stone-200">
                   {product.group === "bag" ? (
                     <ShoppingBag className="h-3 w-3" />
+                  ) : product.group === "hat" ? (
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-3 w-3"><path d="M4 15c0-4.5 3.6-8 8-8s8 3.5 8 8" /><path d="M2 15c3 1.8 17 1.8 20 0" /></svg>
                   ) : (
                     <Shirt className="h-3 w-3" />
                   )}
@@ -323,7 +329,9 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
 
                 <div className="rounded-2xl border border-[#E6E0D5] bg-white p-2.5 sm:p-3 dark:border-[#2E2C28] dark:bg-[#1F1E1B]">
                   <p className="text-[10px] font-medium text-stone-500 dark:text-stone-400">
-                    {product.group === "bag"
+                    {product.group === "hat"
+                      ? "ขนาดรอบหัว"
+                      : product.group === "bag"
                       ? "ขนาดกระเป๋า"
                       : product.group === "pants"
                       ? "ขนาดเอว / ยาว"
@@ -339,7 +347,9 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
                     <div className="flex items-center gap-1 text-[10px] font-medium text-stone-500 dark:text-stone-400">
                       <Ruler className="h-3 w-3" />
                       <span>
-                        {product.group === "bag"
+                        {product.group === "hat"
+                          ? "รอบหัว / รายละเอียดหมวก"
+                          : product.group === "bag"
                           ? "ขนาดกระเป๋า / ความยาวสาย"
                           : product.group === "pants"
                           ? "รอบเอว / ความยาว"

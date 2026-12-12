@@ -1,4 +1,4 @@
-export type ProductGroup = "shirt" | "pants" | "bag" | "other";
+export type ProductGroup = "shirt" | "pants" | "bag" | "hat" | "other";
 
 export type StockStatus = "available" | "reserved" | "sold";
 

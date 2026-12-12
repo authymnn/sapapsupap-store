@@ -21,6 +21,8 @@ import {
   BAG_CATEGORIES,
   BAG_SIZE_OPTIONS,
   CLOTHING_SIZE_OPTIONS,
+  HAT_CATEGORIES,
+  HAT_SIZE_OPTIONS,
   MAIN_COLOR_FILTER_OPTIONS,
   MAIN_COLOR_NAMES,
   PANTS_CATEGORIES,
@@ -103,14 +105,16 @@ export function StorefrontClient({
     if (groupFilter === "shirt") return [...SHIRT_CATEGORIES];
     if (groupFilter === "pants") return [...PANTS_CATEGORIES];
     if (groupFilter === "bag") return [...BAG_CATEGORIES];
+    if (groupFilter === "hat") return [...HAT_CATEGORIES];
     const fromData = Array.from(new Set(visibleCatalog.map((p) => p.category)));
     return fromData.length > 0
       ? fromData
-      : [...SHIRT_CATEGORIES, ...PANTS_CATEGORIES, ...BAG_CATEGORIES];
+      : [...SHIRT_CATEGORIES, ...PANTS_CATEGORIES, ...BAG_CATEGORIES, ...HAT_CATEGORIES];
   }, [groupFilter, visibleCatalog]);
 
   const availableSizeOptions = useMemo(() => {
     if (groupFilter === "bag") return [...BAG_SIZE_OPTIONS];
+    if (groupFilter === "hat") return [...HAT_SIZE_OPTIONS];
     if (groupFilter === "shirt" || groupFilter === "pants") return [...CLOTHING_SIZE_OPTIONS];
     return [...ALL_SIZE_FILTER_OPTIONS];
   }, [groupFilter]);
@@ -191,6 +195,7 @@ export function StorefrontClient({
     const shirts = visibleCatalog.filter((p) => p.group === "shirt").length;
     const pants = visibleCatalog.filter((p) => p.group === "pants").length;
     const bags = visibleCatalog.filter((p) => p.group === "bag").length;
+    const hats = visibleCatalog.filter((p) => p.group === "hat").length;
     const available = visibleCatalog.filter((p) => p.status === "available").length;
     const loadedSold = visibleCatalog.filter((p) => p.status === "sold").length;
 
@@ -211,6 +216,7 @@ export function StorefrontClient({
       shirts,
       pants,
       bags,
+      hats,
       available,
       sold: loadedSold,
     };
@@ -408,6 +414,7 @@ export function StorefrontClient({
               { id: "shirt", label: `เสื้อ (${stats.shirts})` },
               { id: "pants", label: `กางเกง (${stats.pants})` },
               { id: "bag", label: `กระเป๋า (${stats.bags})` },
+              { id: "hat", label: `หมวก (${stats.hats})` },
             ] as const
           ).map((g) => (
             <button
@@ -684,6 +691,7 @@ export function StorefrontClient({
                       { id: "shirt", label: `เสื้อ (${stats.shirts})` },
                       { id: "pants", label: `กางเกง (${stats.pants})` },
                       { id: "bag", label: `กระเป๋า (${stats.bags})` },
+                      { id: "hat", label: `หมวก (${stats.hats})` },
                     ] as const
                   ).map((g) => (
                     <button
@@ -945,6 +953,8 @@ export function StorefrontClient({
                           <span className="inline-flex items-center gap-1 rounded-full bg-[#181715]/78 px-2.5 py-1 text-[10px] font-semibold text-white backdrop-blur-xs">
                             {product.group === "bag" ? (
                               <ShoppingBag className="h-3 w-3" />
+                            ) : product.group === "hat" ? (
+                              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="h-3 w-3"><path d="M4 15c0-4.5 3.6-8 8-8s8 3.5 8 8" /><path d="M2 15c3 1.8 17 1.8 20 0" /></svg>
                             ) : (
                               <Shirt className="h-3 w-3" />
                             )}

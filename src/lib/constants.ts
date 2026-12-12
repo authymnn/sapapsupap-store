@@ -69,10 +69,19 @@ export const BAG_CATEGORIES = [
   "กระเป๋าเมสเซนเจอร์",
 ] as const;
 
+export const HAT_CATEGORIES = [
+  "หมวกบักเก็ต",
+  "หมวกเบเร่ต์ / ฟักทอง",
+  "หมวกไหมพรม",
+  "หมวกแก๊ป / แฟลตแคป",
+  "หมวกวินเทจ / อื่นๆ",
+] as const;
+
 export const ALL_CATEGORIES = [
   ...SHIRT_CATEGORIES,
   ...PANTS_CATEGORIES,
   ...BAG_CATEGORIES,
+  ...HAT_CATEGORIES,
 ] as const;
 
 // Main color dropdown options — rare accent colors (ฟ้า, เขียว, etc.) roll into "สีอื่นๆ"
@@ -111,6 +120,10 @@ export const BAG_SIZE_OPTIONS = [
   { id: "S", label: "S (ใบเล็ก)" },
   { id: "M", label: "M (ใบกลาง)" },
   { id: "L", label: "L (ใบใหญ่)" },
+] as const;
+
+export const HAT_SIZE_OPTIONS = [
+  { id: "Freesize", label: "Freesize (ดูรอบหัวบนรูป)" },
 ] as const;
 
 export const ALL_SIZE_FILTER_OPTIONS = [...CLOTHING_SIZE_OPTIONS] as const;
@@ -165,6 +178,7 @@ export const GROUP_LABELS = {
   shirt: "เสื้อ",
   pants: "กางเกง",
   bag: "กระเป๋า",
+  hat: "หมวก",
   other: "อื่นๆ",
 } as const;
 

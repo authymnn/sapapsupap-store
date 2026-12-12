@@ -403,7 +403,8 @@ export function AdminClient({
             <p className="text-[11px] text-stone-500">
               เสื้อ {productItems.filter((p) => p.group === "shirt").length} · กางเกง{" "}
               {productItems.filter((p) => p.group === "pants").length} · กระเป๋า{" "}
-              {productItems.filter((p) => p.group === "bag").length}
+              {productItems.filter((p) => p.group === "bag").length} · หมวก{" "}
+              {productItems.filter((p) => p.group === "hat").length}
             </p>
           </div>
           <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4">
@@ -902,7 +903,9 @@ export function AdminClient({
                       <div className="rounded-xl bg-[#FAF8F4] p-3">
                         <span className="text-stone-500">กลุ่ม / ประเภท</span>
                         <p className="mt-0.5 font-bold text-[#181715]">
-                          {aiPreview.group === "bag"
+                          {aiPreview.group === "hat"
+                            ? "หมวก"
+                            : aiPreview.group === "bag"
                             ? "กระเป๋า"
                             : aiPreview.group === "pants"
                             ? "กางเกง"
@@ -1335,6 +1338,7 @@ function EditProductModal({
               <option value="shirt">เสื้อ</option>
               <option value="pants">กางเกง</option>
               <option value="bag">กระเป๋า</option>
+              <option value="hat">หมวก</option>
             </select>
           </div>
 

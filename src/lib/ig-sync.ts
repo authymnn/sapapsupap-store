@@ -44,8 +44,8 @@ interface ApifyPostNode {
   childPosts?: { displayUrl?: string; url?: string }[];
 }
 
-const MAX_LIVE_IG_PAGES = 12; // 1,200 posts (~24 LOTs back!)
-const MAX_CATALOG_ITEMS = 600; // Hard safety cap — prioritizes STILL AVAILABLE items
+const MAX_LIVE_IG_PAGES = 17; // 1,700 posts (~30 LOTs + multi-hat sale drops!)
+const MAX_CATALOG_ITEMS = 800; // Hard safety cap — prioritizes STILL AVAILABLE items + all hat drops
 const MAX_LIVE_COLOR_DECODES_PER_SYNC = 12; // Prevents cold-start timeout on brand-new LOTs
 
 // ============================================================================
@@ -204,6 +204,49 @@ function isQuickProductCaption(caption: string): boolean {
   return /\bL\d{2,4}\.\d+/i.test(head) || /▪️\s*ราคา/.test(caption);
 }
 
+interface ParsedHatCarouselItem {
+  itemNo: number;
+  sold: boolean;
+  price: number | null;
+  featureNote?: string;
+  defectNote?: string;
+}
+
+function isMultiHatCarouselCaption(caption: string): boolean {
+  return /หมวก/.test(caption) && /รายละเอียดราคาแต่ละใบ|เอฟตามเลข/.test(caption);
+}
+
+function parseMultiHatCarouselItems(caption: string): ParsedHatCarouselItem[] {
+  const items: ParsedHatCarouselItem[] = [];
+  for (const rawLine of caption.split(/\r?\n/)) {
+    const m = rawLine.trim().match(/^(\d{1,3})\s*[\.\):\-]\s*(.+)$/);
+    if (!m) continue;
+    const itemNo = Number(m[1]);
+    const body = m[2].trim();
+    if (/❌|\bsold\b|ขายแล้ว|ปิด/i.test(body)) {
+      items.push({ itemNo, sold: true, price: null });
+      continue;
+    }
+    const priceMatch = body.match(/(\d{2,4})\s*(?:฿|บาท)?/);
+    const price = priceMatch ? Number(priceMatch[1]) : null;
+    if (!price || price < 30 || price > 20000) continue;
+
+    const parenMatch = body.match(/\(([^)]+)\)/);
+    const note = parenMatch?.[1]?.trim();
+    const isDefect = Boolean(
+      note && /เปื้อน|ตำหนิ|ขาด|รู|สีตก|ซีด|ขุย|ด่าง|เหลือง|รอย/i.test(note)
+    );
+    items.push({
+      itemNo,
+      sold: false,
+      price,
+      featureNote: note && !isDefect ? note : undefined,
+      defectNote: note && isDefect ? note : undefined,
+    });
+  }
+  return items;
+}
+
 function trimBoilerplateCaption(caption: string): string {
   // Trim repeated store footer boilerplate so 550+ items stay compact (< 400KB) for fast global caching
   const cutoff = caption.indexOf("❗️โปรดอ่านก่อนสั่งซื้อ");
@@ -259,6 +302,11 @@ export async function fetchLiveInstagramFeed(): Promise<{
   )}`;
 
   const kept: RawIgPost[] = [];
+  const pendingMultiHatPosts: {
+    item: GraphIgMediaNode;
+    primaryImage: string;
+    items: ParsedHatCarouselItem[];
+  }[] = [];
   let totalScanned = 0;
   let skippedOldSold = 0;
 
@@ -295,8 +343,21 @@ export async function fetchLiveInstagramFeed(): Promise<{
 
       const rawCap = item.caption || "";
 
+      // Special handler: Multi-hat sale carousel posts ("~ sale🔥 หมวกหลากหลายแนว ~")
+      // Each post has 1 cover collage slide + N individual hat slides (1 per numbered line)
+      if (isMultiHatCarouselCaption(rawCap)) {
+        const parsedHats = parseMultiHatCarouselItems(rawCap);
+        const soldCount = parsedHats.filter((h) => h.sold).length;
+        const availCount = parsedHats.filter((h) => !h.sold).length;
+        skippedOldSold += soldCount;
+        if (availCount > 0) {
+          pendingMultiHatPosts.push({ item, primaryImage, items: parsedHats });
+        }
+        continue;
+      }
+
       // Page 1 (latest 100 posts): keep ALL (available + sold + notices so Admin shows filtered notices)
-      // Pages 2..12 (older LOTs): keep ONLY STILL-AVAILABLE product posts!
+      // Pages 2..17 (older LOTs): keep ONLY STILL-AVAILABLE product posts!
       if (page > 1) {
         if (!isQuickProductCaption(rawCap)) continue;
         if (isQuickSoldCaption(rawCap)) {
@@ -324,7 +385,85 @@ export async function fetchLiveInstagramFeed(): Promise<{
     nextUrl = json.paging?.next || null;
   }
 
-  return { posts: kept, totalScanned, skippedOldSold, igTotalMediaCount };
+  // Expand available individual hats from multi-hat carousel posts (fetches children in fast parallel batches!)
+  if (pendingMultiHatPosts.length > 0) {
+    const expandedGroups = await runInBatches(pendingMultiHatPosts, 10, async (entry) => {
+      let childUrls: string[] = [];
+      try {
+        const childRes = await fetch(
+          `${baseHost}/${encodeURIComponent(
+            entry.item.id
+          )}?fields=children%7Bid,media_url,thumbnail_url%7D&access_token=${encodeURIComponent(
+            token
+          )}`,
+          { cache: "no-store", signal: AbortSignal.timeout(8000) }
+        );
+        if (childRes.ok) {
+          const childJson = (await childRes.json()) as {
+            children?: { data?: { id: string; media_url?: string; thumbnail_url?: string }[] };
+          };
+          childUrls = (childJson.children?.data ?? [])
+            .map((c) => c.media_url || c.thumbnail_url)
+            .filter((u): u is string => Boolean(u));
+        }
+      } catch {
+        // Fallback to primaryImage if children call fails
+      }
+
+      const hasCoverSlide = childUrls.length === entry.items.length + 1;
+      const coverUrl = hasCoverSlide ? childUrls[0] : undefined;
+      const baseTime = new Date(entry.item.timestamp || Date.now()).getTime();
+      const shortcodeMatch = entry.item.permalink?.match(/\/(?:p|reel)\/([^/]+)/);
+      const baseShortcode = shortcodeMatch?.[1] || entry.item.id;
+      const permalink =
+        entry.item.permalink ||
+        `https://www.instagram.com/${process.env.IG_USERNAME || "sapapsupap.store"}/`;
+
+      const expanded: RawIgPost[] = [];
+      entry.items.forEach((hat, idx) => {
+        if (hat.sold) return;
+        const slideUrl =
+          (hasCoverSlide ? childUrls[idx + 1] : childUrls[idx]) || entry.primaryImage;
+        const mediaUrls =
+          coverUrl && coverUrl !== slideUrl ? [slideUrl, coverUrl] : [slideUrl];
+        const titleSuffix = hat.featureNote ? ` (${hat.featureNote})` : "";
+        const syntheticCaption = [
+          `HAT #${hat.itemNo} หมวกวินเทจ ใบที่ ${hat.itemNo}${titleSuffix}`,
+          `▪️Size: ดูรอบหัวบนรูป (cm)`,
+          `( รอบหัว cm* )`,
+          `▪️ตำหนิ: ${hat.defectNote || ""}`,
+          `▪️ราคา: ${hat.price}฿`,
+          `🌐 ค่าส่งเหมา 40฿ · เอฟตามเลข ${hat.itemNo} ใต้โพสต์หรือทักแชทได้เลย`,
+        ].join("\n");
+
+        expanded.push({
+          id: `${entry.item.id}_hat_${hat.itemNo}`,
+          shortcode: `${baseShortcode}_hat_${hat.itemNo}`,
+          permalink,
+          mediaUrl: slideUrl,
+          mediaUrls,
+          caption: syntheticCaption,
+          timestamp: new Date(baseTime - idx * 1000).toISOString(),
+          comments: [] as IgComment[],
+          isSimulated: false,
+        });
+      });
+
+      return expanded;
+    });
+
+    for (const group of expandedGroups) {
+      for (const post of group) {
+        kept.push(post);
+      }
+    }
+  }
+
+  // Keep newest posts + ALL multi-hat drops within safety cap
+  kept.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
+  const finalPosts = kept.slice(0, MAX_CATALOG_ITEMS);
+
+  return { posts: finalPosts, totalScanned, skippedOldSold, igTotalMediaCount };
 }
 
 function nextProductCode(products: ProductRecord[]): string {
@@ -654,7 +793,7 @@ const getCachedLiveCatalog = unstable_cache(
     });
     return db;
   },
-  ["sapapsupap-live-ig-multi-lot-v3"],
+  ["sapapsupap-live-ig-multi-lot-v4"],
   {
     revalidate: 300,
     tags: ["ig-catalog"],

@@ -140,6 +140,12 @@ function extractLotAndItemCode(caption: string): {
       lotCode: `L${itemMatch[2]}`,
     };
   }
+  const hatSaleMatch = caption.match(/\b(HAT\s*#\d{1,3})\b/i);
+  if (hatSaleMatch) {
+    return {
+      codeHint: hatSaleMatch[1].replace(/\s+/g, " ").toUpperCase(),
+    };
+  }
   const lotOnly = caption.match(/\bLOT\s*(\d{2,4})\b/i);
   if (lotOnly) {
     return { lotCode: `L${lotOnly[1]}` };
@@ -190,6 +196,29 @@ function detectCategoryAndGroup(text: string): {
   const hasChestMarker = /รอบอก/.test(headText);
   const hasWaistMarker = /รอบเอว/.test(headText);
   const hasBagMarker = /สายพร้อมกระเป๋า/.test(headText);
+  const hasHatMarker = /รอบหัว|รอบศีรษะ/.test(headText);
+
+  // Hats (multi-hat sale drops + single-hat LOT posts)
+  if (
+    hasHatMarker ||
+    /หมวก|บัคเก็ต|บักเก็ต|เบเร่ต์|เบเรต์|หมวกฟักทอง|บีนนี่|flat\s*cap|beanie|beret|bucket\s*hat/.test(
+      headText
+    )
+  ) {
+    if (/บัคเก็ต|บักเก็ต|bucket/.test(headText)) {
+      return { group: "hat", category: "หมวกบักเก็ต" };
+    }
+    if (/เบเร่ต์|เบเรต์|ฟักทอง|beret/.test(headText)) {
+      return { group: "hat", category: "หมวกเบเร่ต์ / ฟักทอง" };
+    }
+    if (/ไหมพรม|บีนนี่|beanie|knit/.test(headText)) {
+      return { group: "hat", category: "หมวกไหมพรม" };
+    }
+    if (/แก๊ป|flat\s*cap|นักบิน|\bcap\b/.test(headText)) {
+      return { group: "hat", category: "หมวกแก๊ป / แฟลตแคป" };
+    }
+    return { group: "hat", category: "หมวกวินเทจ / อื่นๆ" };
+  }
 
   // Pants
   if (hasWaistMarker || /กางเกง|pants|trousers|jeans/.test(headText)) {
@@ -278,6 +307,76 @@ export function extractRealMeasurements(
 } {
   const headText = caption.split(/\r?\n/).slice(0, 5).join("\n");
 
+  if (group === "hat") {
+    // Pattern 1: Size: 50-52 / 56-64 / 54~ / 56 (รอบหัว cm)
+    const headCmMatch = headText.match(
+      /size\s*[:：]?\s*(\d{2})(?:\s*[-–~]\s*(\d{2}))?(~)?/i
+    );
+    const dimMatch = headText.match(
+      /size\s*[:：]?\s*(\d{1,2}(?:\.\d)?)\s*[*x×]\s*(\d{1,2}(?:\.\d)?)/i
+    );
+    const isTwoSided = /ใส่ได้สองด้าน/.test(headText);
+    const modelNote = /แบบสูง/.test(headText)
+      ? "นายแบบสูง 176 cm."
+      : "ดูขนาดรอบหัว (cm) บนรูปได้เลย";
+
+    if (headCmMatch && !dimMatch) {
+      const minCm = Number(headCmMatch[1]);
+      const maxCm = headCmMatch[2] ? Number(headCmMatch[2]) : undefined;
+      const tilde = Boolean(headCmMatch[3]);
+      if (minCm >= 46 && minCm <= 68) {
+        const rangeStr = maxCm
+          ? `${minCm}-${maxCm} cm`
+          : tilde
+          ? `${minCm}~ cm`
+          : `${minCm} cm`;
+        return {
+          size: `รอบหัว ${rangeStr}`,
+          shortSize: rangeStr,
+          measurements: `รอบหัว ${rangeStr}`,
+          fitOrCapacity: isTwoSided
+            ? `ใส่ได้สองด้าน · ${modelNote}`
+            : `หมวกวินเทจคัดสรร · ${modelNote}`,
+          numeric: { standardSizes: ["Freesize"] },
+        };
+      }
+    }
+
+    if (dimMatch) {
+      const w = Number(dimMatch[1]);
+      const h = Number(dimMatch[2]);
+      return {
+        size: `ขนาด ${w}×${h}"`,
+        shortSize: `${w}×${h}"`,
+        measurements: `กว้าง×ยาว ${w}×${h}"`,
+        fitOrCapacity: `หมวกวินเทจคัดสรร · ${modelNote}`,
+        numeric: { standardSizes: ["Freesize"] },
+      };
+    }
+
+    if (/ดูรอบหัวบนรูป/.test(headText)) {
+      return {
+        size: "ดูรอบหัวบนรูป (cm)",
+        shortSize: "ดูในรูป",
+        measurements: "ระบุรอบหัว (cm) ไว้ด้านบนรูปสินค้า",
+        fitOrCapacity: isTwoSided
+          ? "ใส่ได้สองด้าน · เอฟตามเลขใต้โพสต์หรือทัก DM ได้เลย"
+          : "หมวกวินเทจคัดสรร · ดูรอบหัว (cm) บนรูปได้เลย",
+        numeric: { standardSizes: ["Freesize"] },
+      };
+    }
+
+    return {
+      size: "Freesize",
+      shortSize: "Freesize",
+      measurements: "Freesize (รอบหัวมาตรฐาน)",
+      fitOrCapacity: isTwoSided
+        ? `ใส่ได้สองด้าน · ${modelNote}`
+        : `หมวกวินเทจคัดสรร · ${modelNote}`,
+      numeric: { standardSizes: ["Freesize"] },
+    };
+  }
+
   if (group === "bag") {
     // Pattern: Size: 17*17/37 or 14*10 / 30
     const realBagMatch = headText.match(
@@ -295,10 +394,10 @@ export function extractRealMeasurements(
         ? `กระเป๋า ${bagWidth}×${bagHeight}" · สายรวม ${bagStrap}"`
         : `กระเป๋า ${bagWidth}×${bagHeight}"`;
       const fitOrCapacity = /สายปรับได้/.test(headText)
-        ? "สายปรับระดับได้ · นางแบบสูง 176 cm."
+        ? "สายปรับระดับได้ · นายแบบสูง 176 cm."
         : /หลายแบบ/.test(headText)
-        ? "สะพายได้หลายแบบ · นางแบบสูง 176 cm."
-        : "สะพายคล่องตัว · นางแบบสูง 176 cm.";
+        ? "สะพายได้หลายแบบ · นายแบบสูง 176 cm."
+        : "สะพายคล่องตัว · นายแบบสูง 176 cm.";
       const maxDim = Math.max(bagWidth, bagHeight);
       const bagBucket = maxDim >= 19 ? "L" : maxDim >= 15 ? "M" : "S";
       return {
@@ -318,8 +417,8 @@ export function extractRealMeasurements(
     return {
       size: "สะพายได้หลายแบบ",
       shortSize: "หลายแบบ",
-      measurements: "สะพายได้หลายแบบ (ดูเทียบสัดส่วนนางแบบ 176 cm.)",
-      fitOrCapacity: "สะพายได้หลายแบบ · นางแบบสูง 176 cm.",
+      measurements: "สะพายได้หลายแบบ (ดูเทียบสัดส่วนนายแบบ 176 cm.)",
+      fitOrCapacity: "สะพายได้หลายแบบ · นายแบบสูง 176 cm.",
       numeric: { standardSizes: ["M"] },
     };
   }
@@ -363,10 +462,10 @@ export function extractRealMeasurements(
         ? `${waistLabel}" / ยาว ${garmentLength}"`
         : `${waistLabel}"`;
       const fitOrCapacity = /เชือกผูกเอว/.test(headText)
-        ? "เอวยืดมีเชือกผูกปรับได้ · นางแบบสูง 176 cm."
+        ? "เอวยืดมีเชือกผูกปรับได้ · นายแบบสูง 176 cm."
         : /ขาบาน/.test(headText)
-        ? "ทรงขาบานเอวยืด ใส่สบาย · นางแบบสูง 176 cm."
-        : "ทรงสวยผ้าใส่สบาย · นางแบบสูง 176 cm.";
+        ? "ทรงขาบานเอวยืด ใส่สบาย · นายแบบสูง 176 cm."
+        : "ทรงสวยผ้าใส่สบาย · นายแบบสูง 176 cm.";
 
       // AI maps exact waist range [waistMin, waistMax] into ALL fitting standard S/M/L/XL/XXL/Freesize filter buckets!
       const standardSizes: string[] = [];
@@ -420,8 +519,8 @@ export function extractRealMeasurements(
       : `อก ${chest}"`;
     const fitOrCapacity =
       /oversize|โอเวอร์ไซส์/i.test(headText) || chest >= 46
-        ? "ทรง Oversize ใส่หลวมสวย · นางแบบสูง 176 cm."
-        : "ทรงวินเทจคัดสรร ใส่สบาย · นางแบบสูง 176 cm.";
+        ? "ทรง Oversize ใส่หลวมสวย · นายแบบสูง 176 cm."
+        : "ทรงวินเทจคัดสรร ใส่สบาย · นายแบบสูง 176 cm.";
     const standardSizes: string[] = [];
     if (chest <= 38) standardSizes.push("S");
     else if (chest <= 42) standardSizes.push("M");
@@ -459,7 +558,11 @@ function detectStyles(caption: string, group: ProductGroup, category: string): s
   if (/ทำงาน|เชิ้ต|โท้ท|ขาบาน/.test(headText)) styles.add("ใส่ทำงาน");
   if (/เที่ยว|หลายแบบ|สตรีท|แจ็คเก็ต|สเวตเตอร์|กระเป๋า/.test(headText)) styles.add("ใส่เที่ยว");
   if (/คาเฟ่|ลายสก๊อต|ย่าม|โปโล|ขาบาน/.test(headText)) styles.add("คาเฟ่");
-  if (group === "bag" || /unisex|ทรงกระบอก/.test(headText)) styles.add("Unisex");
+  if (group === "bag" || group === "hat" || /unisex|ทรงกระบอก/.test(headText)) styles.add("Unisex");
+  if (group === "hat") {
+    styles.add("ใส่เที่ยว");
+    styles.add("คาเฟ่");
+  }
   if (category === "แจ็คเก็ต / เสื้อคลุม") styles.add("สตรีท");
 
   return Array.from(styles).slice(0, 4);
@@ -478,6 +581,7 @@ function extractTitle(caption: string, fallbackCategory: string): string {
   if (firstLine) {
     const cleaned = firstLine
       .replace(/^L\d{2,4}\.\d{1,3}\s*/i, "")
+      .replace(/^HAT\s*#\d{1,3}\s*/i, "")
       .replace(/กระเป๋าสะพาน/g, "กระเป๋าสะพาย")
       .replace(/❌\s*(sold\s*out|sold|ขายแล้ว)/gi, "")
       .replace(/^[•\-–—✨🔥🖤🤍🤎💚💙📌🛍️🎒👕]+\s*/g, "")
@@ -541,7 +645,14 @@ export function classifyLocally(
   }
 
   const title = extractTitle(caption, category);
-  const groupTh = group === "bag" ? "กระเป๋า" : group === "pants" ? "กางเกง" : "เสื้อ";
+  const groupTh =
+    group === "hat"
+      ? "หมวก"
+      : group === "bag"
+      ? "กระเป๋า"
+      : group === "pants"
+      ? "กางเกง"
+      : "เสื้อ";
 
   return {
     isProduct: true,
@@ -622,12 +733,12 @@ export async function classifyIgPostWithAI(params: {
 
   try {
     const client = new GoogleGenAI({ apiKey });
-    const promptText = `คุณคือระบบ AI คัดกรองสินค้าสำหรับร้าน @${params.igUsername} (สภาพสุภาพ.สโตร์) ซึ่งขายเสื้อ กางเกง และกระเป๋ามือสอง
+    const promptText = `คุณคือระบบ AI คัดกรองสินค้าสำหรับร้าน @${params.igUsername} (สภาพสุภาพ.สโตร์) ซึ่งขายเสื้อ กางเกง กระเป๋า และหมวกมือสอง
 ดูรูปภาพจริง (เพื่อระบุโทนสีจริงของสินค้า) และอ่านแคปชันด้านล่าง แล้วส่งผลลัพธ์เป็น JSON ตาม Schema เท่านั้น:
 
 กฎสำคัญ:
 1. ถ้าเป็นโพสต์แจ้งจัดส่ง / รีวิว / โพสต์สรุปล็อตลงครบแล้ว / Teaser ให้ตั้ง isProduct = false
-2. group: "shirt" (เสื้อ), "pants" (กางเกง), "bag" (กระเป๋า), หรือ "other"
+2. group: "shirt" (เสื้อ), "pants" (กางเกง), "bag" (กระเป๋า), "hat" (หมวก), หรือ "other"
 3. category เลือกจาก: ${ALL_CATEGORIES.join(", ")}
 4. color ดูจากรูปภาพจริง เลือกจาก: ${COLOR_PALETTE.map((c) => c.name).join(", ")}
 5. styles เลือก 1-4 ค่า จาก: ${ALL_STYLES.join(", ")}
@@ -660,7 +771,7 @@ ${params.caption}
         confidence: { type: "number" },
         reason: { type: "string" },
         title: { type: "string" },
-        group: { type: "string", enum: ["shirt", "pants", "bag", "other"] },
+        group: { type: "string", enum: ["shirt", "pants", "bag", "hat", "other"] },
         category: { type: "string" },
         color: { type: "string" },
         styles: { type: "array", items: { type: "string" } },
@@ -696,7 +807,10 @@ ${params.caption}
 
     const parsed = JSON.parse(rawText);
     const validGroup: ProductGroup =
-      parsed.group === "bag" || parsed.group === "pants" || parsed.group === "shirt"
+      parsed.group === "hat" ||
+      parsed.group === "bag" ||
+      parsed.group === "pants" ||
+      parsed.group === "shirt"
         ? parsed.group
         : "other";
     const paletteMatch = COLOR_PALETTE.find((c) => c.name === parsed.color);
