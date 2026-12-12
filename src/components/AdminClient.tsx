@@ -1,0 +1,1361 @@
+"use client";
+
+import { useState } from "react";
+import Link from "next/link";
+import {
+  AlertCircle,
+  BookOpen,
+  Check,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Filter,
+  Instagram,
+  KeyRound,
+  Lock,
+  MessageSquare,
+  Pencil,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Shirt,
+  ShoppingBag,
+  Sparkles,
+  Trash2,
+  Unlock,
+  Wand2,
+} from "lucide-react";
+import {
+  ALL_CATEGORIES,
+  ALL_SIZES,
+  ALL_STYLES,
+  COLOR_PALETTE,
+  STATUS_LABELS,
+  STATUS_SOURCE_LABELS,
+} from "@/lib/constants";
+import type {
+  AiClassificationResult,
+  ProductRecord,
+  RawIgPost,
+  StockStatus,
+  StoreConfig,
+  SyncLogEntry,
+} from "@/lib/types";
+import { Navbar } from "./Navbar";
+
+interface RuntimeStatus {
+  hasGemini: boolean;
+  hasLiveIg: boolean;
+  aiModel: string;
+  igMode: string;
+}
+
+interface AdminClientProps {
+  initialProducts: ProductRecord[];
+  initialConfig: StoreConfig;
+  initialSyncLogs: SyncLogEntry[];
+  initialPendingDrops: RawIgPost[];
+  initialRuntime: RuntimeStatus;
+}
+
+const SAMPLE_IMAGES = [
+  { label: "เสื้อยืดดำฟอก", url: "/products/vintage-black-tee.jpg" },
+  { label: "เสื้อเชิ้ตฟ้า Oxford", url: "/products/oxford-blue-shirt.jpg" },
+  { label: "เสื้อโปโลครีม", url: "/products/cream-knit-polo.jpg" },
+  { label: "แจ็คเก็ตน้ำตาล", url: "/products/brown-work-jacket.jpg" },
+  { label: "สเวตเตอร์เบอร์กันดี", url: "/products/burgundy-sweatshirt.jpg" },
+  { label: "กระเป๋าโท้ทขาว", url: "/products/canvas-tote-bag.jpg" },
+  { label: "กระเป๋าสะพายข้างเขียว", url: "/products/olive-crossbody-bag.jpg" },
+  { label: "กระเป๋าสะพายไหล่ดำ", url: "/products/black-shoulder-bag.jpg" },
+  { label: "กระเป๋าเมสเซนเจอร์เบจ", url: "/products/corduroy-messenger-bag.jpg" },
+];
+
+const CAPTION_PRESETS = [
+  {
+    label: "โพสต์เสื้อเชิ้ตใหม่",
+    imageUrl: "/products/oxford-blue-shirt.jpg",
+    ownerComment: "",
+    caption: `Vintage Chambray Work Shirt สีฟ้าอ่อน 🩵
+เสื้อเชิ้ตแขนยาวผ้านุ่ม ใส่ทำงานหรือใส่คลุมไปคาเฟ่ได้หมด ทรง Oversize
+Size L | อก 45 ยาว 29
+ราคา 580.- พร้อมส่ง สนใจทัก DM ได้เลยครับ`,
+  },
+  {
+    label: "โพสต์กระเป๋าใบใหม่",
+    imageUrl: "/products/corduroy-messenger-bag.jpg",
+    ownerComment: "",
+    caption: `Minimal Corduroy Messenger Bag กระเป๋าผ้าลูกฟูก สีเบจ 🎒
+กระเป๋าเมสเซนเจอร์ใบใหญ่ ใส่โน้ตบุ๊ก 15" ใส่ไปเรียนหรือใส่ทำงานสบายๆ Unisex
+ขนาด 38x29x11 cm
+ราคา 640 บาท พร้อมส่ง`,
+  },
+  {
+    label: "โพสต์ขายแล้ว (ร้านเม้นต์ปิด)",
+    imageUrl: "/products/black-shoulder-bag.jpg",
+    ownerComment: "❌ ปิดการขายครับ ขอบคุณลูกค้ามากครับ",
+    caption: `Classic Matte Leather Shoulder Bag กระเป๋าสะพายไหล่ สีดำ 🖤
+ใบเล็กกะทัดรัด สไตล์มินิมอล คาเฟ่ 25x14x7 cm
+ราคา 690.-`,
+  },
+  {
+    label: "โพสต์ประกาศร้าน (AI ต้องคัดออก)",
+    imageUrl: "/products/canvas-tote-bag.jpg",
+    ownerComment: "",
+    caption: `📦 ประกาศแจ้งวันหยุดร้านครับ!
+ร้านหยุดส่งของวันอาทิตย์ 1 วัน กลับมาส่งรอบปกติวันจันทร์ 15.00 น.
+ขอบคุณลูกค้าทุกท่านที่อุดหนุน @sapapsupap.store ครับ 🙏`,
+  },
+];
+
+type AdminTab = "catalog" | "ai-tester" | "filtered-logs" | "ig-api-guide";
+
+export function AdminClient({
+  initialProducts,
+  initialConfig,
+  initialSyncLogs,
+  initialPendingDrops,
+  initialRuntime,
+}: AdminClientProps) {
+  const [activeTab, setActiveTab] = useState<AdminTab>("catalog");
+  const [products, setProducts] = useState<ProductRecord[]>(initialProducts);
+  const [config, setConfig] = useState<StoreConfig>(initialConfig);
+  const [syncLogs, setSyncLogs] = useState<SyncLogEntry[]>(initialSyncLogs);
+  const [pendingDrops, setPendingDrops] = useState<RawIgPost[]>(initialPendingDrops);
+  const [runtime, setRuntime] = useState<RuntimeStatus>(initialRuntime);
+
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [editingProduct, setEditingProduct] = useState<ProductRecord | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+
+  // AI Tester state
+  const [testCaption, setTestCaption] = useState(CAPTION_PRESETS[0].caption);
+  const [testOwnerComment, setTestOwnerComment] = useState("");
+  const [testImageUrl, setTestImageUrl] = useState(CAPTION_PRESETS[0].imageUrl);
+  const [aiPreview, setAiPreview] = useState<AiClassificationResult | null>(null);
+  const [isTestingAi, setIsTestingAi] = useState(false);
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 3500);
+  };
+
+  const productItems = products.filter((p) => p.isProduct);
+  const filteredOutItems = products.filter((p) => !p.isProduct);
+
+  const handleSync = async (pullNextPendingDrop = false) => {
+    setIsSyncing(true);
+    try {
+      const res = await fetch("/api/sync", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pullNextPendingDrop }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(`เกิดข้อผิดพลาด: ${data.error || "ซิงก์ไม่สำเร็จ"}`);
+        return;
+      }
+      setProducts(data.products);
+      setConfig(data.config);
+      setSyncLogs(data.syncLogs);
+      setPendingDrops(data.pendingIgDrops);
+      setRuntime(data.runtime);
+      showToast(data.log?.summary || "ซิงก์ข้อมูลสำเร็จ");
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleSimulateIgAction = async (
+    product: ProductRecord,
+    action: "mark_sold_caption" | "mark_sold_comment" | "mark_reserved_comment" | "restore_available"
+  ) => {
+    setBusyId(product.id);
+    try {
+      const res = await fetch("/api/ig-simulator", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ igPostId: product.igPostId, action }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || "จำลองไม่สำเร็จ");
+        return;
+      }
+      setProducts(data.products);
+      setConfig(data.config);
+      setSyncLogs(data.syncLogs);
+      setPendingDrops(data.pendingIgDrops);
+      showToast(data.log?.summary || "จำลองอัปเดต IG และซิงก์สำเร็จ");
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handlePatchProduct = async (id: string, patch: Partial<ProductRecord>) => {
+    setBusyId(id);
+    try {
+      const res = await fetch(`/api/products/${encodeURIComponent(id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      const data = await res.json();
+      if (res.ok && data.product) {
+        setProducts((prev) => prev.map((p) => (p.id === id ? data.product : p)));
+        if (editingProduct?.id === id) setEditingProduct(null);
+        showToast(`บันทึกการแก้ไข [${data.product.code}] เรียบร้อย`);
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDeleteProduct = async (product: ProductRecord) => {
+    setBusyId(product.id);
+    try {
+      const res = await fetch(`/api/products/${encodeURIComponent(product.id)}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        setProducts((prev) => prev.filter((p) => p.id !== product.id));
+        showToast(`ลบ [${product.code}] ออกจากแค็ตตาล็อกแล้ว`);
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleUpdateConfig = async (patch: Partial<StoreConfig>) => {
+    const res = await fetch("/api/store", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    const data = await res.json();
+    if (res.ok && data.config) {
+      setConfig(data.config);
+      showToast("บันทึกการตั้งค่าการซิงก์แล้ว");
+    }
+  };
+
+  const handleResetDemo = async () => {
+    setIsSyncing(true);
+    try {
+      const res = await fetch("/api/store", { method: "DELETE" });
+      const data = await res.json();
+      if (res.ok) {
+        setProducts(data.products);
+        setConfig(data.config);
+        setSyncLogs(data.syncLogs);
+        setPendingDrops(data.pendingIgDrops);
+        showToast("รีเซ็ตข้อมูลเดโมกลับเป็นค่าเริ่มต้นแล้ว");
+      }
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleRunAiTest = async (commitToStore: boolean) => {
+    if (!testCaption.trim()) return;
+    setIsTestingAi(true);
+    try {
+      const res = await fetch("/api/ai-classify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          caption: testCaption,
+          ownerComment: testOwnerComment,
+          imageUrl: testImageUrl,
+          commitToStore,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || "วิเคราะห์ไม่สำเร็จ");
+        return;
+      }
+      setAiPreview(data.classification);
+      if (commitToStore && data.product) {
+        setProducts((prev) => [data.product, ...prev]);
+        showToast(
+          data.classification.isProduct
+            ? `เพิ่ม [${data.product.code}] ${data.product.title} ขึ้นหน้าร้านแล้ว!`
+            : `AI คัดกรองโพสต์นี้ออก (ไม่ใช่สินค้า) และเก็บไว้ในแท็บโพสต์ที่คัดออก`
+        );
+      }
+    } finally {
+      setIsTestingAi(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#FAF8F4]">
+      <Navbar
+        igUsername={config.igUsername}
+        lastSyncAt={config.lastSyncAt}
+        pendingDropsCount={pendingDrops.length}
+        isSyncing={isSyncing}
+        onQuickSync={() => handleSync(false)}
+      />
+
+      {toast && (
+        <div className="fixed right-4 bottom-5 z-50 flex max-w-md items-center gap-2.5 rounded-2xl bg-[#181715] px-4 py-3 text-xs font-medium text-white shadow-xl sm:text-sm">
+          <Check className="h-4 w-4 shrink-0 text-emerald-400" />
+          <span>{toast}</span>
+        </div>
+      )}
+
+      <main className="mx-auto max-w-7xl px-4 pt-6 pb-20 sm:px-6 lg:px-8">
+        {/* Header Bar */}
+        <div className="flex flex-col justify-between gap-4 rounded-3xl border border-[#E6E0D5] bg-white p-5 shadow-2xs lg:flex-row lg:items-center">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-xl font-extrabold text-[#181715] sm:text-2xl">
+                หลังบ้านแอดมิน & ระบบซิงก์ IG อัตโนมัติ
+              </h1>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                  runtime.hasLiveIg
+                    ? "bg-emerald-100 text-emerald-800"
+                    : "bg-amber-100 text-amber-900"
+                }`}
+              >
+                {runtime.igMode}
+              </span>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                  runtime.hasGemini
+                    ? "bg-indigo-100 text-indigo-800"
+                    : "bg-stone-100 text-stone-700"
+                }`}
+              >
+                AI: {runtime.aiModel}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-stone-500 sm:text-sm">
+              จัดการข้อมูลเสื้อและกระเป๋าที่ AI คัดกรอง · จำลองการแก้สถานะ SOLD บน IG · ทดสอบวางแคปชันจริง
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {pendingDrops.length > 0 && (
+              <button
+                type="button"
+                onClick={() => handleSync(true)}
+                disabled={isSyncing}
+                className="inline-flex items-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:brightness-105 disabled:opacity-50"
+              >
+                <Plus className="h-4 w-4" />
+                <span>
+                  จำลองโพสต์ใหม่ลง IG แล้วซิงก์ ({pendingDrops.length} คิว)
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => handleSync(false)}
+              disabled={isSyncing}
+              className="inline-flex items-center gap-1.5 rounded-2xl bg-[#181715] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-stone-800 disabled:opacity-50"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`} />
+              <span>{isSyncing ? "กำลังซิงก์..." : "ซิงก์ IG ตอนนี้"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleResetDemo}
+              disabled={isSyncing}
+              className="inline-flex items-center gap-1.5 rounded-2xl border border-[#DFD8CC] bg-white px-3.5 py-2.5 text-xs font-semibold text-stone-700 transition hover:border-[#181715]"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>รีเซ็ตเดโม</span>
+            </button>
+          </div>
+        </div>
+
+        {/* KPI Cards */}
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4">
+            <p className="text-xs font-medium text-stone-500">สินค้าทั้งหมด</p>
+            <p className="mt-1 font-display text-2xl font-extrabold text-[#181715]">
+              {productItems.length}
+            </p>
+            <p className="text-[11px] text-stone-500">
+              เสื้อ {productItems.filter((p) => p.group === "shirt").length} · กระเป๋า{" "}
+              {productItems.filter((p) => p.group === "bag").length}
+            </p>
+          </div>
+          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4">
+            <p className="text-xs font-medium text-emerald-800">พร้อมส่ง</p>
+            <p className="mt-1 font-display text-2xl font-extrabold text-emerald-900">
+              {productItems.filter((p) => p.status === "available").length}
+            </p>
+            <p className="text-[11px] text-emerald-700">แสดงพร้อมสั่งซื้อ</p>
+          </div>
+          <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4">
+            <p className="text-xs font-medium text-amber-800">ติดจอง</p>
+            <p className="mt-1 font-display text-2xl font-extrabold text-amber-900">
+              {productItems.filter((p) => p.status === "reserved").length}
+            </p>
+            <p className="text-[11px] text-amber-700">รอโอน / ติด CF</p>
+          </div>
+          <div className="rounded-2xl border border-stone-300 bg-stone-100/70 p-4">
+            <p className="text-xs font-medium text-stone-600">ขายแล้ว (SOLD)</p>
+            <p className="mt-1 font-display text-2xl font-extrabold text-[#181715]">
+              {productItems.filter((p) => p.status === "sold").length}
+            </p>
+            <p className="text-[11px] text-stone-500">ซิงก์จาก IG / แอดมิน</p>
+          </div>
+          <div className="col-span-2 rounded-2xl border border-[#E6E0D5] bg-white p-4 sm:col-span-1">
+            <p className="text-xs font-medium text-stone-500">AI คัดกรองออก</p>
+            <p className="mt-1 font-display text-2xl font-extrabold text-rose-700">
+              {filteredOutItems.length}
+            </p>
+            <p className="text-[11px] text-stone-500">ประกาศ / รีวิว</p>
+          </div>
+        </div>
+
+        {/* Tabs */}
+        <div className="mt-6 flex flex-wrap gap-2 border-b border-[#E6E0D5] pb-3">
+          <button
+            type="button"
+            onClick={() => setActiveTab("catalog")}
+            className={`inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold transition sm:text-sm ${
+              activeTab === "catalog"
+                ? "bg-[#181715] text-white shadow-xs"
+                : "bg-white text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-50"
+            }`}
+          >
+            <ShoppingBag className="h-4 w-4" />
+            <span>จัดการสินค้า & ซิงก์ SOLD จาก IG ({productItems.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("ai-tester")}
+            className={`inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold transition sm:text-sm ${
+              activeTab === "ai-tester"
+                ? "bg-[#181715] text-white shadow-xs"
+                : "bg-white text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-50"
+            }`}
+          >
+            <Wand2 className="h-4 w-4" />
+            <span>ทดสอบวางแคปชัน IG ให้ AI คัดกรอง</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("filtered-logs")}
+            className={`inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold transition sm:text-sm ${
+              activeTab === "filtered-logs"
+                ? "bg-[#181715] text-white shadow-xs"
+                : "bg-white text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-50"
+            }`}
+          >
+            <Filter className="h-4 w-4" />
+            <span>โพสต์ที่ AI คัดออก ({filteredOutItems.length}) & ประวัติซิงก์</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("ig-api-guide")}
+            className={`inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold transition sm:text-sm ${
+              activeTab === "ig-api-guide"
+                ? "bg-[#181715] text-white shadow-xs"
+                : "bg-white text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-50"
+            }`}
+          >
+            <BookOpen className="h-4 w-4" />
+            <span>วิธีขอ & เชื่อมต่อ IG API จริง</span>
+          </button>
+        </div>
+
+        {/* ==================== TAB 1: CATALOG & IG SOLD SIMULATOR ==================== */}
+        {activeTab === "catalog" && (
+          <section className="mt-5 space-y-4">
+            {/* Explanation Callout */}
+            <div className="flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-start gap-2.5">
+                <Instagram className="mt-0.5 h-5 w-5 shrink-0 text-pink-600" />
+                <div className="text-xs leading-relaxed text-amber-950 sm:text-sm">
+                  <p className="font-bold">
+                    ดึงสถานะ &ldquo;ขายแล้ว (SOLD)&rdquo; จากไอจีอัตโนมัติได้ 2 วิธี:
+                  </p>
+                  <p className="mt-0.5 text-amber-900">
+                    1) ร้านแก้แคปชันเพิ่ม <code>❌ SOLD</code> / <code>ขายแล้ว</code> หรือ 2)
+                    ร้านคอมเมนต์ใต้โพสต์ตัวเองว่า <code>ปิดการขาย</code> — ลองกดปุ่มจำลองด้านล่างแล้วสลับไปดูหน้า{" "}
+                    <Link href="/" className="font-bold underline">
+                      หน้าร้าน
+                    </Link>{" "}
+                    ได้เลย!
+                  </p>
+                </div>
+              </div>
+              <div className="flex shrink-0 flex-wrap gap-2">
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 ring-1 ring-amber-200">
+                  <input
+                    type="checkbox"
+                    checked={config.syncSoldFromCaption}
+                    onChange={(e) =>
+                      handleUpdateConfig({ syncSoldFromCaption: e.target.checked })
+                    }
+                    className="accent-[#181715]"
+                  />
+                  อ่านจากแคปชัน IG
+                </label>
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 ring-1 ring-amber-200">
+                  <input
+                    type="checkbox"
+                    checked={config.syncSoldFromOwnerComment}
+                    onChange={(e) =>
+                      handleUpdateConfig({ syncSoldFromOwnerComment: e.target.checked })
+                    }
+                    className="accent-[#181715]"
+                  />
+                  อ่านจากเม้นต์ร้านบน IG
+                </label>
+              </div>
+            </div>
+
+            {/* Product List */}
+            <div className="space-y-3">
+              {productItems.map((item) => {
+                const st = STATUS_LABELS[item.status];
+                const isBusy = busyId === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    className={`rounded-3xl border bg-white p-4 shadow-2xs transition ${
+                      item.hiddenByAdmin
+                        ? "border-dashed border-stone-300 opacity-65"
+                        : "border-[#E6E0D5]"
+                    }`}
+                  >
+                    <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                      {/* Left: Image & Info */}
+                      <div className="flex items-start gap-3.5">
+                        <img
+                          src={item.imageUrl}
+                          alt={item.title}
+                          className="h-20 w-20 shrink-0 rounded-2xl border border-[#EAE4D9] bg-[#F4F1EB] object-cover sm:h-24 sm:w-24"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-bold text-stone-700">
+                              {item.code}
+                            </span>
+                            <span
+                              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${st.badgeClass}`}
+                            >
+                              <span className={`h-1.5 w-1.5 rounded-full ${st.dotClass}`} />
+                              {st.label}
+                            </span>
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#F4F1EB] px-2.5 py-0.5 text-[11px] font-semibold text-stone-700">
+                              {item.group === "bag" ? (
+                                <ShoppingBag className="h-3 w-3" />
+                              ) : (
+                                <Shirt className="h-3 w-3" />
+                              )}
+                              {item.category}
+                            </span>
+                            {item.lockStatusFromIgSync && (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                                <Lock className="h-2.5 w-2.5" />
+                                ล็อกสถานะ (IG ไม่เขียนทับ)
+                              </span>
+                            )}
+                            {item.hiddenByAdmin && (
+                              <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800">
+                                ซ่อนจากหน้าร้าน
+                              </span>
+                            )}
+                          </div>
+
+                          <h3 className="mt-1.5 text-sm font-bold text-[#181715] sm:text-base">
+                            {item.title}
+                          </h3>
+
+                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-600">
+                            <span className="inline-flex items-center gap-1">
+                              <span
+                                className="h-2.5 w-2.5 rounded-full border border-stone-300"
+                                style={{ backgroundColor: item.colorHex }}
+                              />
+                              สี{item.color}
+                            </span>
+                            <span>ไซส์: {item.size}</span>
+                            <span>{item.measurements}</span>
+                            <span className="font-bold text-[#181715]">
+                              {item.price ? `฿${item.price.toLocaleString()}` : "ไม่ระบุราคา"}
+                            </span>
+                          </div>
+
+                          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-stone-500">
+                            <span className="rounded-md bg-stone-50 px-2 py-0.5 ring-1 ring-stone-200/70">
+                              ที่มาสถานะ: <strong>{STATUS_SOURCE_LABELS[item.statusSource]}</strong>
+                              {item.statusEvidence ? ` — ${item.statusEvidence}` : ""}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Right: Controls */}
+                      <div className="flex flex-col gap-2 lg:items-end">
+                        {/* Quick Admin Status & Edit Row */}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <select
+                            aria-label="เปลี่ยนสถานะสินค้า"
+                            value={item.status}
+                            disabled={isBusy}
+                            onChange={(e) =>
+                              handlePatchProduct(item.id, {
+                                status: e.target.value as StockStatus,
+                              })
+                            }
+                            className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-semibold text-[#181715]"
+                          >
+                            <option value="available">พร้อมส่ง</option>
+                            <option value="reserved">ติดจอง</option>
+                            <option value="sold">ขายแล้ว (SOLD)</option>
+                          </select>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              handlePatchProduct(item.id, {
+                                lockStatusFromIgSync: !item.lockStatusFromIgSync,
+                              })
+                            }
+                            title="ล็อกสถานะไม่ให้การซิงก์ IG เขียนทับ"
+                            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
+                              item.lockStatusFromIgSync
+                                ? "border-amber-300 bg-amber-50 text-amber-900"
+                                : "border-[#DFD8CC] bg-white text-stone-600 hover:border-[#181715]"
+                            }`}
+                          >
+                            {item.lockStatusFromIgSync ? (
+                              <Lock className="h-3.5 w-3.5" />
+                            ) : (
+                              <Unlock className="h-3.5 w-3.5" />
+                            )}
+                            <span>{item.lockStatusFromIgSync ? "ล็อกอยู่" : "ล็อกสถานะ"}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() =>
+                              handlePatchProduct(item.id, {
+                                hiddenByAdmin: !item.hiddenByAdmin,
+                              })
+                            }
+                            className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-700 hover:border-[#181715]"
+                          >
+                            {item.hiddenByAdmin ? (
+                              <Eye className="h-3.5 w-3.5" />
+                            ) : (
+                              <EyeOff className="h-3.5 w-3.5" />
+                            )}
+                            <span>{item.hiddenByAdmin ? "แสดง" : "ซ่อน"}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => setEditingProduct(item)}
+                            className="inline-flex items-center gap-1 rounded-xl bg-[#181715] px-3 py-1.5 text-xs font-semibold text-white hover:bg-stone-800"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            <span>แก้ไข</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleDeleteProduct(item)}
+                            title="ลบรายการนี้"
+                            className="rounded-xl border border-rose-200 bg-rose-50 p-1.5 text-rose-700 hover:bg-rose-600 hover:text-white"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+
+                        {/* Simulated IG Actions Row */}
+                        <div className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-[#FAF8F4] px-2.5 py-1.5 ring-1 ring-[#EAE4D9]">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-pink-700">
+                            <Instagram className="h-3 w-3" />
+                            จำลองทำบน IG:
+                          </span>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleSimulateIgAction(item, "mark_sold_caption")}
+                            className="rounded-lg bg-white px-2 py-1 text-[11px] font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-[#181715] hover:text-white disabled:opacity-40"
+                          >
+                            แก้แคปชัน ❌ SOLD
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleSimulateIgAction(item, "mark_sold_comment")}
+                            className="inline-flex items-center gap-1 rounded-lg bg-white px-2 py-1 text-[11px] font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-[#181715] hover:text-white disabled:opacity-40"
+                          >
+                            <MessageSquare className="h-3 w-3" />
+                            เม้นต์ร้าน &ldquo;ปิดการขาย&rdquo;
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleSimulateIgAction(item, "mark_reserved_comment")}
+                            className="rounded-lg bg-white px-2 py-1 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200 hover:bg-amber-500 hover:text-white disabled:opacity-40"
+                          >
+                            เม้นต์ ⏳ ติดจอง
+                          </button>
+                          {item.status !== "available" && (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleSimulateIgAction(item, "restore_available")}
+                              className="rounded-lg bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-600 hover:text-white disabled:opacity-40"
+                            >
+                              ลบป้ายขายแล้ว → ว่าง
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* ==================== TAB 2: AI CAPTION TESTER ==================== */}
+        {activeTab === "ai-tester" && (
+          <section className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12">
+            <div className="rounded-3xl border border-[#E6E0D5] bg-white p-5 shadow-2xs lg:col-span-7">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-5 w-5 text-amber-600" />
+                <h2 className="text-base font-extrabold text-[#181715] sm:text-lg">
+                  วางแคปชันจริงจาก @sapapsupap.store เพื่อทดสอบ AI คัดกรอง
+                </h2>
+              </div>
+              <p className="mt-1 text-xs text-stone-500">
+                ลองก๊อปแคปชันเสื้อหรือกระเป๋าจริงจากไอจีร้านมาวางได้เลย ระบบจะแยกประเภท สี ไซส์ สัดส่วน สไตล์ ราคา และสถานะ SOLD อัตโนมัติ
+              </p>
+
+              {/* Presets */}
+              <div className="mt-4 flex flex-wrap gap-1.5">
+                {CAPTION_PRESETS.map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      setTestCaption(preset.caption);
+                      setTestOwnerComment(preset.ownerComment);
+                      setTestImageUrl(preset.imageUrl);
+                      setAiPreview(null);
+                    }}
+                    className="rounded-full border border-[#E2DCD1] bg-[#FAF8F4] px-3 py-1 text-xs font-semibold text-stone-700 transition hover:border-[#181715] hover:bg-white"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="mt-4 space-y-3">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-stone-700">
+                    แคปชันโพสต์ Instagram
+                  </label>
+                  <textarea
+                    rows={6}
+                    value={testCaption}
+                    onChange={(e) => setTestCaption(e.target.value)}
+                    placeholder="วางแคปชันโพสต์ IG ที่นี่..."
+                    className="w-full rounded-2xl border border-[#E2DCD1] bg-[#FAF8F4] p-3 text-sm text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-stone-700">
+                      คอมเมนต์ของเจ้าของร้านใต้โพสต์ (ถ้ามี)
+                    </label>
+                    <input
+                      type="text"
+                      value={testOwnerComment}
+                      onChange={(e) => setTestOwnerComment(e.target.value)}
+                      placeholder="เช่น ❌ ปิดการขายครับ หรือ ⏳ ติดจอง"
+                      className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-3 py-2 text-sm text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-stone-700">
+                      เลือกรูปสินค้าจำลอง
+                    </label>
+                    <select
+                      value={testImageUrl}
+                      onChange={(e) => setTestImageUrl(e.target.value)}
+                      className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-3 py-2 text-sm text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none"
+                    >
+                      {SAMPLE_IMAGES.map((img) => (
+                        <option key={img.url} value={img.url}>
+                          {img.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-2 pt-2">
+                  <button
+                    type="button"
+                    disabled={isTestingAi}
+                    onClick={() => handleRunAiTest(false)}
+                    className="inline-flex items-center gap-2 rounded-2xl border border-[#181715] bg-white px-4 py-2.5 text-xs font-bold text-[#181715] transition hover:bg-stone-100 disabled:opacity-50 sm:text-sm"
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    <span>{isTestingAi ? "AI กำลังวิเคราะห์..." : "ทดสอบวิเคราะห์ (Preview)"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isTestingAi}
+                    onClick={() => handleRunAiTest(true)}
+                    className="inline-flex items-center gap-2 rounded-2xl bg-[#181715] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-stone-800 disabled:opacity-50 sm:text-sm"
+                  >
+                    <Plus className="h-4 w-4" />
+                    <span>วิเคราะห์ด้วย AI + เพิ่มขึ้นหน้าร้านเลย</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Right: AI Result Preview */}
+            <div className="rounded-3xl border border-[#E6E0D5] bg-white p-5 shadow-2xs lg:col-span-5">
+              <h3 className="text-base font-extrabold text-[#181715]">ผลการคัดกรองจาก AI</h3>
+              {!aiPreview ? (
+                <div className="mt-6 rounded-2xl border border-dashed border-[#DFD8CC] bg-[#FAF8F4] px-5 py-12 text-center">
+                  <Wand2 className="mx-auto h-8 w-8 text-stone-400" />
+                  <p className="mt-2 text-sm font-semibold text-stone-600">
+                    กดปุ่ม &ldquo;ทดสอบวิเคราะห์&rdquo; เพื่อดูผลลัพธ์ JSON จาก AI
+                  </p>
+                  <p className="mt-1 text-xs text-stone-500">
+                    โหมดปัจจุบัน: {runtime.aiModel}
+                  </p>
+                </div>
+              ) : (
+                <div className="mt-4 space-y-3">
+                  <div
+                    className={`flex items-start gap-2.5 rounded-2xl border p-3.5 ${
+                      aiPreview.isProduct
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-950"
+                        : "border-rose-200 bg-rose-50 text-rose-950"
+                    }`}
+                  >
+                    {aiPreview.isProduct ? (
+                      <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
+                    ) : (
+                      <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
+                    )}
+                    <div className="text-xs leading-relaxed">
+                      <p className="font-bold">
+                        {aiPreview.isProduct
+                          ? `ผ่านการคัดกรอง: เป็นสินค้าขาย (ความมั่นใจ ${aiPreview.confidence}%)`
+                          : `คัดกรองออก: ไม่ใช่โพสต์ขายสินค้า (${aiPreview.confidence}%)`}
+                      </p>
+                      <p className="mt-0.5 opacity-90">{aiPreview.reason}</p>
+                    </div>
+                  </div>
+
+                  {aiPreview.isProduct && (
+                    <div className="grid grid-cols-2 gap-2.5 text-xs">
+                      <div className="col-span-2 rounded-xl bg-[#FAF8F4] p-3">
+                        <span className="text-stone-500">ชื่อสินค้าที่ AI ตั้งให้</span>
+                        <p className="mt-0.5 text-sm font-bold text-[#181715]">{aiPreview.title}</p>
+                      </div>
+                      <div className="rounded-xl bg-[#FAF8F4] p-3">
+                        <span className="text-stone-500">กลุ่ม / ประเภท</span>
+                        <p className="mt-0.5 font-bold text-[#181715]">
+                          {aiPreview.group === "bag" ? "กระเป๋า" : "เสื้อ"} · {aiPreview.category}
+                        </p>
+                      </div>
+                      <div className="rounded-xl bg-[#FAF8F4] p-3">
+                        <span className="text-stone-500">สี</span>
+                        <p className="mt-0.5 flex items-center gap-1.5 font-bold text-[#181715]">
+                          <span
+                            className="h-3 w-3 rounded-full border border-stone-300"
+                            style={{ backgroundColor: aiPreview.colorHex }}
+                          />
+                          สี{aiPreview.color}
+                        </p>
+                      </div>
+                      <div className="rounded-xl bg-[#FAF8F4] p-3">
+                        <span className="text-stone-500">ไซส์ / ขนาด</span>
+                        <p className="mt-0.5 font-bold text-[#181715]">{aiPreview.size}</p>
+                        <p className="text-[11px] text-stone-500">{aiPreview.measurements}</p>
+                      </div>
+                      <div className="rounded-xl bg-[#FAF8F4] p-3">
+                        <span className="text-stone-500">ราคา & สถานะ</span>
+                        <p className="mt-0.5 font-bold text-[#181715]">
+                          {aiPreview.price ? `฿${aiPreview.price.toLocaleString()}` : "ไม่ระบุ"} ·{" "}
+                          {STATUS_LABELS[aiPreview.status].label}
+                        </p>
+                        {aiPreview.statusEvidence && (
+                          <p className="text-[10px] text-rose-700">{aiPreview.statusEvidence}</p>
+                        )}
+                      </div>
+                      <div className="col-span-2 rounded-xl bg-[#FAF8F4] p-3">
+                        <span className="text-stone-500">สไตล์ที่เหมาะ (AI Tags)</span>
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {aiPreview.styles.map((s) => (
+                            <span
+                              key={s}
+                              className="rounded-full bg-white px-2.5 py-0.5 font-semibold text-stone-700 ring-1 ring-stone-200"
+                            >
+                              #{s}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* ==================== TAB 3: FILTERED POSTS & SYNC LOGS ==================== */}
+        {activeTab === "filtered-logs" && (
+          <section className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12">
+            {/* Filtered-out Non-Product Posts */}
+            <div className="rounded-3xl border border-[#E6E0D5] bg-white p-5 shadow-2xs lg:col-span-6">
+              <h2 className="text-base font-extrabold text-[#181715]">
+                โพสต์ที่ AI คัดกรองออก (ไม่แสดงหน้าร้าน)
+              </h2>
+              <p className="mt-1 text-xs text-stone-500">
+                โพสต์ประกาศรอบส่ง รีวิว หรือโพสต์ไลฟ์สไตล์จะถูกซ่อนอัตโนมัติ เพื่อให้หน้าร้านมีเฉพาะเสื้อและกระเป๋าที่ขายจริง
+              </p>
+
+              <div className="mt-4 space-y-3">
+                {filteredOutItems.length === 0 ? (
+                  <p className="rounded-2xl bg-[#FAF8F4] p-6 text-center text-xs text-stone-500">
+                    ยังไม่มีโพสต์ที่ถูกคัดกรองออก
+                  </p>
+                ) : (
+                  filteredOutItems.map((item) => (
+                    <div
+                      key={item.id}
+                      className="rounded-2xl border border-[#EAE4D9] bg-[#FAF8F4] p-3.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-bold text-rose-800">
+                          AI คัดออก ({item.aiConfidence}%)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handlePatchProduct(item.id, {
+                              isProduct: true,
+                              group: "shirt",
+                              category: "เสื้อยืด",
+                            })
+                          }
+                          className="text-xs font-bold text-[#181715] underline hover:text-emerald-700"
+                        >
+                          กู้คืนเป็นสินค้า
+                        </button>
+                      </div>
+                      <p className="mt-2 whitespace-pre-line text-xs leading-relaxed text-stone-700">
+                        {item.rawCaption}
+                      </p>
+                      <p className="mt-2 text-[11px] font-medium text-rose-700">
+                        เหตุผล AI: {item.aiReason}
+                      </p>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {/* Sync History */}
+            <div className="rounded-3xl border border-[#E6E0D5] bg-white p-5 shadow-2xs lg:col-span-6">
+              <h2 className="text-base font-extrabold text-[#181715]">
+                ประวัติการซิงก์จาก Instagram (Sync Logs)
+              </h2>
+              <p className="mt-1 text-xs text-stone-500">
+                บันทึกทุกรอบการดึงโพสต์ใหม่และการตรวจจับสถานะ SOLD จากแคปชัน/คอมเมนต์
+              </p>
+
+              <div className="mt-4 space-y-3">
+                {syncLogs.map((log) => (
+                  <div
+                    key={log.id}
+                    className="rounded-2xl border border-[#EAE4D9] bg-[#FAF8F4] p-3.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#181715]">
+                        {new Date(log.timestamp).toLocaleString("th-TH")}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-stone-600 ring-1 ring-stone-200">
+                          {log.mode === "live-ig"
+                            ? "Live IG API"
+                            : log.mode === "manual-test"
+                            ? "ทดสอบวางแคปชัน"
+                            : "IG Simulator"}
+                        </span>
+                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                          {log.aiEngine === "gemini" ? "Gemini AI" : "Local AI"}
+                        </span>
+                      </div>
+                    </div>
+                    <p className="mt-1.5 text-xs font-semibold text-stone-800">{log.summary}</p>
+                    <ul className="mt-1.5 space-y-0.5 text-[11px] text-stone-600">
+                      {log.details.map((d, idx) => (
+                        <li key={idx}>• {d}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* ==================== TAB 4: IG API SETUP GUIDE ==================== */}
+        {activeTab === "ig-api-guide" && (
+          <section className="mt-5 rounded-3xl border border-[#E6E0D5] bg-white p-6 shadow-2xs">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFECE5] pb-4">
+              <div>
+                <div className="flex items-center gap-2">
+                  <KeyRound className="h-5 w-5 text-pink-600" />
+                  <h2 className="text-lg font-extrabold text-[#181715]">
+                    คู่มือขอและเชื่อมต่อ Instagram API จริง (Instagram Login — ไม่ต้องผูก Facebook Page)
+                  </h2>
+                </div>
+                <p className="mt-1 text-xs text-stone-500">
+                  เมื่อขอ Token มาแล้ว นำมาใส่ในไฟล์ <code>.env.local</code> เว็บนี้จะสลับจากโหมดจำลองเป็นดึงโพสต์จริงจาก{" "}
+                  <code>@{config.igUsername}</code> ทันทีโดยไม่ต้องแก้โค้ด!
+                </p>
+              </div>
+              <a
+                href="https://developers.facebook.com/apps/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-full bg-[#181715] px-4 py-2 text-xs font-bold text-white hover:bg-stone-800"
+              >
+                เปิด Meta for Developers →
+              </a>
+            </div>
+
+            <ol className="mt-5 space-y-4 text-sm text-stone-700">
+              <li className="rounded-2xl bg-[#FAF8F4] p-4">
+                <p className="font-bold text-[#181715]">
+                  ขั้นที่ 1: เปลี่ยนบัญชี @{config.igUsername} เป็น Professional Account (Business หรือ Creator)
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-stone-600">
+                  เปิดแอป Instagram → Settings and activity → Account type and tools → Switch to professional account (ฟรี ไม่มีค่าใช้จ่าย)
+                </p>
+              </li>
+
+              <li className="rounded-2xl bg-[#FAF8F4] p-4">
+                <p className="font-bold text-[#181715]">
+                  ขั้นที่ 2: สร้างแอปใน Meta for Developers
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-stone-600">
+                  เข้า <code>developers.facebook.com</code> → กด <strong>Create App</strong> → เลือก Use case ชื่อ{" "}
+                  <strong>Other / Manage messaging & content on Instagram</strong> หรือ <strong>Instagram</strong> →
+                  เพิ่ม Product ชื่อ <strong>Instagram</strong> (ใช้แบบ <em>Instagram API with Instagram Login</em>)
+                </p>
+              </li>
+
+              <li className="rounded-2xl bg-[#FAF8F4] p-4">
+                <p className="font-bold text-[#181715]">
+                  ขั้นที่ 3: เพิ่มบัญชีร้านเป็น Instagram Tester (ใช้ได้ทันที ไม่ต้องรอ App Review!)
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-stone-600">
+                  ในเมนู <strong>App roles → Roles → Add People</strong> เลือก <strong>Instagram Tester</strong> แล้วใส่ชื่อ{" "}
+                  <code>{config.igUsername}</code> → จากนั้นเข้าไปกดยอมรับ (Accept) ในแอป Instagram ของร้านที่เมนู{" "}
+                  <strong>Settings → Website permissions → Apps and websites → Tester Invites</strong>
+                </p>
+              </li>
+
+              <li className="rounded-2xl bg-[#FAF8F4] p-4">
+                <p className="font-bold text-[#181715]">
+                  ขั้นที่ 4: กด Generate Access Token พร้อมสิทธิ์ที่จำเป็น
+                </p>
+                <p className="mt-1 text-xs leading-relaxed text-stone-600">
+                  ไปที่เมนู <strong>Instagram → API setup with Instagram login</strong> → กด <strong>Generate token</strong>{" "}
+                  สำหรับบัญชี <code>@{config.igUsername}</code> (สิทธิ์สำคัญ: <code>instagram_business_basic</code> สำหรับดึงโพสต์/รูป/แคปชัน และ{" "}
+                  <code>instagram_business_manage_comments</code> สำหรับอ่านคอมเมนต์ปิดการขายของร้าน)
+                </p>
+              </li>
+
+              <li className="rounded-2xl bg-[#FAF8F4] p-4">
+                <p className="font-bold text-[#181715]">
+                  ขั้นที่ 5: วาง Token และ Gemini API Key ลงในไฟล์ <code>.env.local</code>
+                </p>
+                <pre className="mt-2 overflow-x-auto rounded-xl bg-[#181715] p-3 text-xs text-stone-100">
+{`IG_ACCESS_TOKEN=IGAAxxxxxxxxxxxx
+IG_USER_ID=me
+IG_USERNAME=sapapsupap.store
+GEMINI_API_KEY=AIzaSyxxxxxxxxxxxx`}
+                </pre>
+                <p className="mt-2 text-xs text-stone-600">
+                  จากนั้นรีสตาร์ทเว็บ แล้วกดปุ่ม <strong>&ldquo;ซิงก์ IG ตอนนี้&rdquo;</strong> ระบบจะดึงโพสต์จริงจาก{" "}
+                  <code>graph.instagram.com/v22.0/me/media</code> และส่งให้ <strong>Gemini 4 Hydrogen</strong> คัดกรองทั้งรูปและแคปชันให้อัตโนมัติ!
+                </p>
+              </li>
+            </ol>
+          </section>
+        )}
+      </main>
+
+      {/* Edit Product Modal */}
+      {editingProduct && (
+        <EditProductModal
+          product={editingProduct}
+          onClose={() => setEditingProduct(null)}
+          onSave={(patch) => handlePatchProduct(editingProduct.id, patch)}
+        />
+      )}
+    </div>
+  );
+}
+
+function EditProductModal({
+  product,
+  onClose,
+  onSave,
+}: {
+  product: ProductRecord;
+  onClose: () => void;
+  onSave: (patch: Partial<ProductRecord>) => Promise<void>;
+}) {
+  const [title, setTitle] = useState(product.title);
+  const [group, setGroup] = useState(product.group);
+  const [category, setCategory] = useState(product.category);
+  const [color, setColor] = useState(product.color);
+  const [size, setSize] = useState(product.size);
+  const [measurements, setMeasurements] = useState(product.measurements);
+  const [fitOrCapacity, setFitOrCapacity] = useState(product.fitOrCapacity);
+  const [price, setPrice] = useState(product.price ? String(product.price) : "");
+  const [status, setStatus] = useState<StockStatus>(product.status);
+  const [styles, setStyles] = useState<string[]>(product.styles);
+  const [saving, setSaving] = useState(false);
+
+  const toggleStyle = (st: string) => {
+    setStyles((prev) =>
+      prev.includes(st) ? prev.filter((x) => x !== st) : [...prev, st]
+    );
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await onSave({
+        title,
+        group,
+        category,
+        color,
+        size,
+        measurements,
+        fitOrCapacity,
+        price: price.trim() ? Number(price) : null,
+        status,
+        styles,
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+      onClick={onClose}
+    >
+      <form
+        onSubmit={handleSubmit}
+        onClick={(e) => e.stopPropagation()}
+        className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl"
+      >
+        <h3 className="text-lg font-extrabold text-[#181715]">
+          แก้ไขข้อมูลสินค้า [{product.code}]
+        </h3>
+        <p className="mt-0.5 text-xs text-stone-500">
+          แก้ค่าที่ AI อ่านพลาดได้ทันที (ไม่กระทบโพสต์จริงบน Instagram)
+        </p>
+
+        <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
+          <div className="col-span-2">
+            <label className="mb-1 block text-xs font-semibold text-stone-600">ชื่อสินค้า</label>
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              className="w-full rounded-xl border border-[#DFD8CC] px-3 py-2 text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-stone-600">กลุ่มสินค้า</label>
+            <select
+              value={group}
+              onChange={(e) => setGroup(e.target.value as ProductRecord["group"])}
+              className="w-full rounded-xl border border-[#DFD8CC] px-3 py-2 text-sm"
+            >
+              <option value="shirt">เสื้อ</option>
+              <option value="bag">กระเป๋า</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-stone-600">ประเภท</label>
+            <select
+              value={category}
+              onChange={(e) => setCategory(e.target.value)}
+              className="w-full rounded-xl border border-[#DFD8CC] px-3 py-2 text-sm"
+            >
+              {ALL_CATEGORIES.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-stone-600">สี</label>
+            <select
+              value={color}
+              onChange={(e) => setColor(e.target.value)}
+              className="w-full rounded-xl border border-[#DFD8CC] px-3 py-2 text-sm"
+            >
+              {COLOR_PALETTE.map((c) => (
+                <option key={c.name} value={c.name}>
+                  สี{c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-stone-600">ไซส์ / ขนาด</label>
+            <select
+              value={size}
+              onChange={(e) => setSize(e.target.value)}
+              className="w-full rounded-xl border border-[#DFD8CC] px-3 py-2 text-sm"
+            >
+              {ALL_SIZES.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-stone-600">ราคา (บาท)</label>
+            <input
+              type="number"
+              value={price}
+              onChange={(e) => setPrice(e.target.value)}
+              className="w-full rounded-xl border border-[#DFD8CC] px-3 py-2 text-sm"
+            />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-stone-600">สถานะ</label>
+            <select
+              value={status}
+              onChange={(e) => setStatus(e.target.value as StockStatus)}
+              className="w-full rounded-xl border border-[#DFD8CC] px-3 py-2 text-sm"
+            >
+              <option value="available">พร้อมส่ง</option>
+              <option value="reserved">ติดจอง</option>
+              <option value="sold">ขายแล้ว (SOLD)</option>
+            </select>
+          </div>
+
+          <div className="col-span-2">
+            <label className="mb-1 block text-xs font-semibold text-stone-600">
+              สัดส่วน (อก/ยาว หรือ กว้าง×สูง cm)
+            </label>
+            <input
+              type="text"
+              value={measurements}
+              onChange={(e) => setMeasurements(e.target.value)}
+              className="w-full rounded-xl border border-[#DFD8CC] px-3 py-2 text-sm"
+            />
+          </div>
+
+          <div className="col-span-2">
+            <label className="mb-1 block text-xs font-semibold text-stone-600">
+              ทรงเสื้อ / ความจุกระเป๋า
+            </label>
+            <input
+              type="text"
+              value={fitOrCapacity}
+              onChange={(e) => setFitOrCapacity(e.target.value)}
+              className="w-full rounded-xl border border-[#DFD8CC] px-3 py-2 text-sm"
+            />
+          </div>
+
+          <div className="col-span-2">
+            <label className="mb-1.5 block text-xs font-semibold text-stone-600">
+              สไตล์ / โอกาสใส่
+            </label>
+            <div className="flex flex-wrap gap-1.5">
+              {ALL_STYLES.map((st) => {
+                const selected = styles.includes(st);
+                return (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => toggleStyle(st)}
+                    className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                      selected
+                        ? "bg-[#181715] text-white"
+                        : "bg-[#F4F1EB] text-stone-700 hover:bg-[#EAE4D9]"
+                    }`}
+                  >
+                    #{st}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-6 flex justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-xl border border-[#DFD8CC] px-4 py-2 text-xs font-semibold text-stone-700"
+          >
+            ยกเลิก
+          </button>
+          <button
+            type="submit"
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#181715] px-5 py-2 text-xs font-bold text-white hover:bg-stone-800 disabled:opacity-50"
+          >
+            <Save className="h-3.5 w-3.5" />
+            <span>{saving ? "กำลังบันทึก..." : "บันทึกการแก้ไข"}</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
