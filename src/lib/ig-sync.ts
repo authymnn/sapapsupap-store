@@ -28,10 +28,153 @@ interface GraphIgMediaNode {
   children?: { data?: GraphIgChildNode[] };
 }
 
-async function fetchMediaComments(
-  mediaId: string,
-  token: string
-): Promise<IgComment[]> {
+interface BeholdChildNode {
+  id?: string;
+  mediaType?: string;
+  mediaUrl?: string;
+  sizes?: { large?: { mediaUrl?: string }; medium?: { mediaUrl?: string } };
+}
+
+interface BeholdPostNode {
+  id?: string;
+  caption?: string;
+  permalink?: string;
+  mediaUrl?: string;
+  thumbnailUrl?: string;
+  timestamp?: string;
+  sizes?: { large?: { mediaUrl?: string }; medium?: { mediaUrl?: string } };
+  children?: BeholdChildNode[];
+}
+
+interface ApifyPostNode {
+  id?: string;
+  shortCode?: string;
+  url?: string;
+  caption?: string;
+  timestamp?: string;
+  displayUrl?: string;
+  images?: string[];
+  childPosts?: { displayUrl?: string; url?: string }[];
+}
+
+// ============================================================================
+// Connector 1: Behold.so Free JSON Feed (https://feeds.behold.so/xxxxxxxx)
+// ============================================================================
+export async function fetchBeholdFeed(feedUrl: string): Promise<RawIgPost[]> {
+  const res = await fetch(feedUrl, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!res.ok) {
+    throw new Error(`Behold Feed error (${res.status}): ตรวจสอบลิงก์ feeds.behold.so อีกครั้ง`);
+  }
+  const json = await res.json();
+  const rows: BeholdPostNode[] = Array.isArray(json)
+    ? json
+    : Array.isArray(json?.posts)
+    ? json.posts
+    : [];
+
+  return rows
+    .filter((item) => item.mediaUrl || item.thumbnailUrl || item.sizes?.large?.mediaUrl)
+    .map((item, idx): RawIgPost => {
+      const childUrls = (item.children ?? [])
+        .map((c) => c.sizes?.large?.mediaUrl || c.mediaUrl)
+        .filter((u): u is string => Boolean(u));
+      const primary =
+        childUrls[0] ||
+        item.sizes?.large?.mediaUrl ||
+        item.mediaUrl ||
+        item.thumbnailUrl ||
+        "/logo.jpg";
+      const mediaUrls = childUrls.length > 0 ? childUrls : [primary];
+      const shortcodeMatch = item.permalink?.match(/\/p\/([^/]+)/);
+      const id = item.id || shortcodeMatch?.[1] || `behold_${idx}_${Date.now()}`;
+
+      return {
+        id,
+        shortcode: shortcodeMatch?.[1] || id,
+        permalink:
+          item.permalink ||
+          `https://www.instagram.com/${process.env.IG_USERNAME || "sapapsupap.store"}/`,
+        mediaUrl: primary,
+        mediaUrls,
+        caption: item.caption || "",
+        timestamp: item.timestamp || new Date().toISOString(),
+        comments: [],
+        isSimulated: false,
+      };
+    });
+}
+
+// ============================================================================
+// Connector 2: Apify Instagram Post Scraper (Free $5/mo credit · Multi-LOT!)
+// ============================================================================
+export async function fetchApifyFeed(params: {
+  token: string;
+  username: string;
+  resultsLimit?: number;
+}): Promise<RawIgPost[]> {
+  const limit = Math.min(200, Math.max(10, params.resultsLimit ?? 60));
+  const endpoint = `https://api.apify.com/v2/acts/apify~instagram-post-scraper/run-sync-get-dataset-items?token=${encodeURIComponent(
+    params.token
+  )}`;
+
+  const res = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      username: [params.username.replace(/^@/, "")],
+      resultsLimit: limit,
+    }),
+    cache: "no-store",
+    signal: AbortSignal.timeout(90000),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Apify API error (${res.status}): ${errText.slice(0, 200)}`);
+  }
+
+  const rows = (await res.json()) as ApifyPostNode[];
+  if (!Array.isArray(rows)) return [];
+
+  return rows
+    .filter((item) => item.displayUrl || (item.images && item.images.length > 0))
+    .map((item, idx): RawIgPost => {
+      const childImages = (item.childPosts ?? [])
+        .map((c) => c.displayUrl)
+        .filter((u): u is string => Boolean(u));
+      const arrayImages = Array.isArray(item.images) ? item.images.filter(Boolean) : [];
+      const merged = Array.from(
+        new Set([
+          ...childImages,
+          ...arrayImages,
+          ...(item.displayUrl ? [item.displayUrl] : []),
+        ])
+      );
+      const primary = merged[0] || "/logo.jpg";
+      const shortcode = item.shortCode || item.id || `apify_${idx}`;
+      return {
+        id: item.id || shortcode,
+        shortcode,
+        permalink:
+          item.url ||
+          `https://www.instagram.com/${params.username.replace(/^@/, "")}/p/${shortcode}/`,
+        mediaUrl: primary,
+        mediaUrls: merged.length > 0 ? merged : [primary],
+        caption: item.caption || "",
+        timestamp: item.timestamp || new Date().toISOString(),
+        comments: [],
+        isSimulated: false,
+      };
+    });
+}
+
+// ============================================================================
+// Connector 3: Meta Official Instagram API with Instagram Login
+// ============================================================================
+async function fetchMediaComments(mediaId: string, token: string): Promise<IgComment[]> {
   try {
     const url = `https://graph.instagram.com/v22.0/${encodeURIComponent(
       mediaId
@@ -61,13 +204,12 @@ export async function fetchLiveInstagramFeed(
   const token = process.env.IG_ACCESS_TOKEN?.trim();
   if (!token) return null;
 
-  // Instagram API with Instagram Login supports `me` directly if IG_USER_ID is omitted
   const userId = process.env.IG_USER_ID?.trim() || "me";
   const fields =
     "id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,children{id,media_type,media_url,thumbnail_url}";
   const url = `https://graph.instagram.com/v22.0/${encodeURIComponent(
     userId
-  )}/media?fields=${encodeURIComponent(fields)}&limit=25&access_token=${encodeURIComponent(
+  )}/media?fields=${encodeURIComponent(fields)}&limit=50&access_token=${encodeURIComponent(
     token
   )}`;
 
@@ -77,15 +219,13 @@ export async function fetchLiveInstagramFeed(
   });
   if (!res.ok) {
     const errText = await res.text();
-    throw new Error(
-      `Instagram Graph API error (${res.status}): ${errText.slice(0, 220)}`
-    );
+    throw new Error(`Instagram Graph API error (${res.status}): ${errText.slice(0, 220)}`);
   }
 
   const json = (await res.json()) as { data?: GraphIgMediaNode[] };
   const rows = (json.data ?? []).filter((item) => item.media_url || item.thumbnail_url);
 
-  const posts = await Promise.all(
+  return Promise.all(
     rows.map(async (item): Promise<RawIgPost> => {
       const comments = includeComments
         ? await fetchMediaComments(item.id, token)
@@ -95,10 +235,7 @@ export async function fetchLiveInstagramFeed(
         .map((ch) => ch.media_url || ch.thumbnail_url)
         .filter((u): u is string => Boolean(u));
       const primaryImage =
-        childImages[0] ||
-        item.media_url ||
-        item.thumbnail_url ||
-        "/products/vintage-black-tee.jpg";
+        childImages[0] || item.media_url || item.thumbnail_url || "/logo.jpg";
       const allImages = childImages.length > 0 ? childImages : [primaryImage];
 
       return {
@@ -116,8 +253,6 @@ export async function fetchLiveInstagramFeed(
       };
     })
   );
-
-  return posts;
 }
 
 function nextProductCode(products: ProductRecord[]): string {
@@ -133,6 +268,10 @@ function nextProductCode(products: ProductRecord[]): string {
 
 export async function runInstagramSync(options?: {
   pullNextPendingDrop?: boolean;
+  beholdFeedUrl?: string;
+  apifyToken?: string;
+  apifyResultsLimit?: number;
+  replaceCatalog?: boolean;
 }): Promise<{ log: SyncLogEntry; db: ReturnType<typeof readStore> }> {
   const db = readStore();
   const nowIso = new Date().toISOString();
@@ -150,10 +289,45 @@ export async function runInstagramSync(options?: {
   let feed: RawIgPost[] = db.simulatedIgFeed;
   let mode: SyncLogEntry["mode"] = "demo-simulator";
 
-  const liveFeed = await fetchLiveInstagramFeed(db.config.syncSoldFromOwnerComment);
-  if (liveFeed) {
-    feed = liveFeed;
-    mode = "live-ig";
+  const beholdUrl =
+    options?.beholdFeedUrl?.trim() ||
+    db.config.beholdFeedUrl?.trim() ||
+    process.env.BEHOLD_FEED_URL?.trim();
+  const apifyToken = options?.apifyToken?.trim() || process.env.APIFY_API_TOKEN?.trim();
+
+  if (options?.apifyToken?.trim()) {
+    feed = await fetchApifyFeed({
+      token: options.apifyToken.trim(),
+      username: db.config.igUsername,
+      resultsLimit: options.apifyResultsLimit ?? db.config.apifyResultsLimit ?? 60,
+    });
+    mode = "apify";
+    details.push(`ดึงข้อมูลจาก Apify (@${db.config.igUsername}) ได้ ${feed.length} โพสต์`);
+  } else if (options?.beholdFeedUrl?.trim()) {
+    feed = await fetchBeholdFeed(options.beholdFeedUrl.trim());
+    db.config.beholdFeedUrl = options.beholdFeedUrl.trim();
+    mode = "behold";
+    details.push(`ดึงข้อมูลจาก Behold.so JSON Feed ได้ ${feed.length} โพสต์`);
+  } else if (process.env.IG_ACCESS_TOKEN?.trim()) {
+    const liveFeed = await fetchLiveInstagramFeed(db.config.syncSoldFromOwnerComment);
+    if (liveFeed) {
+      feed = liveFeed;
+      mode = "live-ig";
+    }
+  } else if (beholdUrl) {
+    feed = await fetchBeholdFeed(beholdUrl);
+    mode = "behold";
+  } else if (apifyToken) {
+    feed = await fetchApifyFeed({
+      token: apifyToken,
+      username: db.config.igUsername,
+      resultsLimit: options?.apifyResultsLimit ?? db.config.apifyResultsLimit ?? 60,
+    });
+    mode = "apify";
+  }
+
+  if (options?.replaceCatalog && mode !== "demo-simulator") {
+    db.products = [];
   }
 
   let newProductsCount = 0;
@@ -163,7 +337,9 @@ export async function runInstagramSync(options?: {
 
   for (const post of feed) {
     const payloadHash = simpleHash(post.caption + JSON.stringify(post.comments));
-    const existing = db.products.find((p) => p.igPostId === post.id);
+    const existing = db.products.find(
+      (p) => p.igPostId === post.id || p.igPermalink === post.permalink
+    );
 
     if (!existing) {
       const ai = await classifyIgPostWithAI({
@@ -179,6 +355,7 @@ export async function runInstagramSync(options?: {
       const code = ai.isProduct
         ? ai.codeHint || nextProductCode(db.products)
         : "NON-PROD";
+
       const record: ProductRecord = {
         id: `prod_${post.id}`,
         code,
@@ -204,9 +381,18 @@ export async function runInstagramSync(options?: {
         color: ai.color,
         colorHex: ai.colorHex,
         size: ai.size,
+        shortSize: ai.shortSize,
         measurements: ai.measurements,
         fitOrCapacity: ai.fitOrCapacity,
         defectNote: ai.defectNote,
+        lotCode: ai.lotCode,
+        waistMin: ai.waistMin,
+        waistMax: ai.waistMax,
+        chest: ai.chest,
+        garmentLength: ai.garmentLength,
+        bagWidth: ai.bagWidth,
+        bagHeight: ai.bagHeight,
+        bagStrap: ai.bagStrap,
         styles: ai.styles,
         price: ai.price,
 
@@ -222,14 +408,23 @@ export async function runInstagramSync(options?: {
       db.products.unshift(record);
       if (ai.isProduct) {
         newProductsCount++;
-        details.push(
-          `+ เพิ่มสินค้าใหม่ [${code}] ${record.title} → ${record.category} / สี${record.color} / ไซส์ ${record.size}`
-        );
+        if (details.length < 12) {
+          details.push(
+            `+ [${code}] ${record.title} → ${record.category} / สี${record.color} / ${record.size}`
+          );
+        }
       } else {
         filteredOutNonProductCount++;
-        details.push(`× คัดกรองออก (ไม่ใช่สินค้า): "${record.title}"`);
       }
       continue;
+    }
+
+    // Refresh image URLs from fresh live feed (keeps carousel slides fresh)
+    if (mode !== "demo-simulator" && post.mediaUrl) {
+      existing.imageUrl = post.mediaUrl;
+      if (post.mediaUrls && post.mediaUrls.length > 0) {
+        existing.images = post.mediaUrls;
+      }
     }
 
     existing.lastSyncedAt = nowIso;
@@ -260,9 +455,7 @@ export async function runInstagramSync(options?: {
             existing.statusEvidence = detected.statusEvidence;
             statusUpdatedCount++;
             details.push(
-              `↻ อัปเดตสถานะ [${existing.code}] ${existing.title}: ${prevStatus} → ${detected.status} (${
-                detected.statusEvidence || "จาก IG"
-              })`
+              `↻ อัปเดตสถานะ [${existing.code}] ${existing.title}: ${prevStatus} → ${detected.status}`
             );
           }
         }
@@ -291,7 +484,7 @@ export async function runInstagramSync(options?: {
     statusUpdatedCount,
     summary: summaryParts.join(" · "),
     details:
-      details.length > 0 ? details : ["ตรวจสอบครบทุกโพสต์และคอมเมนต์ของเจ้าของร้านแล้ว"],
+      details.length > 0 ? details : ["ตรวจสอบครบทุกโพสต์แล้ว"],
   };
 
   db.syncLogs.unshift(log);

@@ -8,6 +8,8 @@ export type StatusSource =
   | "admin_override"
   | "default";
 
+export type FeedProvider = "behold" | "apify" | "meta-ig" | "demo-simulator";
+
 export interface IgComment {
   id: string;
   username: string;
@@ -28,7 +30,18 @@ export interface RawIgPost {
   visualColorHint?: { color: string; colorHex: string };
 }
 
-export interface AiClassificationResult {
+export interface StructuredMeasurements {
+  lotCode?: string; // e.g. "L238", "L237"
+  waistMin?: number; // inches, e.g. 28
+  waistMax?: number; // inches, e.g. 48
+  chest?: number; // inches, e.g. 44
+  garmentLength?: number; // inches, e.g. 36
+  bagWidth?: number; // inches, e.g. 17
+  bagHeight?: number; // inches, e.g. 17
+  bagStrap?: number; // inches, e.g. 37
+}
+
+export interface AiClassificationResult extends StructuredMeasurements {
   isProduct: boolean;
   confidence: number;
   reason: string;
@@ -39,7 +52,8 @@ export interface AiClassificationResult {
   category: string;
   color: string;
   colorHex: string;
-  size: string;
+  size: string; // Real display measurement badge e.g. "เอว 28-48 ยาว 36", "อก 44 ยาว 28", "17×17 สาย 37"
+  shortSize: string; // Compact badge for mobile 3-col grid e.g. "เอว 28-48", "อก 44\"", "17×17\""
   measurements: string;
   fitOrCapacity: string;
   defectNote?: string;
@@ -50,7 +64,7 @@ export interface AiClassificationResult {
   statusEvidence?: string;
 }
 
-export interface ProductRecord {
+export interface ProductRecord extends StructuredMeasurements {
   id: string;
   code: string;
   igPostId: string;
@@ -75,6 +89,7 @@ export interface ProductRecord {
   color: string;
   colorHex: string;
   size: string;
+  shortSize?: string;
   measurements: string;
   fitOrCapacity: string;
   defectNote?: string;
@@ -93,7 +108,7 @@ export interface ProductRecord {
 export interface SyncLogEntry {
   id: string;
   timestamp: string;
-  mode: "live-ig" | "demo-simulator" | "manual-test";
+  mode: "behold" | "apify" | "live-ig" | "demo-simulator" | "manual-test";
   aiEngine: "gemini" | "local-ai";
   fetchedCount: number;
   newProductsCount: number;
@@ -109,6 +124,8 @@ export interface StoreConfig {
   tagline: string;
   storeLocation: string;
   shippingNote: string;
+  beholdFeedUrl?: string;
+  apifyResultsLimit?: number;
   autoSyncIntervalMinutes: number;
   hideSoldByDefault: boolean;
   syncSoldFromCaption: boolean;

@@ -74,9 +74,39 @@ export const ALL_CATEGORIES = [
   ...BAG_CATEGORIES,
 ] as const;
 
-export const CLOTHING_SIZES = ["S", "M", "L", "XL", "XXL", "Freesize"] as const;
-export const BAG_SIZES = ["เล็ก (S)", "กลาง (M)", "ใหญ่ (L)"] as const;
-export const ALL_SIZES = [...CLOTHING_SIZES, ...BAG_SIZES] as const;
+// Real measurement filter buckets (matches how @sapapsupap.store measures garments!)
+export const WAIST_FILTER_OPTIONS = [
+  { id: "24-26", label: "เอว 24–26\"", min: 24, max: 26 },
+  { id: "27-28", label: "เอว 27–28\"", min: 27, max: 28 },
+  { id: "29-30", label: "เอว 29–30\"", min: 29, max: 30 },
+  { id: "31-32", label: "เอว 31–32\"", min: 31, max: 32 },
+  { id: "33-34", label: "เอว 33–34\"", min: 33, max: 34 },
+  { id: "35-36", label: "เอว 35–36\"", min: 35, max: 36 },
+  { id: "37-38", label: "เอว 37–38\"", min: 37, max: 38 },
+  { id: "39-42", label: "เอว 39–42\"", min: 39, max: 42 },
+  { id: "43+", label: "เอว 43\" ขึ้นไป", min: 43, max: 60 },
+] as const;
+
+export const CHEST_FILTER_OPTIONS = [
+  { id: "36-40", label: "อก 36–40\"", min: 34, max: 40 },
+  { id: "41-42", label: "อก 41–42\"", min: 41, max: 42 },
+  { id: "43-44", label: "อก 43–44\"", min: 43, max: 44 },
+  { id: "45-46", label: "อก 45–46\"", min: 45, max: 46 },
+  { id: "47-48", label: "อก 47–48\"", min: 47, max: 48 },
+  { id: "49+", label: "อก 49\" ขึ้นไป", min: 49, max: 70 },
+] as const;
+
+export const LENGTH_FILTER_OPTIONS = [
+  { id: "short", label: "ยาวไม่เกิน 32\"", min: 0, max: 32 },
+  { id: "mid", label: "ยาว 33–35\"", min: 33, max: 35 },
+  { id: "long", label: "ยาว 36\" ขึ้นไป", min: 36, max: 60 },
+] as const;
+
+export const BAG_SIZE_FILTER_OPTIONS = [
+  { id: "small", label: "ใบเล็ก (< 15\")", min: 0, max: 14.9 },
+  { id: "medium", label: "ใบกลาง (15–18\")", min: 15, max: 18.9 },
+  { id: "large", label: "ใบใหญ่ (19\" ขึ้นไป)", min: 19, max: 99 },
+] as const;
 
 export const ALL_STYLES = [
   "วินเทจ",
@@ -107,7 +137,7 @@ export const STATUS_LABELS = {
   },
   reserved: {
     label: "ติดจอง",
-    shortLabel: "ติดจอง",
+    shortLabel: "จอง",
     badgeClass: "bg-amber-50 text-amber-800 border-amber-200",
     dotClass: "bg-amber-500",
   },

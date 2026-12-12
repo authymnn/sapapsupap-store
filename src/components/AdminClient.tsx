@@ -28,7 +28,6 @@ import {
 } from "lucide-react";
 import {
   ALL_CATEGORIES,
-  ALL_SIZES,
   ALL_STYLES,
   COLOR_PALETTE,
   STATUS_LABELS,
@@ -139,6 +138,12 @@ export function AdminClient({
   const [aiPreview, setAiPreview] = useState<AiClassificationResult | null>(null);
   const [isTestingAi, setIsTestingAi] = useState(false);
 
+  // Free Third-Party Feed Connector state (Behold.so & Apify)
+  const [beholdUrl, setBeholdUrl] = useState(initialConfig.beholdFeedUrl || "");
+  const [apifyToken, setApifyToken] = useState("");
+  const [apifyLimit, setApifyLimit] = useState<number>(60);
+  const [replaceOnImport, setReplaceOnImport] = useState<boolean>(false);
+
   const showToast = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(null), 3500);
@@ -147,13 +152,21 @@ export function AdminClient({
   const productItems = products.filter((p) => p.isProduct);
   const filteredOutItems = products.filter((p) => !p.isProduct);
 
-  const handleSync = async (pullNextPendingDrop = false) => {
+  const handleSync = async (
+    pullNextPendingDrop = false,
+    extra?: {
+      beholdFeedUrl?: string;
+      apifyToken?: string;
+      apifyResultsLimit?: number;
+      replaceCatalog?: boolean;
+    }
+  ) => {
     setIsSyncing(true);
     try {
       const res = await fetch("/api/sync", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pullNextPendingDrop }),
+        body: JSON.stringify({ pullNextPendingDrop, ...extra }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -474,7 +487,7 @@ export function AdminClient({
             }`}
           >
             <BookOpen className="h-4 w-4" />
-            <span>วิธีขอ & เชื่อมต่อ IG API จริง</span>
+            <span>ดึง IG ฟรี (Behold.so / Apify / Meta API)</span>
           </button>
         </div>
 
@@ -545,6 +558,7 @@ export function AdminClient({
                         <img
                           src={item.imageUrl}
                           alt={item.title}
+                          referrerPolicy="no-referrer"
                           className="h-20 w-20 shrink-0 rounded-2xl border border-[#EAE4D9] bg-[#F4F1EB] object-cover sm:h-24 sm:w-24"
                         />
                         <div className="min-w-0">
@@ -1017,10 +1031,14 @@ export function AdminClient({
                       <div className="flex items-center gap-1.5">
                         <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-stone-600 ring-1 ring-stone-200">
                           {log.mode === "live-ig"
-                            ? "Live IG API"
+                            ? "Meta IG API"
+                            : log.mode === "behold"
+                            ? "Behold.so Feed"
+                            : log.mode === "apify"
+                            ? "Apify Multi-LOT"
                             : log.mode === "manual-test"
                             ? "ทดสอบวางแคปชัน"
-                            : "IG Simulator"}
+                            : "IG Sync"}
                         </span>
                         <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
                           {log.aiEngine === "gemini" ? "Gemini AI" : "Local AI"}
@@ -1040,91 +1058,181 @@ export function AdminClient({
           </section>
         )}
 
-        {/* ==================== TAB 4: IG API SETUP GUIDE ==================== */}
+        {/* ==================== TAB 4: FREE IG FEED CONNECTORS (Behold.so / Apify / Meta) ==================== */}
         {activeTab === "ig-api-guide" && (
-          <section className="mt-5 rounded-3xl border border-[#E6E0D5] bg-white p-6 shadow-2xs">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFECE5] pb-4">
-              <div>
-                <div className="flex items-center gap-2">
-                  <KeyRound className="h-5 w-5 text-pink-600" />
-                  <h2 className="text-lg font-extrabold text-[#181715]">
-                    คู่มือขอและเชื่อมต่อ Instagram API จริง (Instagram Login — ไม่ต้องผูก Facebook Page)
-                  </h2>
+          <section className="mt-5 space-y-5">
+            {/* Option 1 & 2: Ready-to-Use Free Connectors */}
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+              {/* Behold.so Connector */}
+              <div className="rounded-3xl border border-emerald-200 bg-white p-5 shadow-2xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-extrabold text-emerald-900">
+                      แนะนำ #1 · ง่ายสุด · ฟรี · ไม่ต้องตั้ง Meta App
+                    </span>
+                    <h2 className="mt-2 text-base font-extrabold text-[#181715]">
+                      เชื่อมต่อผ่าน Behold.so (JSON Feed ฟรี)
+                    </h2>
+                  </div>
+                  <a
+                    href="https://behold.so"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="shrink-0 rounded-full border border-[#DFD8CC] px-3 py-1.5 text-xs font-bold text-[#181715] hover:border-[#181715]"
+                  >
+                    เปิด Behold.so →
+                  </a>
                 </div>
-                <p className="mt-1 text-xs text-stone-500">
-                  เมื่อขอ Token มาแล้ว นำมาใส่ในไฟล์ <code>.env.local</code> เว็บนี้จะสลับจากโหมดจำลองเป็นดึงโพสต์จริงจาก{" "}
-                  <code>@{config.igUsername}</code> ทันทีโดยไม่ต้องแก้โค้ด!
-                </p>
+                <ol className="mt-3 space-y-1.5 text-xs leading-relaxed text-stone-600">
+                  <li>1. สมัครฟรีที่ <strong>behold.so</strong> (ใช้มือถือทำได้เลย 1 นาที)</li>
+                  <li>2. กดเชื่อมบัญชี <code>@{config.igUsername}</code> → สร้าง Feed แบบ <strong>JSON Feed</strong></li>
+                  <li>3. ก๊อปลิงก์ <code>https://feeds.behold.so/...</code> มาวางด้านล่างแล้วกดดึงได้เลย (ได้รูปต้นฉบับครบทุกสไลด์ + รูปไม่หมดอายุ!)</li>
+                </ol>
+
+                <div className="mt-4 space-y-2.5">
+                  <input
+                    type="url"
+                    value={beholdUrl}
+                    onChange={(e) => setBeholdUrl(e.target.value)}
+                    placeholder="https://feeds.behold.so/xxxxxxxxxxxx"
+                    className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2.5 text-xs text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    disabled={isSyncing || !beholdUrl.trim()}
+                    onClick={() =>
+                      handleSync(false, {
+                        beholdFeedUrl: beholdUrl.trim(),
+                        replaceCatalog: replaceOnImport,
+                      })
+                    }
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-emerald-800 disabled:opacity-45"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`} />
+                    <span>ดึงโพสต์ + รูปทุกสไลด์จาก Behold.so ทันที</span>
+                  </button>
+                </div>
               </div>
-              <a
-                href="https://developers.facebook.com/apps/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="rounded-full bg-[#181715] px-4 py-2 text-xs font-bold text-white hover:bg-stone-800"
-              >
-                เปิด Meta for Developers →
-              </a>
+
+              {/* Apify Multi-LOT Connector */}
+              <div className="rounded-3xl border border-indigo-200 bg-white p-5 shadow-2xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-extrabold text-indigo-900">
+                      แนะนำ #2 · ฟรี $5/เดือน · ดึงหลาย LOT รวดเดียว
+                    </span>
+                    <h2 className="mt-2 text-base font-extrabold text-[#181715]">
+                      ดึงหลาย LOT ย้อนหลังผ่าน Apify (ไม่ต้องเชื่อม IG ร้าน)
+                    </h2>
+                  </div>
+                  <a
+                    href="https://console.apify.com/settings/integrations"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="shrink-0 rounded-full border border-[#DFD8CC] px-3 py-1.5 text-xs font-bold text-[#181715] hover:border-[#181715]"
+                  >
+                    ขอ Token ฟรี →
+                  </a>
+                </div>
+                <ol className="mt-3 space-y-1.5 text-xs leading-relaxed text-stone-600">
+                  <li>1. สมัครฟรีที่ <strong>apify.com</strong> (ล็อกอินด้วย Google ได้เลย ได้เครดิตฟรี $5/เดือน)</li>
+                  <li>2. ไปที่ <strong>Settings → API & Integrations</strong> → กด Copy <strong>Personal API token</strong></li>
+                  <li>3. วาง Token ด้านล่างแล้วเลือกจำนวนโพสต์ (เช่น <strong>100 โพสต์</strong> จะกวาดทั้ง LOT 238 + LOT 237 + เสื้อ/กางเกง/กระเป๋า ครบทุกรูปสไลด์!)</li>
+                </ol>
+
+                <div className="mt-4 space-y-2.5">
+                  <div className="flex gap-2">
+                    <input
+                      type="password"
+                      value={apifyToken}
+                      onChange={(e) => setApifyToken(e.target.value)}
+                      placeholder="apify_api_xxxxxxxxxxxxxxxxxxxx"
+                      className="flex-1 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2.5 text-xs text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none"
+                    />
+                    <select
+                      aria-label="จำนวนโพสต์ที่จะดึง"
+                      value={apifyLimit}
+                      onChange={(e) => setApifyLimit(Number(e.target.value))}
+                      className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-2 text-xs font-bold text-[#181715]"
+                    >
+                      <option value={30}>30 โพสต์</option>
+                      <option value={60}>60 โพสต์</option>
+                      <option value={100}>100 โพสต์ (หลาย LOT)</option>
+                      <option value={150}>150 โพสต์</option>
+                    </select>
+                  </div>
+
+                  <label className="flex cursor-pointer items-center gap-2 text-[11px] text-stone-600">
+                    <input
+                      type="checkbox"
+                      checked={replaceOnImport}
+                      onChange={(e) => setReplaceOnImport(e.target.checked)}
+                      className="accent-[#181715]"
+                    />
+                    <span>ล้างรายการเก่าแล้วแทนที่ด้วยข้อมูลสดทั้งหมด</span>
+                  </label>
+
+                  <button
+                    type="button"
+                    disabled={isSyncing || !apifyToken.trim()}
+                    onClick={() =>
+                      handleSync(false, {
+                        apifyToken: apifyToken.trim(),
+                        apifyResultsLimit: apifyLimit,
+                        replaceCatalog: replaceOnImport,
+                      })
+                    }
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-indigo-700 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-indigo-800 disabled:opacity-45"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`} />
+                    <span>
+                      {isSyncing
+                        ? "กำลังกวาดโพสต์หลาย LOT จาก Apify (รอประมาณ 15–30 วินาที)..."
+                        : `ดึง ${apifyLimit} โพสต์หลาย LOT จาก @${config.igUsername} ทันที`}
+                    </span>
+                  </button>
+                </div>
+              </div>
             </div>
 
-            <ol className="mt-5 space-y-4 text-sm text-stone-700">
-              <li className="rounded-2xl bg-[#FAF8F4] p-4">
-                <p className="font-bold text-[#181715]">
-                  ขั้นที่ 1: เปลี่ยนบัญชี @{config.igUsername} เป็น Professional Account (Business หรือ Creator)
-                </p>
-                <p className="mt-1 text-xs leading-relaxed text-stone-600">
-                  เปิดแอป Instagram → Settings and activity → Account type and tools → Switch to professional account (ฟรี ไม่มีค่าใช้จ่าย)
-                </p>
-              </li>
+            {/* Option 3: Official Meta IG API Guide */}
+            <div className="rounded-3xl border border-[#E6E0D5] bg-white p-6 shadow-2xs">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFECE5] pb-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <KeyRound className="h-5 w-5 text-pink-600" />
+                    <h2 className="text-base font-extrabold text-[#181715] sm:text-lg">
+                      ทางเลือก #3: Instagram API ของ Meta โดยตรง (ฟรีตลอดชีพ)
+                    </h2>
+                  </div>
+                  <p className="mt-1 text-xs text-stone-500">
+                    นำค่า <code>BEHOLD_FEED_URL</code>, <code>APIFY_API_TOKEN</code> หรือ{" "}
+                    <code>IG_ACCESS_TOKEN</code> + <code>GEMINI_API_KEY</code> ไปใส่ใน Vercel Environment Variables เพื่อซิงก์ถาวร
+                  </p>
+                </div>
+                <a
+                  href="https://developers.facebook.com/apps/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="rounded-full bg-[#181715] px-4 py-2 text-xs font-bold text-white hover:bg-stone-800"
+                >
+                  เปิด Meta for Developers →
+                </a>
+              </div>
 
-              <li className="rounded-2xl bg-[#FAF8F4] p-4">
-                <p className="font-bold text-[#181715]">
-                  ขั้นที่ 2: สร้างแอปใน Meta for Developers
-                </p>
-                <p className="mt-1 text-xs leading-relaxed text-stone-600">
-                  เข้า <code>developers.facebook.com</code> → กด <strong>Create App</strong> → เลือก Use case ชื่อ{" "}
-                  <strong>Other / Manage messaging & content on Instagram</strong> หรือ <strong>Instagram</strong> →
-                  เพิ่ม Product ชื่อ <strong>Instagram</strong> (ใช้แบบ <em>Instagram API with Instagram Login</em>)
-                </p>
-              </li>
-
-              <li className="rounded-2xl bg-[#FAF8F4] p-4">
-                <p className="font-bold text-[#181715]">
-                  ขั้นที่ 3: เพิ่มบัญชีร้านเป็น Instagram Tester (ใช้ได้ทันที ไม่ต้องรอ App Review!)
-                </p>
-                <p className="mt-1 text-xs leading-relaxed text-stone-600">
-                  ในเมนู <strong>App roles → Roles → Add People</strong> เลือก <strong>Instagram Tester</strong> แล้วใส่ชื่อ{" "}
-                  <code>{config.igUsername}</code> → จากนั้นเข้าไปกดยอมรับ (Accept) ในแอป Instagram ของร้านที่เมนู{" "}
-                  <strong>Settings → Website permissions → Apps and websites → Tester Invites</strong>
-                </p>
-              </li>
-
-              <li className="rounded-2xl bg-[#FAF8F4] p-4">
-                <p className="font-bold text-[#181715]">
-                  ขั้นที่ 4: กด Generate Access Token พร้อมสิทธิ์ที่จำเป็น
-                </p>
-                <p className="mt-1 text-xs leading-relaxed text-stone-600">
-                  ไปที่เมนู <strong>Instagram → API setup with Instagram login</strong> → กด <strong>Generate token</strong>{" "}
-                  สำหรับบัญชี <code>@{config.igUsername}</code> (สิทธิ์สำคัญ: <code>instagram_business_basic</code> สำหรับดึงโพสต์/รูป/แคปชัน และ{" "}
-                  <code>instagram_business_manage_comments</code> สำหรับอ่านคอมเมนต์ปิดการขายของร้าน)
-                </p>
-              </li>
-
-              <li className="rounded-2xl bg-[#FAF8F4] p-4">
-                <p className="font-bold text-[#181715]">
-                  ขั้นที่ 5: วาง Token และ Gemini API Key ลงในไฟล์ <code>.env.local</code>
-                </p>
-                <pre className="mt-2 overflow-x-auto rounded-xl bg-[#181715] p-3 text-xs text-stone-100">
-{`IG_ACCESS_TOKEN=IGAAxxxxxxxxxxxx
+              <pre className="mt-4 overflow-x-auto rounded-2xl bg-[#181715] p-4 text-xs text-stone-100">
+{`# เลือกใส่อย่างใดอย่างหนึ่ง ใน Vercel Settings -> Environment Variables
+BEHOLD_FEED_URL=https://feeds.behold.so/xxxxxxxx
+# หรือ
+APIFY_API_TOKEN=apify_api_xxxxxxxxxxxxxxxx
+# หรือ (ของ Meta โดยตรง)
+IG_ACCESS_TOKEN=IGAAxxxxxxxxxxxxxxxx
 IG_USER_ID=me
-IG_USERNAME=sapapsupap.store
-GEMINI_API_KEY=AIzaSyxxxxxxxxxxxx`}
-                </pre>
-                <p className="mt-2 text-xs text-stone-600">
-                  จากนั้นรีสตาร์ทเว็บ แล้วกดปุ่ม <strong>&ldquo;ซิงก์ IG ตอนนี้&rdquo;</strong> ระบบจะดึงโพสต์จริงจาก{" "}
-                  <code>graph.instagram.com/v22.0/me/media</code> และส่งให้ <strong>Gemini 4 Hydrogen</strong> คัดกรองทั้งรูปและแคปชันให้อัตโนมัติ!
-                </p>
-              </li>
-            </ol>
+
+# แนะนำให้ใส่ด้วย เพื่อให้ Gemini AI ดูสีเสื้อ/กางเกง/กระเป๋าจากรูปจริงอัตโนมัติ
+GEMINI_API_KEY=AIzaSyxxxxxxxxxxxxxxxx`}
+              </pre>
+            </div>
           </section>
         )}
       </main>
@@ -1261,18 +1369,16 @@ function EditProductModal({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-stone-600">ไซส์ / ขนาด</label>
-            <select
+            <label className="mb-1 block text-xs font-semibold text-stone-600">
+              ขนาดจริง (เช่น เอว 30-33 ยาว 30 หรือ อก 44 ยาว 28)
+            </label>
+            <input
+              type="text"
               value={size}
               onChange={(e) => setSize(e.target.value)}
+              placeholder="เอว 30-33 ยาว 30"
               className="w-full rounded-xl border border-[#DFD8CC] px-3 py-2 text-sm"
-            >
-              {ALL_SIZES.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
+            />
           </div>
 
           <div>

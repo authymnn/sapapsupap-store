@@ -32,7 +32,10 @@ export async function PATCH(
     const found = COLOR_PALETTE.find((c) => c.name === body.color);
     if (found) product.colorHex = found.hex;
   }
-  if (typeof body.size === "string") product.size = body.size;
+  if (typeof body.size === "string") {
+    product.size = body.size;
+    product.shortSize = body.size.split(/[/|]/)[0]?.trim() || body.size;
+  }
   if (typeof body.measurements === "string") product.measurements = body.measurements;
   if (typeof body.fitOrCapacity === "string") product.fitOrCapacity = body.fitOrCapacity;
   if (typeof body.defectNote === "string") {

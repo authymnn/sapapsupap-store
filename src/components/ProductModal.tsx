@@ -104,6 +104,7 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
               <img
                 src={currentImg}
                 alt={product.title}
+                referrerPolicy="no-referrer"
                 className={`aspect-[3/4] max-h-[52vh] w-full object-cover md:h-full md:max-h-none ${
                   product.status === "sold" ? "opacity-75 grayscale-[25%]" : ""
                 }`}
@@ -190,7 +191,12 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
                         : "border-transparent opacity-60 hover:opacity-100"
                     }`}
                   >
-                    <img src={imgUrl} alt="" className="h-full w-full object-cover" />
+                    <img
+                      src={imgUrl}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      className="h-full w-full object-cover"
+                    />
                   </button>
                 ))}
               </div>
@@ -276,7 +282,11 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
 
                 <div className="rounded-2xl border border-[#E6E0D5] bg-white p-2.5 sm:p-3">
                   <p className="text-[10px] font-medium text-stone-500">
-                    {product.group === "bag" ? "ขนาดกระเป๋า" : "ไซส์"}
+                    {product.group === "bag"
+                      ? "ขนาดกระเป๋า"
+                      : product.group === "pants"
+                      ? "ขนาดเอว / ยาว"
+                      : "ขนาดอก / ยาว"}
                   </p>
                   <p className="mt-1 text-xs font-bold text-[#181715] sm:text-sm">
                     {product.size}

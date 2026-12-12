@@ -55,11 +55,26 @@ export function resetStore(): StoreDatabase {
 
 export function getRuntimeIntegrationStatus() {
   const hasGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
-  const hasLiveIg = Boolean(process.env.IG_ACCESS_TOKEN?.trim());
+  const hasMetaIg = Boolean(process.env.IG_ACCESS_TOKEN?.trim());
+  const hasBehold = Boolean(process.env.BEHOLD_FEED_URL?.trim());
+  const hasApify = Boolean(process.env.APIFY_API_TOKEN?.trim());
+  const hasLiveIg = hasMetaIg || hasBehold || hasApify;
+
+  const igMode = hasMetaIg
+    ? "Meta Instagram API (Live)"
+    : hasBehold
+    ? "Behold.so JSON Feed (Live)"
+    : hasApify
+    ? "Apify Multi-LOT Scraper (Live)"
+    : "Real Scan + Demo Simulator";
+
   return {
     hasGemini,
     hasLiveIg,
-    aiModel: hasGemini ? "gemini-4-hydrogen" : "Local Thai Fashion AI (Prototype)",
-    igMode: hasLiveIg ? "Instagram Graph API (Live)" : "IG Feed Simulator (Prototype)",
+    hasMetaIg,
+    hasBehold,
+    hasApify,
+    aiModel: hasGemini ? "gemini-4-hydrogen" : "Local Thai Fashion AI",
+    igMode,
   };
 }

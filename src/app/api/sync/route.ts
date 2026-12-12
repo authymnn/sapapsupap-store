@@ -9,6 +9,12 @@ export async function POST(req: Request) {
     const body = await req.json().catch(() => ({}));
     const { log, db } = await runInstagramSync({
       pullNextPendingDrop: Boolean(body.pullNextPendingDrop),
+      beholdFeedUrl:
+        typeof body.beholdFeedUrl === "string" ? body.beholdFeedUrl : undefined,
+      apifyToken: typeof body.apifyToken === "string" ? body.apifyToken : undefined,
+      apifyResultsLimit:
+        typeof body.apifyResultsLimit === "number" ? body.apifyResultsLimit : undefined,
+      replaceCatalog: Boolean(body.replaceCatalog),
     });
 
     return NextResponse.json({
@@ -25,7 +31,6 @@ export async function POST(req: Request) {
   }
 }
 
-// Supports Vercel Cron / scheduled sync GET webhook
 export async function GET(req: Request) {
   const secret = process.env.SYNC_SECRET?.trim();
   if (secret) {
