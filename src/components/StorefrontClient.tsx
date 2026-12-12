@@ -170,7 +170,8 @@ export function StorefrontClient({
     const pants = visibleCatalog.filter((p) => p.group === "pants").length;
     const bags = visibleCatalog.filter((p) => p.group === "bag").length;
     const available = visibleCatalog.filter((p) => p.status === "available").length;
-    return { total: visibleCatalog.length, shirts, pants, bags, available };
+    const sold = visibleCatalog.filter((p) => p.status === "sold").length;
+    return { total: visibleCatalog.length, shirts, pants, bags, available, sold };
   }, [visibleCatalog]);
 
   const activeAdvancedFilterCount = [
@@ -261,26 +262,46 @@ export function StorefrontClient({
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-3 text-center sm:gap-5">
-              <div>
-                <p className="font-display text-sm font-extrabold text-[#181715] sm:text-lg dark:text-[#F5F2EB]">
-                  {stats.total}
-                </p>
-                <p className="text-[10px] text-stone-500 sm:text-xs dark:text-stone-400">รายการ</p>
-              </div>
+            <div className="flex shrink-0 items-center gap-1.5 text-center sm:gap-2.5">
+              <button
+                type="button"
+                onClick={() => setStatusFilter("all")}
+                className={`rounded-xl px-2 py-1 transition sm:px-3 sm:py-1.5 ${
+                  statusFilter === "all"
+                    ? "bg-[#181715] text-white shadow-xs dark:bg-[#F3EFE8] dark:text-[#111110]"
+                    : "bg-[#FAF8F4] text-[#181715] ring-1 ring-[#E6E0D5] hover:bg-[#EFEBE2] dark:bg-[#22201D] dark:text-[#F5F2EB] dark:ring-[#322F2B]"
+                }`}
+              >
+                <p className="font-display text-sm font-extrabold sm:text-lg">{stats.total}</p>
+                <p className="text-[9.5px] font-semibold sm:text-[10px]">รายการทั้งหมด</p>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setStatusFilter(statusFilter === "sold" ? "all" : "sold")}
+                className={`rounded-xl px-2 py-1 transition sm:px-3 sm:py-1.5 ${
+                  statusFilter === "sold"
+                    ? "bg-stone-800 text-white shadow-xs dark:bg-stone-200 dark:text-[#111110]"
+                    : "bg-stone-100 text-stone-700 ring-1 ring-stone-200 hover:bg-stone-200 dark:bg-[#262421] dark:text-stone-300 dark:ring-[#38342F]"
+                }`}
+              >
+                <p className="font-display text-sm font-extrabold sm:text-lg">{stats.sold}</p>
+                <p className="text-[9.5px] font-semibold sm:text-[10px]">ขายแล้ว</p>
+              </button>
+
               <button
                 type="button"
                 onClick={() =>
                   setStatusFilter(statusFilter === "available" ? "all" : "available")
                 }
-                className={`rounded-xl px-2.5 py-1 transition sm:px-3.5 sm:py-1.5 ${
+                className={`rounded-xl px-2 py-1 transition sm:px-3 sm:py-1.5 ${
                   statusFilter === "available"
                     ? "bg-emerald-600 text-white shadow-xs"
                     : "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-800"
                 }`}
               >
                 <p className="font-display text-sm font-extrabold sm:text-lg">{stats.available}</p>
-                <p className="text-[10px] font-semibold">
+                <p className="text-[9.5px] font-semibold sm:text-[10px]">
                   {statusFilter === "available" ? "ตัวว่าง ✓" : "ตัวว่าง"}
                 </p>
               </button>
@@ -992,46 +1013,6 @@ export function StorefrontClient({
                 })}
               </section>
             )}
-
-            {/* Clean Customer Footer */}
-            <footer className="mx-2 mt-8 rounded-3xl border border-[#E6E0D5] bg-white p-5 text-center sm:mx-0 sm:mt-12 sm:text-left dark:border-[#2B2926] dark:bg-[#171614]">
-              <div className="flex flex-col items-center justify-between gap-4 sm:flex-row">
-                <div className="flex items-center gap-3">
-                  <img
-                    src="/logo.jpg"
-                    alt="สภาพสุภาพ สโตร์"
-                    className="h-10 w-10 rounded-xl border border-[#D8C7B8] object-cover dark:border-[#3A3631]"
-                  />
-                  <div className="text-left">
-                    <p className="font-display text-xs font-extrabold text-[#181715] sm:text-sm dark:text-[#F5F2EB]">
-                      สภาพสุภาพ สโตร์ · SAPAPSUPAP.STORE
-                    </p>
-                    <p className="mt-0.5 text-[11px] text-stone-500 dark:text-stone-400">
-                      📍 {config.storeLocation || "PRARAM9 Soi43 BKK TH"} · ส่งเอกชน +40฿ (ฝากถุงได้)
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2">
-                  <a
-                    href={`https://www.instagram.com/${config.igUsername}/`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="rounded-full border border-[#D8D0C3] px-3.5 py-2 text-xs font-semibold text-[#181715] transition hover:border-[#181715] dark:border-[#34312D] dark:text-stone-200 dark:hover:border-stone-500"
-                  >
-                    ดูฟีด IG
-                  </a>
-                  <a
-                    href={`https://ig.me/m/${config.igUsername}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-full bg-[#181715] px-4 py-2 text-xs font-semibold text-white transition hover:bg-stone-800 dark:bg-[#F3EFE8] dark:text-[#111110] dark:hover:bg-white"
-                  >
-                    <Instagram className="h-3.5 w-3.5" />
-                    <span>ทักแชท @{config.igUsername}</span>
-                  </a>
-                </div>
-              </div>
-            </footer>
           </div>
         </div>
       </main>
