@@ -724,7 +724,7 @@ export function StorefrontClient({
 
                 <div>
                   <label className="mb-1 block text-[11px] font-bold text-stone-500 dark:text-stone-400">
-                    ไซส์ (AI เทียบจากเอว/อกจริงให้)
+                    ไซส์ (เทียบจากเอว/อกจริง)
                   </label>
                   <select
                     value={sizeFilter}
