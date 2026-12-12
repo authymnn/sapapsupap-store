@@ -74,7 +74,27 @@ export const ALL_CATEGORIES = [
   ...BAG_CATEGORIES,
 ] as const;
 
-// Real measurement filter buckets (matches how @sapapsupap.store measures garments!)
+// Standard filterable size buckets (AI automatically maps real เอว/อก/ขนาดกระเป๋า into these!)
+export const CLOTHING_SIZE_OPTIONS = [
+  { id: "S", label: "S (อก ≤38\" / เอว 25-28\")" },
+  { id: "M", label: "M (อก 39-42\" / เอว 29-31\")" },
+  { id: "L", label: "L (อก 43-46\" / เอว 32-34\")" },
+  { id: "XL", label: "XL (อก 47-50\" / เอว 35-38\")" },
+  { id: "XXL", label: "XXL (อก 51\"+ / เอว 39\"+)" },
+  { id: "Freesize", label: "Freesize (เอวยืดกว้าง)" },
+] as const;
+
+export const BAG_SIZE_OPTIONS = [
+  { id: "เล็ก (S)", label: "เล็ก (S) · ต่ำกว่า 15\"" },
+  { id: "กลาง (M)", label: "กลาง (M) · 15–18\"" },
+  { id: "ใหญ่ (L)", label: "ใหญ่ (L) · 19\" ขึ้นไป" },
+] as const;
+
+export const ALL_SIZE_FILTER_OPTIONS = [
+  ...CLOTHING_SIZE_OPTIONS,
+  ...BAG_SIZE_OPTIONS,
+] as const;
+
 export const WAIST_FILTER_OPTIONS = [
   { id: "24-26", label: "เอว 24–26\"", min: 24, max: 26 },
   { id: "27-28", label: "เอว 27–28\"", min: 27, max: 28 },

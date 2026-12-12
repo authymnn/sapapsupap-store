@@ -308,7 +308,7 @@ export function AdminClient({
   };
 
   return (
-    <div className="min-h-screen bg-[#FAF8F4]">
+    <div className="min-h-screen bg-[#FAF8F4] text-[#181715] dark:bg-[#111110] dark:text-[#F3EFE8]">
       <Navbar
         igUsername={config.igUsername}
         lastSyncAt={config.lastSyncAt}
@@ -1067,8 +1067,8 @@ export function AdminClient({
               <div className="rounded-3xl border border-emerald-200 bg-white p-5 shadow-2xs">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-extrabold text-emerald-900">
-                      แนะนำ #1 · ง่ายสุด · ฟรี · ไม่ต้องตั้ง Meta App
+                    <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-900">
+                      Behold.so · ตัวฟรีได้ 6 โพสต์ / อัปเดตวันละ 1 ครั้ง
                     </span>
                     <h2 className="mt-2 text-base font-extrabold text-[#181715]">
                       เชื่อมต่อผ่าน Behold.so (JSON Feed ฟรี)

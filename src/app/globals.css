@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @theme inline {
   --font-sans: "Noto Sans Thai", "Plus Jakarta Sans", "Leelawadee UI", "Segoe UI", system-ui, sans-serif;
   --font-display: "Plus Jakarta Sans", "Noto Sans Thai", "Segoe UI", system-ui, sans-serif;
@@ -9,6 +11,12 @@ body {
   font-family: var(--font-sans);
   background-color: #faf8f4;
   color: #181715;
+  transition: background-color 180ms ease, color 180ms ease;
+}
+
+.dark body {
+  background-color: #111110;
+  color: #f3efe8;
 }
 
 /* Hide scrollbar for clean Instagram-style horizontal filter strips */
@@ -20,7 +28,7 @@ body {
   scrollbar-width: none;
 }
 
-/* Refined custom scrollbar for desktop */
+/* Refined custom scrollbar */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -30,9 +38,17 @@ body {
   background: #f2eee6;
 }
 
+.dark ::-webkit-scrollbar-track {
+  background: #1a1917;
+}
+
 ::-webkit-scrollbar-thumb {
   background: #cfc7ba;
   border-radius: 9999px;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: #3a3733;
 }
 
 ::-webkit-scrollbar-thumb:hover {

@@ -435,6 +435,7 @@ export function buildSeedDatabase(): StoreDatabase {
       fitOrCapacity: ai.fitOrCapacity,
       defectNote: ai.defectNote,
       lotCode: ai.lotCode,
+      standardSizes: ai.standardSizes,
       waistMin: ai.waistMin,
       waistMax: ai.waistMax,
       chest: ai.chest,

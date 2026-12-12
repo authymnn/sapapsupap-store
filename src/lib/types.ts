@@ -32,6 +32,7 @@ export interface RawIgPost {
 
 export interface StructuredMeasurements {
   lotCode?: string; // e.g. "L238", "L237"
+  standardSizes?: string[]; // AI-computed filterable size buckets e.g. ["S","M","L","XL","Freesize"] or ["กลาง (M)"]
   waistMin?: number; // inches, e.g. 28
   waistMax?: number; // inches, e.g. 48
   chest?: number; // inches, e.g. 44

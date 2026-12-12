@@ -148,9 +148,16 @@ function extractLotAndItemCode(caption: string): {
 }
 
 function extractDefectNote(caption: string): string | undefined {
-  const match = caption.match(/ตำหนิ\s*[:：]\s*([^\n\r]+)/);
+  // Use horizontal whitespace [ \t]* so an empty "▪️ตำหนิ: \n▪️ราคา: 260฿" NEVER captures the next line!
+  const match = caption.match(/ตำหนิ[ \t]*[:：][ \t]*([^\n\r]*)/);
   const cleaned = match?.[1]?.trim();
-  if (!cleaned || /^(-|ไม่มี|none)$/i.test(cleaned)) return undefined;
+  if (
+    !cleaned ||
+    /^(-|ไม่มี|none|ปกติ)$/i.test(cleaned) ||
+    /^(?:▪️|▪|🌐|🌀|ราคา|size)/i.test(cleaned)
+  ) {
+    return undefined;
+  }
   return cleaned.slice(0, 80);
 }
 
@@ -278,12 +285,20 @@ export function extractRealMeasurements(
         : /หลายแบบ/.test(headText)
         ? "สะพายได้หลายแบบ · นางแบบสูง 176 cm."
         : "สะพายคล่องตัว · นางแบบสูง 176 cm.";
+      const maxDim = Math.max(bagWidth, bagHeight);
+      const bagBucket =
+        maxDim >= 19 ? "ใหญ่ (L)" : maxDim >= 15 ? "กลาง (M)" : "เล็ก (S)";
       return {
         size,
         shortSize,
         measurements,
         fitOrCapacity,
-        numeric: { bagWidth, bagHeight, bagStrap },
+        numeric: {
+          bagWidth,
+          bagHeight,
+          bagStrap,
+          standardSizes: [bagBucket],
+        },
       };
     }
 
@@ -292,7 +307,7 @@ export function extractRealMeasurements(
       shortSize: "หลายแบบ",
       measurements: "สะพายได้หลายแบบ (ดูเทียบสัดส่วนนางแบบ 176 cm.)",
       fitOrCapacity: "สะพายได้หลายแบบ · นางแบบสูง 176 cm.",
-      numeric: {},
+      numeric: { standardSizes: ["กลาง (M)"] },
     };
   }
 
@@ -340,12 +355,22 @@ export function extractRealMeasurements(
         ? "ทรงขาบานเอวยืด ใส่สบาย · นางแบบสูง 176 cm."
         : "ทรงสวยผ้าใส่สบาย · นางแบบสูง 176 cm.";
 
+      // AI maps exact waist range [waistMin, waistMax] into ALL fitting standard S/M/L/XL/XXL/Freesize filter buckets!
+      const standardSizes: string[] = [];
+      if (waistMin <= 28 && waistMax >= 24) standardSizes.push("S");
+      if (waistMin <= 31 && waistMax >= 29) standardSizes.push("M");
+      if (waistMin <= 34 && waistMax >= 32) standardSizes.push("L");
+      if (waistMin <= 38 && waistMax >= 35) standardSizes.push("XL");
+      if (waistMax >= 39) standardSizes.push("XXL");
+      if (waistMax - waistMin >= 10) standardSizes.push("Freesize");
+      if (standardSizes.length === 0) standardSizes.push("Freesize");
+
       return {
         size,
         shortSize,
         measurements,
         fitOrCapacity,
-        numeric: { waistMin, waistMax, garmentLength },
+        numeric: { waistMin, waistMax, garmentLength, standardSizes },
       };
     }
 
@@ -354,7 +379,7 @@ export function extractRealMeasurements(
       shortSize: "DM",
       measurements: "สอบถามรอบเอว/ความยาวทาง DM",
       fitOrCapacity: "ทรงวินเทจ ใส่สบาย",
-      numeric: {},
+      numeric: { standardSizes: ["Freesize"] },
     };
   }
 
@@ -384,12 +409,20 @@ export function extractRealMeasurements(
       /oversize|โอเวอร์ไซส์/i.test(headText) || chest >= 46
         ? "ทรง Oversize ใส่หลวมสวย · นางแบบสูง 176 cm."
         : "ทรงวินเทจคัดสรร ใส่สบาย · นางแบบสูง 176 cm.";
+    const standardSizes: string[] = [];
+    if (chest <= 38) standardSizes.push("S");
+    else if (chest <= 42) standardSizes.push("M");
+    else if (chest <= 46) standardSizes.push("L");
+    else if (chest <= 50) standardSizes.push("XL");
+    else standardSizes.push("XXL");
+    if (chest >= 44) standardSizes.push("Freesize");
+
     return {
       size,
       shortSize,
       measurements,
       fitOrCapacity,
-      numeric: { chest, garmentLength },
+      numeric: { chest, garmentLength, standardSizes },
     };
   }
 
@@ -398,7 +431,7 @@ export function extractRealMeasurements(
     shortSize: "DM",
     measurements: "สอบถามอก/ยาวเพิ่มเติมทาง DM",
     fitOrCapacity: "ทรงวินเทจคัดสรร ใส่สบาย",
-    numeric: {},
+    numeric: { standardSizes: ["Freesize"] },
   };
 }
 

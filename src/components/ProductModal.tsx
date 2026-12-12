@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -47,7 +48,7 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
 
   const statusMeta = STATUS_LABELS[product.status];
   const dmUrl = `https://ig.me/m/${product.igUsername}`;
-  const orderMessage = `สวัสดีครับ สนใจ [${product.code}] ${product.title} (${product.measurements}${
+  const orderMessage = `สวัสดีครับ สนใจ [${product.code}] ${product.title} (${product.size}${
     product.price ? ` · ฿${product.price.toLocaleString()}` : ""
   }) ยังว่างอยู่ไหมครับ? ${product.igPermalink}`;
 
@@ -74,16 +75,16 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-xs sm:items-center sm:p-5"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 backdrop-blur-xs sm:items-center sm:p-5"
       onClick={onClose}
     >
       <div
-        className="relative flex max-h-[94dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-3xl bg-[#FAF8F4] shadow-2xl sm:rounded-3xl md:grid md:grid-cols-12"
+        className="relative flex max-h-[94dvh] w-full max-w-4xl flex-col overflow-hidden rounded-t-3xl bg-[#FAF8F4] shadow-2xl sm:rounded-3xl md:grid md:grid-cols-12 dark:border dark:border-[#2E2C28] dark:bg-[#171614]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Mobile grab handle */}
         <div className="flex justify-center pt-2 pb-1 sm:hidden">
-          <div className="h-1 w-10 rounded-full bg-stone-300" />
+          <div className="h-1 w-10 rounded-full bg-stone-300 dark:bg-stone-700" />
         </div>
 
         {/* Close Button */}
@@ -91,15 +92,14 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
           type="button"
           onClick={onClose}
           aria-label="ปิดหน้าต่าง"
-          className="absolute top-3 right-3 z-30 flex h-9 w-9 items-center justify-center rounded-full bg-white/95 text-stone-800 shadow-md backdrop-blur-xs transition hover:bg-[#181715] hover:text-white"
+          className="absolute top-3 right-3 z-30 flex h-9 w-9 items-center justify-center rounded-full bg-white/95 text-stone-800 shadow-md backdrop-blur-xs transition hover:bg-[#181715] hover:text-white dark:bg-[#242220]/95 dark:text-stone-100 dark:hover:bg-white dark:hover:text-[#111110]"
         >
           <X className="h-4 w-4" />
         </button>
 
-        {/* Scrollable body on mobile; split grid on desktop */}
         <div className="flex-1 overflow-y-auto md:contents">
           {/* Left: Photo Gallery */}
-          <div className="relative flex flex-col bg-[#E5E3DE] md:col-span-6 md:justify-between">
+          <div className="relative flex flex-col bg-[#E5E3DE] md:col-span-6 md:justify-between dark:bg-[#22201D]">
             <div className="relative mx-auto w-full max-w-[440px] md:max-w-none md:flex-1">
               <img
                 src={currentImg}
@@ -110,7 +110,6 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
                 }`}
               />
 
-              {/* Top-left Status & Code */}
               <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1.5">
                 <span
                   className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold shadow-xs ${statusMeta.badgeClass}`}
@@ -128,7 +127,6 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
                 )}
               </div>
 
-              {/* Carousel Prev/Next */}
               {hasMultiImages && (
                 <>
                   <button
@@ -150,7 +148,6 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
                 </>
               )}
 
-              {/* Sold Center Stamp */}
               {product.status === "sold" && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25">
                   <div className="rounded-2xl bg-[#181715]/90 px-5 py-2.5 text-center text-white shadow-xl">
@@ -164,12 +161,11 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
                 </div>
               )}
 
-              {/* Direct Button to View More Photos on Instagram Post */}
               <a
                 href={product.igPermalink}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="absolute right-3 bottom-3 left-3 flex items-center justify-center gap-1.5 rounded-full bg-[#181715]/82 px-3.5 py-2 text-xs font-semibold text-white shadow-md backdrop-blur-xs transition hover:bg-[#181715]"
+                className="absolute right-3 bottom-3 left-3 flex items-center justify-center gap-1.5 rounded-full bg-[#181715]/84 px-3.5 py-2 text-xs font-semibold text-white shadow-md backdrop-blur-xs transition hover:bg-[#181715]"
               >
                 <Images className="h-3.5 w-3.5 text-amber-300" />
                 <span>ดูรูปเพิ่มหลายมุม / รูปนางแบบใส่บนโพสต์ IG</span>
@@ -177,9 +173,8 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
               </a>
             </div>
 
-            {/* Multi-photo Thumbnail Strip (shown when post has >1 image) */}
             {hasMultiImages && (
-              <div className="flex items-center gap-2 overflow-x-auto bg-[#F0ECE4] px-3 py-2 no-scrollbar">
+              <div className="flex items-center gap-2 overflow-x-auto bg-[#F0ECE4] px-3 py-2 no-scrollbar dark:bg-[#1D1B18]">
                 {gallery.map((imgUrl, idx) => (
                   <button
                     key={`${imgUrl}-${idx}`}
@@ -187,7 +182,7 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
                     onClick={() => setActiveImageIdx(idx)}
                     className={`h-12 w-10 shrink-0 overflow-hidden rounded-lg border-2 transition ${
                       idx === activeImageIdx
-                        ? "border-[#181715] opacity-100"
+                        ? "border-[#181715] opacity-100 dark:border-white"
                         : "border-transparent opacity-60 hover:opacity-100"
                     }`}
                   >
@@ -207,7 +202,7 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
           <div className="flex flex-col justify-between p-4 sm:p-6 md:col-span-6 md:max-h-[92vh] md:overflow-y-auto">
             <div>
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="inline-flex items-center gap-1 rounded-full bg-stone-200/80 px-2.5 py-0.5 font-semibold text-stone-700">
+                <span className="inline-flex items-center gap-1 rounded-full bg-stone-200/80 px-2.5 py-0.5 font-semibold text-stone-700 dark:bg-[#272522] dark:text-stone-200">
                   {product.group === "bag" ? (
                     <ShoppingBag className="h-3 w-3" />
                   ) : (
@@ -215,46 +210,53 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
                   )}
                   {GROUP_LABELS[product.group]} · {product.category}
                 </span>
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100/80 px-2.5 py-0.5 font-medium text-amber-900">
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100/80 px-2.5 py-0.5 font-medium text-amber-900 dark:bg-amber-950/70 dark:text-amber-200">
                   <Sparkles className="h-3 w-3" />
                   AI คัดหมวด
                 </span>
               </div>
 
-              <h2 className="mt-2.5 text-lg font-bold leading-snug text-[#181715] sm:text-2xl">
+              <h2 className="mt-2.5 text-lg font-bold leading-snug text-[#181715] sm:text-2xl dark:text-[#F5F2EB]">
                 {product.title}
               </h2>
 
               <div className="mt-1.5 flex items-baseline gap-2.5">
-                <span className="font-display text-2xl font-extrabold text-[#181715]">
+                <span className="font-display text-2xl font-extrabold text-[#181715] dark:text-[#F5F2EB]">
                   {product.status === "sold"
                     ? "SOLD OUT"
                     : product.price
                     ? `฿${product.price.toLocaleString()}`
                     : "สอบถามราคาทาง DM"}
                 </span>
-                <span className="text-xs text-stone-500">
+                <span className="text-xs text-stone-500 dark:text-stone-400">
                   ค่าส่งเหมา 40฿ (ฝากถุงได้)
                 </span>
               </div>
 
-              {/* Defect Note */}
-              {product.defectNote && (
-                <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
+              {/* Defect Note — explicitly shows "ไม่มี" when clean, or amber alert when defect exists */}
+              {product.defectNote ? (
+                <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
                   <div>
-                    <span className="font-bold">แจ้งตำหนิจากร้าน:</span> {product.defectNote}
+                    <span className="font-bold">ตำหนิ:</span> {product.defectNote}
                   </div>
+                </div>
+              ) : (
+                <div className="mt-3 flex items-center gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/60 px-3 py-2 text-xs text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                  <span>
+                    <strong className="font-semibold">ตำหนิ:</strong> ไม่มี
+                  </span>
                 </div>
               )}
 
               {/* Status Evidence */}
               {product.statusEvidence && (
-                <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs text-stone-700">
+                <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs text-stone-700 dark:border-[#2E2C28] dark:bg-[#1F1E1B] dark:text-stone-300">
                   {product.lockStatusFromIgSync ? (
                     <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
                   ) : (
-                    <Instagram className="mt-0.5 h-3.5 w-3.5 shrink-0 text-pink-600" />
+                    <Instagram className="mt-0.5 h-3.5 w-3.5 shrink-0 text-pink-500" />
                   )}
                   <div>
                     <span className="font-semibold">
@@ -267,53 +269,62 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
 
               {/* Attributes Grid */}
               <div className="mt-3.5 grid grid-cols-2 gap-2">
-                <div className="rounded-2xl border border-[#E6E0D5] bg-white p-2.5 sm:p-3">
-                  <p className="text-[10px] font-medium text-stone-500">โทนสี</p>
+                <div className="rounded-2xl border border-[#E6E0D5] bg-white p-2.5 sm:p-3 dark:border-[#2E2C28] dark:bg-[#1F1E1B]">
+                  <p className="text-[10px] font-medium text-stone-500 dark:text-stone-400">โทนสี</p>
                   <div className="mt-1 flex items-center gap-1.5">
                     <span
-                      className="h-3.5 w-3.5 rounded-full border border-stone-300"
+                      className="h-3.5 w-3.5 rounded-full border border-stone-300 dark:border-stone-600"
                       style={{ backgroundColor: product.colorHex }}
                     />
-                    <span className="text-xs font-bold text-[#181715] sm:text-sm">
+                    <span className="text-xs font-bold text-[#181715] sm:text-sm dark:text-stone-100">
                       สี{product.color}
                     </span>
                   </div>
                 </div>
 
-                <div className="rounded-2xl border border-[#E6E0D5] bg-white p-2.5 sm:p-3">
-                  <p className="text-[10px] font-medium text-stone-500">
+                <div className="rounded-2xl border border-[#E6E0D5] bg-white p-2.5 sm:p-3 dark:border-[#2E2C28] dark:bg-[#1F1E1B]">
+                  <p className="text-[10px] font-medium text-stone-500 dark:text-stone-400">
                     {product.group === "bag"
                       ? "ขนาดกระเป๋า"
                       : product.group === "pants"
                       ? "ขนาดเอว / ยาว"
                       : "ขนาดอก / ยาว"}
                   </p>
-                  <p className="mt-1 text-xs font-bold text-[#181715] sm:text-sm">
+                  <p className="mt-1 text-xs font-bold text-[#181715] sm:text-sm dark:text-stone-100">
                     {product.size}
                   </p>
                 </div>
 
-                <div className="col-span-2 rounded-2xl border border-[#E6E0D5] bg-white p-2.5 sm:p-3">
-                  <div className="flex items-center gap-1 text-[10px] font-medium text-stone-500">
-                    <Ruler className="h-3 w-3" />
-                    <span>
-                      {product.group === "bag"
-                        ? "ขนาดกระเป๋า / ความยาวสาย"
-                        : product.group === "pants"
-                        ? "รอบเอว / ความยาว"
-                        : "สัดส่วนและทรงเสื้อ"}
-                    </span>
+                <div className="col-span-2 rounded-2xl border border-[#E6E0D5] bg-white p-2.5 sm:p-3 dark:border-[#2E2C28] dark:bg-[#1F1E1B]">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1 text-[10px] font-medium text-stone-500 dark:text-stone-400">
+                      <Ruler className="h-3 w-3" />
+                      <span>
+                        {product.group === "bag"
+                          ? "ขนาดกระเป๋า / ความยาวสาย"
+                          : product.group === "pants"
+                          ? "รอบเอว / ความยาว"
+                          : "สัดส่วนและทรงเสื้อ"}
+                      </span>
+                    </div>
+                    {product.standardSizes && product.standardSizes.length > 0 && (
+                      <span className="rounded-full bg-[#F4F1EB] px-2 py-0.5 text-[10px] font-semibold text-stone-600 dark:bg-[#2A2824] dark:text-stone-300">
+                        ใส่ได้ไซส์: {product.standardSizes.join(", ")}
+                      </span>
+                    )}
                   </div>
-                  <p className="mt-1 text-xs font-bold text-[#181715] sm:text-sm">
+                  <p className="mt-1 text-xs font-bold text-[#181715] sm:text-sm dark:text-stone-100">
                     {product.measurements}
                   </p>
-                  <p className="mt-0.5 text-[11px] text-stone-600">{product.fitOrCapacity}</p>
+                  <p className="mt-0.5 text-[11px] text-stone-600 dark:text-stone-400">
+                    {product.fitOrCapacity}
+                  </p>
                 </div>
               </div>
 
               {product.styles.length > 0 && (
                 <div className="mt-3">
-                  <div className="flex items-center gap-1 text-[11px] font-medium text-stone-500">
+                  <div className="flex items-center gap-1 text-[11px] font-medium text-stone-500 dark:text-stone-400">
                     <Tag className="h-3 w-3" />
                     <span>สไตล์</span>
                   </div>
@@ -321,7 +332,7 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
                     {product.styles.map((style) => (
                       <span
                         key={style}
-                        className="rounded-full border border-[#E2DCD1] bg-white px-2.5 py-0.5 text-[11px] font-medium text-stone-700"
+                        className="rounded-full border border-[#E2DCD1] bg-white px-2.5 py-0.5 text-[11px] font-medium text-stone-700 dark:border-[#302D29] dark:bg-[#1F1E1B] dark:text-stone-300"
                       >
                         #{style}
                       </span>
@@ -330,37 +341,35 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
                 </div>
               )}
 
-              {/* Raw IG Caption Toggle */}
               <div className="mt-3.5">
                 <button
                   type="button"
                   onClick={() => setShowRawCaption((v) => !v)}
-                  className="text-xs font-semibold text-stone-600 underline decoration-stone-300 underline-offset-4 hover:text-[#181715]"
+                  className="text-xs font-semibold text-stone-600 underline decoration-stone-300 underline-offset-4 hover:text-[#181715] dark:text-stone-400 dark:decoration-stone-600 dark:hover:text-white"
                 >
                   {showRawCaption ? "ซ่อนแคปชันต้นฉบับจาก IG" : "อ่านแคปชันเต็มจาก IG"}
                 </button>
                 {showRawCaption && (
-                  <div className="mt-2 rounded-2xl border border-[#E6E0D5] bg-white p-3 text-xs leading-relaxed text-stone-700">
+                  <div className="mt-2 rounded-2xl border border-[#E6E0D5] bg-white p-3 text-xs leading-relaxed text-stone-700 dark:border-[#2E2C28] dark:bg-[#1F1E1B] dark:text-stone-300">
                     <p className="whitespace-pre-line">{product.rawCaption}</p>
                   </div>
                 )}
               </div>
 
-              {/* Copy Preview Box (desktop & expanded view) */}
-              <div className="mt-4 rounded-2xl border border-stone-200/80 bg-white p-3">
+              <div className="mt-4 rounded-2xl border border-stone-200/80 bg-white p-3 dark:border-[#2E2C28] dark:bg-[#1F1E1B]">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-semibold text-stone-500">
+                  <span className="text-[10px] font-semibold text-stone-500 dark:text-stone-400">
                     ข้อความสั่งซื้อ (คัดลอกอัตโนมัติเมื่อกดทัก IG)
                   </span>
                   <button
                     type="button"
                     onClick={handleCopyMessage}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-stone-700 hover:text-[#181715]"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-stone-700 hover:text-[#181715] dark:text-stone-300 dark:hover:text-white"
                   >
                     {copied ? (
                       <>
-                        <Check className="h-3.5 w-3.5 text-emerald-600" />
-                        <span className="text-emerald-700">คัดลอกแล้ว</span>
+                        <Check className="h-3.5 w-3.5 text-emerald-500" />
+                        <span className="text-emerald-600 dark:text-emerald-400">คัดลอกแล้ว</span>
                       </>
                     ) : (
                       <>
@@ -370,21 +379,21 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
                     )}
                   </button>
                 </div>
-                <p className="mt-1 break-all text-[11px] leading-relaxed text-stone-700">
+                <p className="mt-1 break-all text-[11px] leading-relaxed text-stone-700 dark:text-stone-300">
                   {orderMessage}
                 </p>
               </div>
             </div>
 
             {/* Desktop Action Buttons */}
-            <div className="mt-4 hidden gap-2 border-t border-[#E6E0D5] pt-4 md:flex">
+            <div className="mt-4 hidden gap-2 border-t border-[#E6E0D5] pt-4 md:flex dark:border-[#2E2C28]">
               <button
                 type="button"
                 onClick={handleOrderViaIg}
                 disabled={product.status === "sold"}
                 className={`flex flex-1 items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-bold text-white shadow-sm transition ${
                   product.status === "sold"
-                    ? "cursor-not-allowed bg-stone-400"
+                    ? "cursor-not-allowed bg-stone-500"
                     : "bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] hover:brightness-105"
                 }`}
               >
@@ -402,7 +411,7 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
                 href={product.igPermalink}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-[#D8D0C3] bg-white px-4 py-3 text-sm font-semibold text-[#181715] transition hover:border-[#181715]"
+                className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-[#D8D0C3] bg-white px-4 py-3 text-sm font-semibold text-[#181715] transition hover:border-[#181715] dark:border-[#34312D] dark:bg-[#1F1E1B] dark:text-stone-100 dark:hover:border-stone-500"
               >
                 <Instagram className="h-4 w-4" />
                 <span>ดูโพสต์ IG</span>
@@ -411,15 +420,15 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
           </div>
         </div>
 
-        {/* Sticky Mobile Bottom CTA Bar (Always Thumb-Reachable!) */}
-        <div className="flex shrink-0 items-center gap-2 border-t border-[#E6E0D5] bg-white px-3 py-3 md:hidden">
+        {/* Sticky Mobile Bottom CTA Bar */}
+        <div className="flex shrink-0 items-center gap-2 border-t border-[#E6E0D5] bg-white px-3 py-3 md:hidden dark:border-[#2E2C28] dark:bg-[#171614]">
           <a
             href={product.igPermalink}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-[#D8D0C3] bg-[#FAF8F4] px-3.5 py-3 text-xs font-bold text-[#181715]"
+            className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-[#D8D0C3] bg-[#FAF8F4] px-3.5 py-3 text-xs font-bold text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
           >
-            <Instagram className="h-4 w-4 text-pink-600" />
+            <Instagram className="h-4 w-4 text-pink-500" />
             <span>ดูโพสต์ IG</span>
           </a>
 
@@ -429,7 +438,7 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
             disabled={product.status === "sold"}
             className={`flex flex-1 items-center justify-center gap-1.5 rounded-2xl px-4 py-3 text-xs font-bold text-white shadow-sm ${
               product.status === "sold"
-                ? "cursor-not-allowed bg-stone-400"
+                ? "cursor-not-allowed bg-stone-500"
                 : "bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737]"
             }`}
           >
