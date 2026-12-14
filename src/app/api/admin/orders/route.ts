@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireAdminAuth } from "@/lib/admin-auth";
+import { sendWebOrderSummaryToCustomerIgDm } from "@/lib/ig-customer-dm";
 import { sendTelegramTestMessage } from "@/lib/telegram";
 import {
+  countTotalCustomers,
   getStorageBackendInfo,
   getWebOrder,
   listCustomers,
@@ -19,15 +21,17 @@ export async function GET(req: Request) {
   if (denied) return denied;
 
   try {
-    const [orders, customers] = await Promise.all([
+    const [orders, customers, totalCustomers] = await Promise.all([
       listWebOrders(80),
-      listCustomers(120),
+      listCustomers(200),
+      countTotalCustomers(),
     ]);
     return NextResponse.json({
       ok: true,
       backend: getStorageBackendInfo(req.headers.get("x-vercel-oidc-token")),
       orders,
       customers,
+      totalCustomers,
     });
   } catch (err) {
     console.error("[Admin Orders GET] Error:", err);
@@ -67,7 +71,7 @@ export async function PATCH(req: Request) {
         status: "confirmed" as const,
         updatedAt: nowIso,
       };
-      await Promise.all([
+      const [, , dmRes] = await Promise.all([
         saveWebOrder(updated),
         setWebStockLocksForOrder(
           order.items.map((it) => ({ id: it.id, code: it.code })),
@@ -75,8 +79,13 @@ export async function PATCH(req: Request) {
           order.orderId,
           `ยืนยันขายแล้วผ่านเว็บ (#${order.orderId})`
         ),
+        sendWebOrderSummaryToCustomerIgDm(updated, "confirmed"),
       ]);
-      return NextResponse.json({ ok: true, order: updated });
+      return NextResponse.json({
+        ok: true,
+        order: updated,
+        igDmConfirmed: dmRes.sent,
+      });
     }
 
     // cancel_release -> cancel order and release stock back to available on storefront

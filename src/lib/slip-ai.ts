@@ -183,34 +183,50 @@ async function callGeminiDirect(
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) throw new Error("GEMINI_API_KEY missing");
 
-  const model = process.env.GEMINI_SLIP_MODEL?.trim() || "gemini-4-hydrogen";
-  const client = new GoogleGenAI({ apiKey });
-  const interaction = await client.interactions.create({
-    model,
-    input: [
-      {
-        type: "image" as const,
-        mime_type: "image/jpeg",
-        data: base64Jpeg,
-      },
-      {
-        type: "text" as const,
-        text: buildSlipPrompt(expectedAmount),
-      },
-    ],
-    response_format: {
-      type: "text",
-      mime_type: "application/json",
-      schema: SLIP_JSON_SCHEMA,
-    },
-  });
+  const preferred = process.env.GEMINI_SLIP_MODEL?.trim();
+  const modelsToTry = preferred
+    ? [preferred, "gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+    : ["gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
+  const uniqueModels = Array.from(new Set(modelsToTry));
 
-  const rawText = interaction.output_text;
-  if (!rawText) throw new Error("Empty Gemini output");
-  return {
-    extraction: sanitizeExtraction(parseJsonFromText(rawText)),
-    model,
-  };
+  const client = new GoogleGenAI({ apiKey });
+  let lastErr: Error | null = null;
+
+  for (const model of uniqueModels) {
+    try {
+      const interaction = await client.interactions.create({
+        model,
+        input: [
+          {
+            type: "image" as const,
+            mime_type: "image/jpeg",
+            data: base64Jpeg,
+          },
+          {
+            type: "text" as const,
+            text: buildSlipPrompt(expectedAmount),
+          },
+        ],
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: SLIP_JSON_SCHEMA,
+        },
+      });
+
+      const rawText = interaction.output_text;
+      if (!rawText) throw new Error("Empty Gemini output");
+      return {
+        extraction: sanitizeExtraction(parseJsonFromText(rawText)),
+        model,
+      };
+    } catch (err) {
+      lastErr = err instanceof Error ? err : new Error(String(err));
+      console.warn(`[Slip AI] Gemini model ${model} failed:`, lastErr.message.slice(0, 140));
+    }
+  }
+
+  throw lastErr || new Error("All Gemini models failed");
 }
 
 async function callVercelAiGateway(

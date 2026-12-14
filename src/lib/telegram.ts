@@ -1,5 +1,5 @@
 import sharp from "sharp";
-import type { WebOrderRecord } from "./web-orders";
+import { formatShopPackingLabel, type WebOrderRecord } from "./web-orders";
 
 function escapeHtml(text: string): string {
   return String(text || "")
@@ -106,6 +106,9 @@ export function buildTelegramOrderHtml(order: WebOrderRecord): string {
   }
 
   lines.push(
+    ``,
+    `📋 <b>ป้ายจ่าหน้า (แตะ 1 ครั้งเพื่อก๊อปส่งขนส่ง)</b>`,
+    `<pre>${escapeHtml(formatShopPackingLabel(order))}</pre>`,
     ``,
     `📦 <b>รายการสินค้า (${order.items.length} ชิ้น)</b>`,
     itemLines,

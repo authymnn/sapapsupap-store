@@ -2,9 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Check,
   CheckCircle2,
+  Copy,
   Database,
+  DownloadCloud,
   ExternalLink,
+  Instagram,
   Loader2,
   MapPin,
   PackageCheck,
@@ -74,10 +78,14 @@ export function AdminOrdersPanel() {
   const [subTab, setSubTab] = useState<"orders" | "customers">("orders");
   const [orders, setOrders] = useState<WebOrderRecord[]>([]);
   const [customers, setCustomers] = useState<CustomerProfile[]>([]);
+  const [totalCustomers, setTotalCustomers] = useState<number>(0);
   const [backend, setBackend] = useState<BackendStatus | null>(null);
   const [query, setQuery] = useState("");
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [testingTg, setTestingTg] = useState(false);
+  const [importingIg, setImportingIg] = useState(false);
+  const [importCursor, setImportCursor] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   const loadData = useCallback(async () => {
@@ -87,7 +95,11 @@ export function AdminOrdersPanel() {
       const data = await res.json().catch(() => null);
       if (res.ok && data?.ok) {
         setOrders(Array.isArray(data.orders) ? data.orders : []);
-        setCustomers(Array.isArray(data.customers) ? data.customers : []);
+        const custList = Array.isArray(data.customers) ? data.customers : [];
+        setCustomers(custList);
+        setTotalCustomers(
+          typeof data.totalCustomers === "number" ? data.totalCustomers : custList.length
+        );
         setBackend(data.backend ?? null);
       } else {
         setFeedback({ type: "err", text: data?.error || "โหลดรายการออเดอร์ไม่สำเร็จ" });
@@ -133,6 +145,62 @@ export function AdminOrdersPanel() {
     } finally {
       setBusyOrderId(null);
     }
+  };
+
+  const handleImportFromIg = async (continueFromCursor = false) => {
+    setImportingIg(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/admin/import-ig-customers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          maxPages: 12,
+          nextCursor: continueFromCursor ? importCursor : null,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        setFeedback({
+          type: "err",
+          text: data?.error || "ดึงข้อมูลลูกค้าจากแชท IG ไม่สำเร็จ",
+        });
+        return;
+      }
+      const r = data.result;
+      setImportCursor(r.hasMore ? r.nextCursor : null);
+      setFeedback({
+        type: "ok",
+        text: `สแกนแชท IG ${r.conversationsScanned} ห้อง (${r.pagesScanned} หน้า) → พบและบันทึก/อัปเดตลูกค้า ${r.customersImported} รายลง Supabase แล้ว!${
+          r.hasMore ? " (กดปุ่ม 'ดึงแชทเก่าต่อ' เพื่อดึงชุดถัดไป)" : " (ดึงครบทั้งหมดแล้ว)"
+        }`,
+      });
+      setSubTab("customers");
+      await loadData();
+    } catch {
+      setFeedback({ type: "err", text: "เชื่อมต่อระบบดึงแชท IG ไม่สำเร็จ" });
+    } finally {
+      setImportingIg(false);
+    }
+  };
+
+  const handleCopyText = async (id: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 2200);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const buildOrderPackingText = (order: WebOrderRecord) => {
+    const postal = order.customer.postalCode?.trim() || "";
+    const addr = postal
+      ? `${order.customer.address.replace(new RegExp(`\\s*${postal}\\.?\\s*$`), "").trim()} ${postal}.`
+      : `${order.customer.address.trim()}.`;
+    const codes = order.items.map((i) => i.code).join(", ");
+    return `${order.customer.name.trim()}\n${addr}  ${order.customer.phone}\n\n${codes}`;
   };
 
   const handleTestTelegram = async () => {
@@ -202,6 +270,30 @@ export function AdminOrdersPanel() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handleImportFromIg(false)}
+              disabled={importingIg}
+              className="inline-flex items-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:brightness-105 disabled:opacity-50"
+            >
+              {importingIg ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <DownloadCloud className="h-3.5 w-3.5" />
+              )}
+              <span>{importingIg ? "กำลังสแกนแชท IG..." : "ดึงลูกค้าจากแชท IG"}</span>
+            </button>
+            {importCursor && (
+              <button
+                type="button"
+                onClick={() => void handleImportFromIg(true)}
+                disabled={importingIg}
+                className="inline-flex items-center gap-1.5 rounded-2xl border border-pink-300 bg-pink-50 px-3.5 py-2 text-xs font-bold text-pink-800 transition hover:bg-pink-100 disabled:opacity-50"
+              >
+                <Instagram className="h-3.5 w-3.5" />
+                <span>ดึงแชทเก่าต่อ</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleTestTelegram}
@@ -304,7 +396,7 @@ export function AdminOrdersPanel() {
             }`}
           >
             <Users className="h-4 w-4" />
-            <span>ลูกค้าที่บันทึกไว้ ({customers.length})</span>
+            <span>ฐานข้อมูลลูกค้า ({totalCustomers || customers.length})</span>
           </button>
         </div>
 
@@ -436,30 +528,52 @@ export function AdminOrdersPanel() {
                   </div>
 
                   {/* Admin Order Actions */}
-                  {order.status !== "cancelled" && (
-                    <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
-                      {order.status !== "confirmed" && (
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleCopyText(`lbl_${order.orderId}`, buildOrderPackingText(order))
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2 text-xs font-bold text-[#181715] transition hover:border-[#181715]"
+                    >
+                      {copiedId === `lbl_${order.orderId}` ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                          <span className="text-emerald-700">ก๊อปป้ายจ่าหน้าแล้ว!</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          <span>ก๊อปป้ายจ่าหน้า (แบบร้าน)</span>
+                        </>
+                      )}
+                    </button>
+
+                    {order.status !== "cancelled" && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {order.status !== "confirmed" && (
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleOrderAction(order.orderId, "confirm_sold")}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            <span>ยืนยันรับเงินแล้ว · ล็อก SOLD</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={isBusy}
-                          onClick={() => handleOrderAction(order.orderId, "confirm_sold")}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                          onClick={() => handleOrderAction(order.orderId, "cancel_release")}
+                          className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-600 hover:text-white disabled:opacity-50"
                         >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          <span>ยืนยันรับเงินแล้ว · ล็อก SOLD</span>
+                          <XCircle className="h-3.5 w-3.5" />
+                          <span>ยกเลิก & คืนสต็อกว่าง</span>
                         </button>
-                      )}
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handleOrderAction(order.orderId, "cancel_release")}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-600 hover:text-white disabled:opacity-50"
-                      >
-                        <XCircle className="h-3.5 w-3.5" />
-                        <span>ยกเลิก & คืนสต็อกว่าง</span>
-                      </button>
-                    </div>
-                  )}
+                      </div>
+                    )}
+                  </div>
                 </div>
               );
             })}
@@ -469,34 +583,70 @@ export function AdminOrdersPanel() {
         <div className="rounded-3xl border border-[#E6E0D5] bg-white py-14 text-center">
           <p className="text-sm font-bold text-stone-700">ยังไม่มีข้อมูลลูกค้าที่บันทึกไว้</p>
           <p className="mt-1 text-xs text-stone-500">
-            ข้อมูลชื่อ-เบอร์โทร-ที่อยู่จะถูกบันทึกอัตโนมัติเมื่อลูกค้าสั่งจ่ายผ่านเว็บครั้งแรก
+            กดปุ่ม &quot;ดึงลูกค้าจากแชท IG&quot; ด้านบนเพื่อนำเข้าลูกค้าเก่าจากแชท หรือบันทึกอัตโนมัติเมื่อลูกค้าสั่งผ่านเว็บ
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          {filteredCustomers.map((c) => (
-            <div
-              key={c.phone}
-              className="rounded-2xl border border-[#E6E0D5] bg-white p-4 text-xs shadow-2xs"
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <p className="text-sm font-extrabold text-[#181715]">{c.name}</p>
-                  <p className="mt-0.5 font-mono text-xs font-bold text-emerald-700">
-                    {c.phone}
-                    {c.igHandle ? ` · @${c.igHandle}` : ""}
-                  </p>
+          {filteredCustomers.map((c) => {
+            const addrFull = `${c.address}${c.postalCode ? ` ${c.postalCode}.` : ""}`;
+            const copyAddr = `${c.name}\n${addrFull}  ${c.phone}`;
+            return (
+              <div
+                key={c.phone}
+                className="rounded-2xl border border-[#E6E0D5] bg-white p-4 text-xs shadow-2xs"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="text-sm font-extrabold text-[#181715]">{c.name}</p>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          c.source === "ig_dm"
+                            ? "bg-pink-50 text-pink-700"
+                            : "bg-emerald-50 text-emerald-700"
+                        }`}
+                      >
+                        {c.source === "ig_dm" ? "แชท IG" : "หน้าเว็บ"}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 font-mono text-xs font-bold text-emerald-700">
+                      {c.phone}
+                      {c.igHandle ? ` · @${c.igHandle}` : ""}
+                    </p>
+                  </div>
+                  <div className="shrink-0 text-right">
+                    <span className="inline-block rounded-full bg-[#FAF8F4] px-2.5 py-1 text-[11px] font-extrabold text-[#181715] ring-1 ring-[#E6E0D5]">
+                      {c.orderCount} ครั้ง · {c.itemCount ?? c.orderCount} ตัว
+                    </span>
+                  </div>
                 </div>
-                <span className="rounded-full bg-[#FAF8F4] px-2.5 py-1 text-[11px] font-bold text-stone-700 ring-1 ring-[#E6E0D5]">
-                  สั่งแล้ว {c.orderCount} ครั้ง
-                </span>
+                <p className="mt-2 leading-relaxed text-stone-600">{addrFull}</p>
+                <div className="mt-2.5 flex items-center justify-between gap-2">
+                  <span className="text-[10.5px] text-stone-400">
+                    อัปเดตล่าสุด {formatDateTime(c.updatedAt)}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyText(`cust_${c.phone}`, copyAddr)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#FAF8F4] px-2.5 py-1 text-[11px] font-bold text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-100"
+                  >
+                    {copiedId === `cust_${c.phone}` ? (
+                      <>
+                        <Check className="h-3 w-3 text-emerald-600" />
+                        <span className="text-emerald-700">คัดลอกแล้ว</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-3 w-3" />
+                        <span>ก๊อปที่อยู่</span>
+                      </>
+                    )}
+                  </button>
+                </div>
               </div>
-              <p className="mt-2 leading-relaxed text-stone-600">{c.address}</p>
-              <p className="mt-2 text-[10.5px] text-stone-400">
-                อัปเดตล่าสุด {formatDateTime(c.updatedAt)}
-              </p>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </section>

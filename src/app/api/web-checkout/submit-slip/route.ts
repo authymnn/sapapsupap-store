@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { postIgBotReservedComments } from "@/lib/ig-comment-bot";
+import { sendWebOrderSummaryToCustomerIgDm } from "@/lib/ig-customer-dm";
 import {
   auditSlipWithAiVision,
   sha256Buffer,
@@ -270,13 +271,19 @@ export async function POST(req: Request) {
         phone: order.customer.phone,
         name: order.customer.name,
         address: order.customer.address,
+        postalCode: order.customer.postalCode,
         igHandle: order.customer.igHandle,
+        source: "web",
         incrementOrderCount: true,
+        incrementItemCount: order.items.length,
       }),
     ]);
 
-    // 2. Send Slip Photo + AI Audit Report + IG Bot Status + Full Order Details to Admin Telegram Group
-    const tgResult = await sendOrderToTelegram(updatedOrder, buffer);
+    // 2. Send Slip Photo + Full Order Details to Admin Telegram Group & Auto-DM customer IG if within 24h window
+    const [tgResult, igDmResult] = await Promise.all([
+      sendOrderToTelegram(updatedOrder, buffer),
+      sendWebOrderSummaryToCustomerIgDm(updatedOrder, "pending_review"),
+    ]);
     if (tgResult.ok) {
       updatedOrder.telegramNotifiedAt = new Date().toISOString();
       updatedOrder.telegramError = undefined;
@@ -287,6 +294,7 @@ export async function POST(req: Request) {
 
     await saveWebOrder(updatedOrder);
 
+    const igUsername = (process.env.IG_USERNAME || "sapapsupap.store").replace(/^@/, "");
     return NextResponse.json({
       ok: true,
       order: updatedOrder,
@@ -294,6 +302,9 @@ export async function POST(req: Request) {
       lockedItemIds: lockableItems.map((i) => i.id),
       conflictCodes: conflictItems.map((i) => i.code),
       igBotPostedCodes: igBotOutcome.posted.map((p) => p.code),
+      igDmSent: igDmResult.sent,
+      igDmReason: igDmResult.reason,
+      igReceiptUrl: `https://ig.me/m/${igUsername}?ref=order_${updatedOrder.orderId}`,
       telegramSent: tgResult.ok,
     });
   } catch (err) {

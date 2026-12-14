@@ -62,7 +62,9 @@ export async function POST(req: Request) {
         phone: profile.phone,
         name: profile.name,
         address: profile.address,
+        postalCode: profile.postalCode ?? "",
         igHandle: profile.igHandle ?? "",
+        hasIgChat: Boolean(profile.igScopedId),
         orderCount: profile.orderCount,
       },
     });

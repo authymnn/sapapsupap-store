@@ -5,9 +5,11 @@ import { ensureLiveStoreFresh } from "@/lib/ig-sync";
 import { buildThaiQrWithAmount, verifyThaiQrCrc } from "@/lib/thai-qr";
 import type { IgComment } from "@/lib/types";
 import {
+  extractPostalCodeFromAddress,
   generateWebOrderId,
   getWebStockLocksLive,
   normalizeThaiPhone,
+  normalizeThaiPostalCode,
   saveWebOrder,
   upsertCustomerProfile,
   type WebOrderItem,
@@ -77,6 +79,7 @@ export async function POST(req: Request) {
         phone?: string;
         name?: string;
         address?: string;
+        postalCode?: string;
         igHandle?: string;
         note?: string;
       };
@@ -94,7 +97,8 @@ export async function POST(req: Request) {
 
     const phone = normalizeThaiPhone(body.customer?.phone || "");
     const name = String(body.customer?.name || "").trim();
-    const address = String(body.customer?.address || "").trim();
+    const rawAddress = String(body.customer?.address || "").trim();
+    const postalCode = normalizeThaiPostalCode(body.customer?.postalCode || "");
     const igHandle = String(body.customer?.igHandle || "")
       .trim()
       .replace(/^@/, "")
@@ -113,12 +117,19 @@ export async function POST(req: Request) {
         { status: 400 }
       );
     }
-    if (address.length < 10) {
+    if (rawAddress.length < 8) {
       return NextResponse.json(
-        { ok: false, error: "กรุณากรอกที่อยู่จัดส่งให้ครบถ้วน (บ้านเลขที่/ตำบล/อำเภอ/จังหวัด/รหัสไปรษณีย์)" },
+        { ok: false, error: "กรุณากรอกที่อยู่จัดส่งให้ครบถ้วน (บ้านเลขที่/ตำบล/อำเภอ/จังหวัด)" },
         { status: 400 }
       );
     }
+    if (!postalCode) {
+      return NextResponse.json(
+        { ok: false, error: "กรุณากรอกรหัสไปรษณีย์ 5 หลักให้ถูกต้อง (เช่น 10310, 45130)" },
+        { status: 400 }
+      );
+    }
+    const address = extractPostalCodeFromAddress(rawAddress).cleanAddress;
 
     // Authenticate real prices & stock strictly from server catalog + live locks (NEVER trust client prices!)
     const [db, liveLocks] = await Promise.all([
@@ -222,6 +233,7 @@ export async function POST(req: Request) {
         phone,
         name: name.slice(0, 120),
         address: address.slice(0, 500),
+        postalCode,
         ...(igHandle ? { igHandle } : {}),
         ...(note ? { note } : {}),
       },
@@ -238,7 +250,9 @@ export async function POST(req: Request) {
         phone,
         name,
         address,
+        postalCode,
         igHandle: igHandle || undefined,
+        source: "web",
         incrementOrderCount: false,
       }),
       saveWebOrder(order),

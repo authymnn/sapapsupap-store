@@ -62,6 +62,7 @@ interface CreatedOrderState {
     phone: string;
     name: string;
     address: string;
+    postalCode?: string;
     igHandle?: string;
     note?: string;
   };
@@ -104,6 +105,8 @@ interface CompletedOrderState {
   slipDate?: string | null;
   verificationTier?: "bank_api" | "ai_vision" | "local_mini_qr";
   igBotPostedCodes: string[];
+  igDmSent?: boolean;
+  igReceiptUrl?: string;
   telegramSent: boolean;
   conflictCodes: string[];
 }
@@ -175,6 +178,7 @@ export function CartDrawer({
   const [phone, setPhone] = useState("");
   const [customerName, setCustomerName] = useState("");
   const [customerAddress, setCustomerAddress] = useState("");
+  const [postalCode, setPostalCode] = useState("");
   const [customerIg, setCustomerIg] = useState("");
   const [customerNote, setCustomerNote] = useState("");
   const [lookingUpPhone, setLookingUpPhone] = useState(false);
@@ -312,6 +316,7 @@ export function CartDrawer({
           phone: string;
           name: string;
           address: string;
+          postalCode?: string;
           igHandle?: string;
           orderCount: number;
         };
@@ -320,6 +325,12 @@ export function CartDrawer({
       if (data?.ok && data.found && data.customer) {
         setCustomerName(data.customer.name);
         setCustomerAddress(data.customer.address);
+        if (data.customer.postalCode) {
+          setPostalCode(data.customer.postalCode.replace(/\D/g, "").slice(0, 5));
+        } else {
+          const zipMatch = data.customer.address.match(/\b([1-9]\d{4})\b/);
+          if (zipMatch?.[1]) setPostalCode(zipMatch[1]);
+        }
         if (data.customer.igHandle) {
           setCustomerIg(data.customer.igHandle);
         }
@@ -443,8 +454,13 @@ export function CartDrawer({
       setFormError("กรุณากรอกชื่อ-นามสกุลผู้รับครับ");
       return;
     }
-    if (customerAddress.trim().length < 10) {
-      setFormError("กรุณากรอกที่อยู่จัดส่งให้ครบถ้วน (บ้านเลขที่/ตำบล/อำเภอ/จังหวัด/รหัสไปรษณีย์)");
+    if (customerAddress.trim().length < 8) {
+      setFormError("กรุณากรอกที่อยู่จัดส่งให้ครบถ้วน (บ้านเลขที่/ตำบล/อำเภอ/จังหวัด)");
+      return;
+    }
+    const cleanPostal = postalCode.replace(/\D/g, "");
+    if (!/^[1-9]\d{4}$/.test(cleanPostal)) {
+      setFormError("กรุณากรอกรหัสไปรษณีย์ 5 หลักให้ถูกต้อง (เช่น 10310, 45130)");
       return;
     }
 
@@ -459,6 +475,7 @@ export function CartDrawer({
             phone: cleanPhone,
             name: customerName.trim(),
             address: customerAddress.trim(),
+            postalCode: cleanPostal,
             igHandle: customerIg.trim(),
             note: customerNote.trim(),
           },
@@ -626,6 +643,11 @@ export function CartDrawer({
         slipDate: data.order?.slip?.slipDate ?? null,
         verificationTier: data.order?.slip?.verificationTier,
         igBotPostedCodes: Array.isArray(data.igBotPostedCodes) ? data.igBotPostedCodes : [],
+        igDmSent: Boolean(data.igDmSent),
+        igReceiptUrl:
+          typeof data.igReceiptUrl === "string"
+            ? data.igReceiptUrl
+            : `https://ig.me/m/${igUsername}?ref=order_${createdOrder.orderId}`,
         telegramSent: Boolean(data.telegramSent),
         conflictCodes: Array.isArray(data.conflictCodes) ? data.conflictCodes : [],
       });
@@ -795,17 +817,42 @@ export function CartDrawer({
                 </div>
               </div>
 
-              {/* Customer Shipping Summary */}
+              {/* Customer Shipping Summary (Shop Packing Format) */}
               <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 text-xs dark:border-[#2B2926] dark:bg-[#1F1E1B]">
                 <p className="font-extrabold text-[#181715] dark:text-[#F5F2EB]">
                   ที่อยู่จัดส่ง (บันทึกไว้ใช้รอบหน้าแล้ว)
                 </p>
                 <div className="mt-1.5 space-y-1 text-stone-600 dark:text-stone-300">
                   <p className="font-semibold text-[#181715] dark:text-stone-100">
-                    {completedOrder.customer.name} · {completedOrder.customer.phone}
+                    {completedOrder.customer.name}
                   </p>
-                  <p className="leading-relaxed">{completedOrder.customer.address}</p>
+                  <p className="leading-relaxed">
+                    {completedOrder.customer.address}
+                    {completedOrder.customer.postalCode
+                      ? ` ${completedOrder.customer.postalCode}.`
+                      : ""}{" "}
+                    {completedOrder.customer.phone}
+                  </p>
+                  <p className="font-display text-[11px] font-bold text-[#233754] dark:text-[#D5C5B2]">
+                    {completedOrder.items.map((i) => i.code).join(", ")}
+                  </p>
                 </div>
+
+                {completedOrder.igDmSent ? (
+                  <p className="mt-2 rounded-xl bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
+                    ✅ ส่งสรุปยอดเข้าแชท IG @{igUsername} ให้คุณเรียบร้อยแล้วครับ
+                  </p>
+                ) : completedOrder.igReceiptUrl ? (
+                  <a
+                    href={completedOrder.igReceiptUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3 py-2 text-xs font-extrabold text-white shadow-xs transition hover:brightness-105"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" />
+                    <span>รับสรุปยอดเข้าแชท IG ของฉัน</span>
+                  </a>
+                ) : null}
               </div>
 
               {/* Ordered Items */}
@@ -1187,8 +1234,27 @@ export function CartDrawer({
                     rows={3}
                     value={customerAddress}
                     onChange={(e) => setCustomerAddress(e.target.value)}
-                    placeholder="บ้านเลขที่ ซอย ถนน แขวง/ตำบล เขต/อำเภอ จังหวัด รหัสไปรษณีย์"
+                    placeholder="บ้านเลขที่ หมู่ ซอย ถนน ตำบล/แขวง อำเภอ/เขต จังหวัด"
                     className="mt-1 w-full rounded-xl border border-[#D8D0C3] bg-[#FAF8F4] px-3 py-2 text-xs font-medium text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none dark:border-[#34312D] dark:bg-[#252320] dark:text-stone-100"
+                  />
+                </div>
+
+                <div>
+                  <label className="flex items-center justify-between text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                    <span>รหัสไปรษณีย์ (5 หลัก) *</span>
+                    <span className="text-[10.5px] font-semibold text-rose-600 dark:text-rose-400">
+                      บังคับกรอก
+                    </span>
+                  </label>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    required
+                    maxLength={5}
+                    value={postalCode}
+                    onChange={(e) => setPostalCode(e.target.value.replace(/\D/g, "").slice(0, 5))}
+                    placeholder="เช่น 10310, 45130"
+                    className="mt-1 w-full rounded-xl border border-[#D8D0C3] bg-[#FAF8F4] px-3 py-2 font-display text-sm font-bold tracking-widest text-[#181715] focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-[#34312D] dark:bg-[#252320] dark:text-stone-100"
                   />
                 </div>
 

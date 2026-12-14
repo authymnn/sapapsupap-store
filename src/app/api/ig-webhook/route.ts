@@ -7,6 +7,8 @@ import {
   recordWebhookLog,
   saveStoredCartOrder,
 } from "@/lib/cart-orders";
+import { buildShopOrderIgDmBubbles } from "@/lib/ig-customer-dm";
+import { getWebOrder, linkCustomerIgScopedId } from "@/lib/web-orders";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
@@ -107,33 +109,43 @@ async function sendInstagramDm(
   return { ok: true };
 }
 
-function extractCartRefFromEvent(event: IgMessagingEvent): {
+function isValidWebOrderRef(ref: string): boolean {
+  return /^order_SP\d{6}-[A-F0-9]{4,8}$/i.test(ref);
+}
+
+function extractRefFromEvent(event: IgMessagingEvent): {
   ref: string | null;
+  kind: "cart" | "web_order" | null;
   type: "referral" | "postback" | "message";
 } {
-  const directRef = event.referral?.ref?.trim();
-  if (directRef && isValidCartRef(directRef)) {
-    return { ref: directRef, type: "referral" };
+  const candidates: Array<{ val?: string; type: "referral" | "postback" | "message" }> = [
+    { val: event.referral?.ref?.trim(), type: "referral" },
+    { val: event.postback?.referral?.ref?.trim(), type: "postback" },
+    { val: event.message?.referral?.ref?.trim(), type: "message" },
+  ];
+
+  for (const c of candidates) {
+    if (!c.val) continue;
+    if (isValidCartRef(c.val)) return { ref: c.val, kind: "cart", type: c.type };
+    if (isValidWebOrderRef(c.val)) return { ref: c.val, kind: "web_order", type: c.type };
   }
 
-  const postbackRef = event.postback?.referral?.ref?.trim();
-  if (postbackRef && isValidCartRef(postbackRef)) {
-    return { ref: postbackRef, type: "postback" };
-  }
-
-  const messageRef = event.message?.referral?.ref?.trim();
-  if (messageRef && isValidCartRef(messageRef)) {
-    return { ref: messageRef, type: "message" };
-  }
-
-  // Fallback: if customer manually sends the ref token "cart_xxxxxxxx" in chat
+  // Fallback: customer manually sends cart_xxxxxxxx or order_SP... / #SP...
   const msgText = event.message?.text || "";
-  const textMatch = msgText.match(/\b(cart_[a-z0-9]{6,16})\b/i);
-  if (textMatch?.[1]) {
-    return { ref: textMatch[1].toLowerCase(), type: "message" };
+  const cartMatch = msgText.match(/\b(cart_[a-z0-9]{6,16})\b/i);
+  if (cartMatch?.[1]) {
+    return { ref: cartMatch[1].toLowerCase(), kind: "cart", type: "message" };
+  }
+  const orderMatch = msgText.match(/(?:order_|#)?(SP\d{6}-[A-F0-9]{4,8})\b/i);
+  if (orderMatch?.[1]) {
+    return {
+      ref: `order_${orderMatch[1].toUpperCase()}`,
+      kind: "web_order",
+      type: "message",
+    };
   }
 
-  return { ref: null, type: "message" };
+  return { ref: null, kind: null, type: "message" };
 }
 
 /**
@@ -194,12 +206,38 @@ export async function POST(req: Request) {
       const senderId = event.sender?.id?.trim();
       if (!senderId || (ownIgId && senderId === ownIgId)) continue;
 
-      const { ref, type } = extractCartRefFromEvent(event);
-      if (!ref) continue;
+      const { ref, kind, type } = extractRefFromEvent(event);
+      if (!ref || !kind) continue;
 
       const dedupKey = `${senderId}:${ref}`;
       const lastSent = recentDispatches.get(dedupKey) || 0;
       if (Date.now() - lastSent < 90_000) continue;
+
+      // Handle Web Checkout Order Receipt (?ref=order_SP...)
+      if (kind === "web_order") {
+        const orderId = ref.replace(/^order_/i, "").toUpperCase();
+        const webOrder = await getWebOrder(orderId);
+        if (!webOrder) continue;
+
+        recentDispatches.set(dedupKey, Date.now());
+        // Link customer's IGSID in Supabase so future orders can auto-DM directly!
+        await linkCustomerIgScopedId(webOrder.customer.phone, senderId, webOrder.customer.igHandle);
+
+        const dmMode = webOrder.status === "confirmed" ? "confirmed" : "pending_review";
+        const bubbles = buildShopOrderIgDmBubbles(webOrder, dmMode);
+        for (const msgText of bubbles) {
+          await sendInstagramDm(senderId, msgText, entryAccountId);
+        }
+        recordWebhookLog({
+          at: new Date().toISOString(),
+          type,
+          ref,
+          senderId,
+          ok: true,
+          detail: `ส่งสรุปยอดออเดอร์เว็บ #${orderId} เข้าแชท IG ลูกค้าสำเร็จ`,
+        });
+        continue;
+      }
 
       const order = await getStoredCartOrder(ref);
       if (!order) {

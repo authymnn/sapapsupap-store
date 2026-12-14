@@ -9,8 +9,12 @@ export interface CustomerProfile {
   phone: string;
   name: string;
   address: string;
+  postalCode?: string;
   igHandle?: string;
+  igScopedId?: string;
+  source?: "web" | "ig_dm";
   orderCount: number;
+  itemCount: number;
   lastOrderAt: string;
   updatedAt: string;
 }
@@ -61,6 +65,7 @@ export interface WebOrderRecord {
     phone: string;
     name: string;
     address: string;
+    postalCode?: string;
     igHandle?: string;
     note?: string;
   };
@@ -106,8 +111,12 @@ interface RawCustomerRow {
   phone: string;
   name: string;
   address: string;
+  postal_code?: string | null;
   ig_handle?: string | null;
+  ig_scoped_id?: string | null;
+  source?: "web" | "ig_dm" | null;
   order_count?: number;
+  item_count?: number;
   last_order_at?: string;
   updated_at?: string;
 }
@@ -259,6 +268,55 @@ export function generateWebOrderId(): string {
   return `SP${yy}${mm}${dd}-${suffix}`;
 }
 
+export function normalizeThaiPostalCode(raw: string): string | null {
+  const digits = String(raw || "").replace(/\D/g, "");
+  if (/^[1-9]\d{4}$/.test(digits)) {
+    return digits;
+  }
+  return null;
+}
+
+/**
+ * Extracts a trailing 5-digit Thai postal code from a free-text address if present.
+ */
+export function extractPostalCodeFromAddress(address: string): {
+  cleanAddress: string;
+  postalCode: string | null;
+} {
+  const trimmed = String(address || "").trim();
+  const matches = Array.from(trimmed.matchAll(/\b([1-9]\d{4})\b/g));
+  const last = matches.length > 0 ? matches[matches.length - 1] : null;
+  if (!last || !last[1]) {
+    return { cleanAddress: trimmed, postalCode: null };
+  }
+  const code = last[1];
+  const cleanAddress = trimmed
+    .replace(new RegExp(`\\s*${code}\\.?\\s*$`), "")
+    .replace(/[.,\s]+$/, "")
+    .trim();
+  return {
+    cleanAddress: cleanAddress || trimmed,
+    postalCode: code,
+  };
+}
+
+/**
+ * Formats an order into the shop's exact shipping label format for 1-tap copy into courier apps:
+ *   บุณยลักษณ์ บุตรบุญชู
+ *   263 ม.1 ต.ช้างเผือก อ.สุวรรณภูมิ จ.ร้อยเอ็ด 45130.  0866422247
+ *
+ *   L239.55
+ */
+export function formatShopPackingLabel(order: WebOrderRecord): string {
+  const extracted = extractPostalCodeFromAddress(order.customer.address);
+  const postal =
+    normalizeThaiPostalCode(order.customer.postalCode || "") || extracted.postalCode || "";
+  const baseAddr = postal ? extracted.cleanAddress : order.customer.address.trim();
+  const addrWithPostal = postal ? `${baseAddr} ${postal}.` : `${baseAddr}.`;
+  const codesLine = order.items.map((it) => it.code).join(", ");
+  return `${order.customer.name.trim()}\n${addrWithPostal}  ${order.customer.phone}\n\n${codesLine}`;
+}
+
 export function makeSlipKey(sendingBankCode: string, transRef: string): string {
   const cleanBank = sendingBankCode.replace(/[^a-zA-Z0-9]/g, "").slice(0, 12) || "UNK";
   const cleanRef = transRef.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80);
@@ -268,12 +326,17 @@ export function makeSlipKey(sendingBankCode: string, transRef: string): string {
 // ==================== ROW MAPPERS ====================
 
 function mapCustomerRow(row: RawCustomerRow): CustomerProfile {
+  const extracted = extractPostalCodeFromAddress(row.address || "");
   return {
     phone: row.phone,
     name: row.name,
-    address: row.address,
+    address: row.postal_code ? row.address : extracted.cleanAddress,
+    postalCode: row.postal_code || extracted.postalCode || undefined,
     igHandle: row.ig_handle || undefined,
+    igScopedId: row.ig_scoped_id || undefined,
+    source: row.source === "ig_dm" ? "ig_dm" : "web",
     orderCount: row.order_count ?? 0,
+    itemCount: row.item_count ?? row.order_count ?? 0,
     lastOrderAt: row.last_order_at || row.updated_at || new Date().toISOString(),
     updatedAt: row.updated_at || new Date().toISOString(),
   };
@@ -471,8 +534,12 @@ export async function upsertCustomerProfile(input: {
   phone: string;
   name: string;
   address: string;
+  postalCode?: string;
   igHandle?: string;
+  igScopedId?: string;
+  source?: "web" | "ig_dm";
   incrementOrderCount?: boolean;
+  incrementItemCount?: number;
 }): Promise<CustomerProfile> {
   const phone = normalizeThaiPhone(input.phone);
   if (!phone) {
@@ -480,12 +547,22 @@ export async function upsertCustomerProfile(input: {
   }
   const existing = await getCustomerByPhone(phone);
   const nowIso = new Date().toISOString();
+  const extracted = extractPostalCodeFromAddress(input.address);
+  const cleanPostal =
+    normalizeThaiPostalCode(input.postalCode || "") ||
+    extracted.postalCode ||
+    existing?.postalCode;
+
   const profile: CustomerProfile = {
     phone,
     name: input.name.trim().slice(0, 120),
-    address: input.address.trim().slice(0, 500),
+    address: (cleanPostal ? extracted.cleanAddress : input.address.trim()).slice(0, 500),
+    postalCode: cleanPostal,
     igHandle: input.igHandle?.trim().replace(/^@/, "").slice(0, 60) || existing?.igHandle,
+    igScopedId: input.igScopedId?.trim() || existing?.igScopedId,
+    source: input.source || "web",
     orderCount: (existing?.orderCount ?? 0) + (input.incrementOrderCount ? 1 : 0),
+    itemCount: (existing?.itemCount ?? 0) + (input.incrementItemCount ?? 0),
     lastOrderAt: input.incrementOrderCount ? nowIso : existing?.lastOrderAt || nowIso,
     updatedAt: nowIso,
   };
@@ -496,8 +573,12 @@ export async function upsertCustomerProfile(input: {
     phone: profile.phone,
     name: profile.name,
     address: profile.address,
+    postal_code: profile.postalCode ?? null,
     ig_handle: profile.igHandle ?? null,
+    ig_scoped_id: profile.igScopedId ?? null,
+    source: profile.source ?? "web",
     order_count: profile.orderCount,
+    item_count: profile.itemCount,
     last_order_at: profile.lastOrderAt,
     updated_at: profile.updatedAt,
   };
@@ -568,6 +649,135 @@ export async function listCustomers(limit = 100): Promise<CustomerProfile[]> {
   return Array.from(memCustomers.values()).sort(
     (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
   );
+}
+
+export async function findCustomerByIgHandle(rawHandle: string): Promise<CustomerProfile | null> {
+  const clean = String(rawHandle || "").trim().replace(/^@/, "").toLowerCase();
+  if (!clean) return null;
+
+  const supa = getSupabaseConfig();
+  if (supa?.mode === "rpc_bridge") {
+    const rpc = await supaRpcCall<RawCustomerRow | null>("find_customer_by_ig", {
+      ig_handle: clean,
+    });
+    if (rpc.ok && rpc.data) return mapCustomerRow(rpc.data);
+  } else if (supa?.mode === "service_role") {
+    try {
+      const res = await supaDirectFetch(
+        `customers?ig_handle=ilike.${encodeURIComponent(clean)}&order=updated_at.desc&limit=1`
+      );
+      if (res?.ok) {
+        const rows = (await res.json()) as RawCustomerRow[];
+        if (rows[0]) return mapCustomerRow(rows[0]);
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return null;
+}
+
+export async function linkCustomerIgScopedId(
+  phone: string,
+  igScopedId: string,
+  igHandle?: string
+): Promise<void> {
+  const norm = normalizeThaiPhone(phone);
+  if (!norm || !igScopedId) return;
+
+  const supa = getSupabaseConfig();
+  if (supa?.mode === "rpc_bridge") {
+    await supaRpcCall("link_customer_igsid", {
+      phone: norm,
+      ig_scoped_id: igScopedId,
+      ig_handle: igHandle || null,
+    });
+  } else if (supa?.mode === "service_role") {
+    await supaDirectFetch(`customers?phone=eq.${encodeURIComponent(norm)}`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        ig_scoped_id: igScopedId,
+        ...(igHandle ? { ig_handle: igHandle.replace(/^@/, "") } : {}),
+        updated_at: new Date().toISOString(),
+      }),
+    }).catch(() => {});
+  }
+}
+
+export async function bulkImportIgCustomers(
+  records: Array<{
+    phone: string;
+    name: string;
+    address: string;
+    postalCode?: string;
+    igHandle?: string;
+    igScopedId?: string;
+    orderCount?: number;
+    itemCount?: number;
+    lastOrderAt?: string;
+  }>
+): Promise<{ imported: number }> {
+  if (records.length === 0) return { imported: 0 };
+
+  const nowIso = new Date().toISOString();
+  const payloadRows = records.map((r) => ({
+    phone: r.phone,
+    name: r.name.slice(0, 120),
+    address: r.address.slice(0, 500),
+    postal_code: r.postalCode ?? null,
+    ig_handle: r.igHandle ? r.igHandle.replace(/^@/, "").slice(0, 60) : null,
+    ig_scoped_id: r.igScopedId ?? null,
+    order_count: Math.max(1, r.orderCount ?? 1),
+    item_count: Math.max(1, r.itemCount ?? r.orderCount ?? 1),
+    last_order_at: r.lastOrderAt || nowIso,
+    updated_at: r.lastOrderAt || nowIso,
+  }));
+
+  let imported = 0;
+  const supa = getSupabaseConfig();
+
+  // Chunk into batches of 50 for fast, reliable Supabase upserts
+  for (let i = 0; i < payloadRows.length; i += 50) {
+    const chunk = payloadRows.slice(i, i + 50);
+    if (supa?.mode === "rpc_bridge") {
+      const rpc = await supaRpcCall<{ ok: boolean; imported: number }>("bulk_import_customers", {
+        customers: chunk,
+      });
+      if (rpc.ok) imported += rpc.data?.imported ?? chunk.length;
+    } else if (supa?.mode === "service_role") {
+      const res = await supaDirectFetch("customers?on_conflict=phone", {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify(chunk.map((c) => ({ ...c, source: "ig_dm" }))),
+      });
+      if (res?.ok) imported += chunk.length;
+    } else {
+      for (const c of chunk) {
+        await upsertCustomerProfile({
+          phone: c.phone,
+          name: c.name,
+          address: c.address,
+          postalCode: c.postal_code ?? undefined,
+          igHandle: c.ig_handle ?? undefined,
+          igScopedId: c.ig_scoped_id ?? undefined,
+          source: "ig_dm",
+        });
+        imported++;
+      }
+    }
+  }
+
+  return { imported };
+}
+
+export async function countTotalCustomers(): Promise<number> {
+  const supa = getSupabaseConfig();
+  if (supa?.mode === "rpc_bridge") {
+    const rpc = await supaRpcCall<{ count: number }>("count_customers");
+    if (rpc.ok && typeof rpc.data?.count === "number") return rpc.data.count;
+  }
+  const list = await listCustomers(500);
+  return list.length;
 }
 
 // ==================== WEB ORDERS ====================
