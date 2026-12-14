@@ -15,6 +15,7 @@ import {
   MessageCircle,
   Play,
   Plus,
+  QrCode,
   Ruler,
   Shirt,
   ShoppingBag,
@@ -110,6 +111,7 @@ interface ProductModalProps {
   onLiveStatusDetected?: (productId: string, status: ProductRecord["status"]) => void;
   inCart?: boolean;
   onToggleCart?: (product: ProductRecord) => void;
+  onQuickWebPay?: (product: ProductRecord) => void;
 }
 
 export function ProductModal({
@@ -118,6 +120,7 @@ export function ProductModal({
   onLiveStatusDetected,
   inCart = false,
   onToggleCart,
+  onQuickWebPay,
 }: ProductModalProps) {
   const [copied, setCopied] = useState(false);
   const [showRawCaption, setShowRawCaption] = useState(false);
@@ -765,14 +768,25 @@ export function ProductModal({
                 <button
                   type="button"
                   onClick={() => onToggleCart(product)}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-2xl border px-4 py-3 text-sm font-bold transition ${
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-2xl border px-3.5 py-3 text-xs font-bold transition ${
                     inCart
                       ? "border-emerald-600 bg-emerald-600 text-white shadow-xs hover:bg-emerald-700"
                       : "border-[#181715] bg-white text-[#181715] hover:bg-[#181715] hover:text-white dark:border-[#F3EFE8] dark:bg-[#1F1E1B] dark:text-[#F3EFE8] dark:hover:bg-[#F3EFE8] dark:hover:text-[#111110]"
                   }`}
                 >
                   {inCart ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-                  <span>{inCart ? "อยู่ในตะกร้า" : "ใส่ตะกร้า"}</span>
+                  <span>{inCart ? "ในตะกร้า" : "ใส่ตะกร้า"}</span>
+                </button>
+              )}
+
+              {onQuickWebPay && effectiveStatus === "available" && product.price && product.price > 0 && (
+                <button
+                  type="button"
+                  onClick={() => onQuickWebPay(product)}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-emerald-600 px-4 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-emerald-700"
+                >
+                  <QrCode className="h-4 w-4" />
+                  <span>จ่ายเลย (QR)</span>
                 </button>
               )}
 
@@ -796,7 +810,7 @@ export function ProductModal({
                     ? "ติดจอง · ทักแอดมินสอบถาม"
                     : copied
                     ? "คัดลอกแล้ว · เปิดแชท IG..."
-                    : "สั่งซื้อทาง IG"}
+                    : "สั่งทาง IG"}
                 </span>
               </button>
 
@@ -805,10 +819,9 @@ export function ProductModal({
                 target="_blank"
                 rel="noopener noreferrer"
                 title="ดูโพสต์ IG"
-                className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-[#D8D0C3] bg-white px-3.5 py-3 text-sm font-semibold text-[#181715] transition hover:border-[#181715] dark:border-[#34312D] dark:bg-[#1F1E1B] dark:text-stone-100 dark:hover:border-stone-500"
+                className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-[#D8D0C3] bg-white px-3 py-3 text-sm font-semibold text-[#181715] transition hover:border-[#181715] dark:border-[#34312D] dark:bg-[#1F1E1B] dark:text-stone-100 dark:hover:border-stone-500"
               >
                 <Instagram className="h-4 w-4" />
-                <span>IG</span>
               </a>
             </div>
           </div>
@@ -821,7 +834,7 @@ export function ProductModal({
             target="_blank"
             rel="noopener noreferrer"
             aria-label="ดูโพสต์ IG"
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl border border-[#D8D0C3] bg-[#FAF8F4] text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+            className="inline-flex h-11 w-10 shrink-0 items-center justify-center rounded-2xl border border-[#D8D0C3] bg-[#FAF8F4] text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
           >
             <Instagram className="h-4 w-4 text-pink-500" />
           </a>
@@ -830,14 +843,25 @@ export function ProductModal({
             <button
               type="button"
               onClick={() => onToggleCart(product)}
-              className={`inline-flex h-11 shrink-0 items-center justify-center gap-1 rounded-2xl border px-3.5 text-xs font-bold transition ${
+              className={`inline-flex h-11 shrink-0 items-center justify-center gap-1 rounded-2xl border px-3 text-xs font-bold transition ${
                 inCart
                   ? "border-emerald-600 bg-emerald-600 text-white shadow-xs"
                   : "border-[#181715] bg-white text-[#181715] dark:border-[#F3EFE8] dark:bg-[#22201D] dark:text-[#F3EFE8]"
               }`}
             >
-              {inCart ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-              <span>{inCart ? "ในตะกร้า" : "ใส่ตะกร้า"}</span>
+              {inCart ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+              <span>{inCart ? "ในตะกร้า" : "ตะกร้า"}</span>
+            </button>
+          )}
+
+          {onQuickWebPay && effectiveStatus === "available" && product.price && product.price > 0 && (
+            <button
+              type="button"
+              onClick={() => onQuickWebPay(product)}
+              className="flex h-11 flex-1 items-center justify-center gap-1 rounded-2xl bg-emerald-600 px-3 text-xs font-extrabold text-white shadow-sm"
+            >
+              <QrCode className="h-4 w-4 shrink-0" />
+              <span className="truncate">จ่ายเลย QR</span>
             </button>
           )}
 
@@ -845,7 +869,7 @@ export function ProductModal({
             type="button"
             onClick={handleOrderViaIg}
             disabled={effectiveStatus === "sold"}
-            className={`flex h-11 flex-1 items-center justify-center gap-1.5 rounded-2xl px-3.5 text-xs font-bold text-white shadow-sm ${
+            className={`flex h-11 flex-1 items-center justify-center gap-1 rounded-2xl px-3 text-xs font-bold text-white shadow-sm ${
               effectiveStatus === "sold"
                 ? "cursor-not-allowed bg-stone-500"
                 : isReserved
@@ -858,10 +882,10 @@ export function ProductModal({
               {effectiveStatus === "sold"
                 ? "ขายแล้ว (SOLD)"
                 : isReserved
-                ? "ติดจอง · ทักแอดมินสอบถาม"
+                ? "ติดจอง · ทักสอบถาม"
                 : copied
                 ? "เปิดแชท IG..."
-                : "ทักแชทสั่งเลย"}
+                : "สั่งทาง IG"}
             </span>
           </button>
         </div>

@@ -4,6 +4,7 @@ import { detectDominantGarmentColor, getCachedGarmentColor } from "./color-visio
 import { DEFAULT_CONFIG, simpleHash } from "./seed-data";
 import { readStore, writeStore } from "./store";
 import type { IgComment, ProductRecord, RawIgPost, StoreDatabase, SyncLogEntry } from "./types";
+import { getCachedWebStockLocks } from "./web-orders";
 
 interface GraphIgCommentNode {
   id: string;
@@ -854,12 +855,46 @@ const getCachedLiveCatalog = unstable_cache(
   }
 );
 
+async function applyWebStockLocks(db: StoreDatabase): Promise<StoreDatabase> {
+  try {
+    const locks = await getCachedWebStockLocks();
+    const lockIds = Object.keys(locks);
+    if (lockIds.length === 0) return db;
+
+    let changed = false;
+    const mergedProducts = db.products.map((product) => {
+      const lock = locks[product.id];
+      if (!lock) return product;
+      // Never downgrade an item that Instagram already confirmed as SOLD
+      if (product.status === "sold" && lock.status !== "sold") {
+        return product;
+      }
+      changed = true;
+      return {
+        ...product,
+        status: lock.status,
+        statusSource: "admin_override" as const,
+        statusEvidence: lock.reason,
+        lockStatusFromIgSync: true,
+      };
+    });
+
+    if (!changed) return db;
+    return {
+      ...db,
+      products: mergedProducts,
+    };
+  } catch {
+    return db;
+  }
+}
+
 export async function ensureLiveStoreFresh(): Promise<StoreDatabase> {
   const hasLiveSource = Boolean(
     process.env.IG_ACCESS_TOKEN?.trim() || process.env.BEHOLD_FEED_URL?.trim()
   );
   if (!hasLiveSource) {
-    return readStore();
+    return applyWebStockLocks(readStore());
   }
 
   try {
@@ -867,10 +902,10 @@ export async function ensureLiveStoreFresh(): Promise<StoreDatabase> {
     if (cached.products.length > 0) {
       lastGoodLiveDb = cached;
     }
-    return cached;
+    return applyWebStockLocks(cached);
   } catch (err) {
     console.error("[Live Auto-Sync] Cache fetch failed, falling back:", err);
-    if (lastGoodLiveDb) return lastGoodLiveDb;
-    return readStore();
+    if (lastGoodLiveDb) return applyWebStockLocks(lastGoodLiveDb);
+    return applyWebStockLocks(readStore());
   }
 }

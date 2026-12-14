@@ -58,6 +58,8 @@ export function StorefrontClient({
   const [selectedProduct, setSelectedProduct] = useState<ProductRecord | null>(null);
   const [cartItems, setCartItems] = useState<ProductRecord[]>([]);
   const [cartOpen, setCartOpen] = useState(false);
+  const [cartLaunchMode, setCartLaunchMode] = useState<"ig" | "web">("web");
+  const [cartLaunchStep, setCartLaunchStep] = useState<"cart" | "customer">("cart");
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
   const [fullCatalogLoaded, setFullCatalogLoaded] = useState(
@@ -1351,7 +1353,11 @@ export function StorefrontClient({
       {cartItems.length > 0 && (
         <button
           type="button"
-          onClick={() => setCartOpen(true)}
+          onClick={() => {
+            setCartLaunchMode("web");
+            setCartLaunchStep("cart");
+            setCartOpen(true);
+          }}
           aria-label={`เปิดตะกร้าสินค้า ${cartItems.length} ชิ้น`}
           className="fixed right-4 bottom-5 z-40 flex items-center gap-2.5 rounded-full bg-[#181715] px-4 py-3 text-white shadow-2xl ring-2 ring-white/25 transition hover:scale-[1.03] active:scale-95 sm:right-6 sm:bottom-6 dark:bg-[#F3EFE8] dark:text-[#111110] dark:ring-black/20"
         >
@@ -1374,11 +1380,32 @@ export function StorefrontClient({
         open={cartOpen}
         items={cartItems}
         igUsername={config.igUsername}
+        initialCheckoutMode={cartLaunchMode}
+        initialStep={cartLaunchStep}
         onClose={() => setCartOpen(false)}
         onRemoveItem={removeCartItem}
         onClearCart={clearCart}
         onOpenProduct={(product) => setSelectedProduct(product)}
         onNotify={showToast}
+        onWebOrderComplete={(lockedItemIds, lockedStatus) => {
+          const lockedSet = new Set(lockedItemIds);
+          setProducts((prev) =>
+            prev.map((item) =>
+              lockedSet.has(item.id)
+                ? {
+                    ...item,
+                    status: lockedStatus,
+                    statusSource: "admin_override",
+                    statusEvidence:
+                      lockedStatus === "sold"
+                        ? "ขายแล้วผ่านเว็บ"
+                        : "โอนผ่านเว็บแล้ว · รอแอดมินเช็กยอด",
+                  }
+                : item
+            )
+          );
+          setCartItems([]);
+        }}
       />
 
       <ProductModal
@@ -1386,6 +1413,16 @@ export function StorefrontClient({
         onClose={() => setSelectedProduct(null)}
         inCart={selectedProduct ? cartIdSet.has(selectedProduct.id) : false}
         onToggleCart={toggleCartItem}
+        onQuickWebPay={(product) => {
+          if (product.status !== "available" || !product.price) return;
+          setCartItems((prev) =>
+            prev.some((i) => i.id === product.id) ? prev : [...prev, product]
+          );
+          setSelectedProduct(null);
+          setCartLaunchMode("web");
+          setCartLaunchStep("customer");
+          setCartOpen(true);
+        }}
         onLiveStatusDetected={(productId, liveStatus) => {
           setProducts((prev) =>
             prev.map((item) =>

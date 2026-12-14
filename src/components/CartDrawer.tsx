@@ -1,13 +1,27 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
   Check,
+  CheckCircle2,
   Copy,
+  Download,
   ExternalLink,
+  ImagePlus,
+  Loader2,
+  MapPin,
   MessageCircle,
+  Phone,
+  QrCode,
+  Search,
+  ShieldCheck,
   ShoppingBag,
+  Sparkles,
   Trash2,
+  User,
   X,
 } from "lucide-react";
 import { getThumbUrl } from "@/lib/image-url";
@@ -17,14 +31,62 @@ interface CartDrawerProps {
   open: boolean;
   items: ProductRecord[];
   igUsername: string;
+  initialCheckoutMode?: "ig" | "web";
+  initialStep?: "cart" | "customer";
   onClose: () => void;
   onRemoveItem: (productId: string) => void;
   onClearCart: () => void;
   onOpenProduct: (product: ProductRecord) => void;
   onNotify: (message: string) => void;
+  onWebOrderComplete?: (lockedItemIds: string[], lockedStatus: "reserved" | "sold") => void;
+}
+
+type CheckoutMode = "ig" | "web";
+type DrawerStep = "cart" | "customer" | "payment" | "success";
+
+interface CreatedOrderState {
+  orderId: string;
+  subtotal: number;
+  shippingFee: number;
+  grandTotal: number;
+  items: Array<{
+    id: string;
+    code: string;
+    title: string;
+    size: string;
+    color?: string;
+    price: number;
+    igPermalink: string;
+  }>;
+  customer: {
+    phone: string;
+    name: string;
+    address: string;
+    igHandle?: string;
+    note?: string;
+  };
+  payment: {
+    merchantName: string;
+    accountHolder: string;
+    dynamicQrDataUrl: string;
+    originalQrDataUrl: string;
+  };
+}
+
+interface CompletedOrderState {
+  orderId: string;
+  grandTotal: number;
+  items: CreatedOrderState["items"];
+  customer: CreatedOrderState["customer"];
+  sendingBankName?: string;
+  transRef?: string;
+  verificationTier?: "bank_api" | "local_mini_qr";
+  telegramSent: boolean;
+  conflictCodes: string[];
 }
 
 const FLAT_SHIPPING_FEE = 40;
+const LAST_PHONE_STORAGE_KEY = "sapap_customer_phone_v1";
 
 export function buildMultiItemOrderMessage(items: ProductRecord[]): string {
   const lines: string[] = [
@@ -57,27 +119,104 @@ export function buildMultiItemOrderMessage(items: ProductRecord[]): string {
   return lines.join("\n");
 }
 
+function cleanThaiPhoneDigits(raw: string): string {
+  let digits = raw.replace(/\D/g, "");
+  if (digits.startsWith("66") && digits.length === 11) {
+    digits = "0" + digits.slice(2);
+  }
+  return digits.slice(0, 10);
+}
+
 export function CartDrawer({
   open,
   items,
   igUsername,
+  initialCheckoutMode = "ig",
+  initialStep = "cart",
   onClose,
   onRemoveItem,
   onClearCart,
   onOpenProduct,
   onNotify,
+  onWebOrderComplete,
 }: CartDrawerProps) {
   const [copied, setCopied] = useState(false);
   const [readyDmUrl, setReadyDmUrl] = useState<string | null>(null);
   const [readyRef, setReadyRef] = useState<string | null>(null);
+
+  // 2-option Checkout & Multi-step Web QR Payment State
+  const [checkoutMode, setCheckoutMode] = useState<CheckoutMode>(initialCheckoutMode);
+  const [step, setStep] = useState<DrawerStep>(initialStep);
+
+  // Customer form + returning customer phone auto-lookup
+  const [phone, setPhone] = useState("");
+  const [customerName, setCustomerName] = useState("");
+  const [customerAddress, setCustomerAddress] = useState("");
+  const [customerIg, setCustomerIg] = useState("");
+  const [customerNote, setCustomerNote] = useState("");
+  const [lookingUpPhone, setLookingUpPhone] = useState(false);
+  const [foundCustomerInfo, setFoundCustomerInfo] = useState<{
+    phone: string;
+    orderCount: number;
+  } | null>(null);
+  const [lookupStatusText, setLookupStatusText] = useState<string | null>(null);
+  const lastLookedUpRef = useRef<string>("");
+
+  // Order creation & QR state
+  const [creatingOrder, setCreatingOrder] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [createdOrder, setCreatedOrder] = useState<CreatedOrderState | null>(null);
+  const [useOriginalQr, setUseOriginalQr] = useState(false);
+
+  // Slip upload & verification state
+  const [slipFile, setSlipFile] = useState<File | null>(null);
+  const [slipPreviewUrl, setSlipPreviewUrl] = useState<string | null>(null);
+  const [submittingSlip, setSubmittingSlip] = useState(false);
+  const [slipError, setSlipError] = useState<string | null>(null);
+  const [completedOrder, setCompletedOrder] = useState<CompletedOrderState | null>(null);
+  const slipInputRef = useRef<HTMLInputElement | null>(null);
 
   const itemsSignature = useMemo(
     () => items.map((i) => `${i.id}:${i.price ?? ""}`).join("|"),
     [items]
   );
 
-  // Pre-create durable ?ref=cart_xxx order link the moment CartDrawer opens
-  // so clicking "ทักแชท IG" opens synchronously (never blocked by iOS Safari popup blocker!)
+  // Reset step/mode when drawer opens fresh
+  useEffect(() => {
+    if (!open) return;
+    setCheckoutMode(initialCheckoutMode);
+    setStep(initialStep);
+    setFormError(null);
+    setSlipError(null);
+    setCompletedOrder(null);
+    setCreatedOrder(null);
+    setUseOriginalQr(false);
+    setSlipFile(null);
+    if (slipPreviewUrl) {
+      URL.revokeObjectURL(slipPreviewUrl);
+      setSlipPreviewUrl(null);
+    }
+
+    // Restore last used phone on this device for instant 1-second repeat checkout
+    try {
+      const savedPhone = localStorage.getItem(LAST_PHONE_STORAGE_KEY);
+      if (savedPhone && /^0\d{9}$/.test(savedPhone) && !phone) {
+        setPhone(savedPhone);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, initialCheckoutMode, initialStep]);
+
+  // Clean up object URL on unmount
+  useEffect(() => {
+    return () => {
+      if (slipPreviewUrl) URL.revokeObjectURL(slipPreviewUrl);
+    };
+  }, [slipPreviewUrl]);
+
+  // Pre-create durable ?ref=cart_xxx order link for IG DM mode
   useEffect(() => {
     if (!open || items.length === 0) {
       setReadyDmUrl(null);
@@ -117,16 +256,84 @@ export function CartDrawer({
     };
   }, [open, itemsSignature, items]);
 
+  const lookupCustomerByPhone = useCallback(async (rawPhone: string, silent = false) => {
+    const clean = cleanThaiPhoneDigits(rawPhone);
+    if (!/^0\d{9}$/.test(clean)) {
+      if (!silent) {
+        setLookupStatusText("กรุณากรอกเบอร์โทรศัพท์ 10 หลัก (ขึ้นต้นด้วย 0)");
+      }
+      return;
+    }
+    lastLookedUpRef.current = clean;
+    setLookingUpPhone(true);
+    setLookupStatusText(null);
+    try {
+      const res = await fetch("/api/customer/lookup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ phone: clean }),
+      });
+      const data = (await res.json().catch(() => null)) as {
+        ok?: boolean;
+        found?: boolean;
+        customer?: {
+          phone: string;
+          name: string;
+          address: string;
+          igHandle?: string;
+          orderCount: number;
+        };
+      } | null;
+
+      if (data?.ok && data.found && data.customer) {
+        setCustomerName(data.customer.name);
+        setCustomerAddress(data.customer.address);
+        if (data.customer.igHandle) {
+          setCustomerIg(data.customer.igHandle);
+        }
+        setFoundCustomerInfo({
+          phone: data.customer.phone,
+          orderCount: data.customer.orderCount,
+        });
+        setLookupStatusText(null);
+      } else {
+        setFoundCustomerInfo(null);
+        setLookupStatusText(
+          "ไม่พบประวัติเดิม — กรอกชื่อและที่อยู่ครั้งนี้ แล้วรอบหน้ากรอกแค่เบอร์จะขึ้นอัตโนมัติครับ"
+        );
+      }
+    } catch {
+      if (!silent) {
+        setLookupStatusText("ค้นหาข้อมูลไม่สำเร็จ สามารถกรอกชื่อและที่อยู่ด้านล่างได้เลยครับ");
+      }
+    } finally {
+      setLookingUpPhone(false);
+    }
+  }, []);
+
+  // Auto-lookup whenever customer enters a complete 10-digit Thai phone number on step === "customer"
+  useEffect(() => {
+    if (!open || step !== "customer") return;
+    const clean = cleanThaiPhoneDigits(phone);
+    if (clean.length === 10 && clean !== lastLookedUpRef.current) {
+      void lookupCustomerByPhone(clean, true);
+    } else if (clean.length < 10) {
+      setFoundCustomerInfo(null);
+      setLookupStatusText(null);
+    }
+  }, [open, step, phone, lookupCustomerByPhone]);
+
   const summary = useMemo(() => {
     let subtotal = 0;
     let unpricedCount = 0;
     for (const item of items) {
-      if (item.price) subtotal += item.price;
+      if (item.price && item.price > 0) subtotal += item.price;
       else unpricedCount++;
     }
     return {
       subtotal,
       unpricedCount,
+      canWebPay: items.length > 0 && subtotal > 0 && unpricedCount === 0,
       grandTotal: subtotal > 0 ? subtotal + FLAT_SHIPPING_FEE : 0,
     };
   }, [items]);
@@ -144,7 +351,6 @@ export function CartDrawer({
       setTimeout(() => setCopied(false), 2600);
       return true;
     } catch {
-      // Fallback textarea copy for older mobile webviews (LINE / Messenger / IG)
       try {
         const ta = document.createElement("textarea");
         ta.value = orderMessage;
@@ -174,7 +380,6 @@ export function CartDrawer({
   };
 
   const handleOrderAllOnIg = () => {
-    // Open IG DM synchronously inside click gesture so iOS Safari / IG WebView never blocks it!
     window.open(dmUrl, "_blank", "noopener,noreferrer");
     void copyMessage().then((ok) => {
       if (readyRef) {
@@ -193,13 +398,174 @@ export function CartDrawer({
     });
   };
 
+  const handleCreateWebOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+
+    const cleanPhone = cleanThaiPhoneDigits(phone);
+    if (!/^0\d{9}$/.test(cleanPhone)) {
+      setFormError("กรุณากรอกเบอร์โทรศัพท์ 10 หลักให้ถูกต้อง (เช่น 0812345678)");
+      return;
+    }
+    if (customerName.trim().length < 2) {
+      setFormError("กรุณากรอกชื่อ-นามสกุลผู้รับครับ");
+      return;
+    }
+    if (customerAddress.trim().length < 10) {
+      setFormError("กรุณากรอกที่อยู่จัดส่งให้ครบถ้วน (บ้านเลขที่/ตำบล/อำเภอ/จังหวัด/รหัสไปรษณีย์)");
+      return;
+    }
+
+    setCreatingOrder(true);
+    try {
+      const res = await fetch("/api/web-checkout/create", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          itemIds: items.map((i) => i.id),
+          customer: {
+            phone: cleanPhone,
+            name: customerName.trim(),
+            address: customerAddress.trim(),
+            igHandle: customerIg.trim(),
+            note: customerNote.trim(),
+          },
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        setFormError(data?.error || "ไม่สามารถสร้าง QR ชำระเงินได้ กรุณาลองใหม่ครับ");
+        return;
+      }
+
+      try {
+        localStorage.setItem(LAST_PHONE_STORAGE_KEY, cleanPhone);
+      } catch {
+        // ignore storage errors
+      }
+
+      setCreatedOrder({
+        orderId: data.order.orderId,
+        subtotal: data.order.subtotal,
+        shippingFee: data.order.shippingFee,
+        grandTotal: data.order.grandTotal,
+        items: data.order.items,
+        customer: data.order.customer,
+        payment: data.payment,
+      });
+      setUseOriginalQr(false);
+      setSlipFile(null);
+      if (slipPreviewUrl) {
+        URL.revokeObjectURL(slipPreviewUrl);
+        setSlipPreviewUrl(null);
+      }
+      setSlipError(null);
+      setStep("payment");
+    } catch {
+      setFormError("การเชื่อมต่อขัดข้อง กรุณาลองกดสร้าง QR อีกครั้งครับ");
+    } finally {
+      setCreatingOrder(false);
+    }
+  };
+
+  const handleSlipSelect = (file: File | null) => {
+    setSlipError(null);
+    if (slipPreviewUrl) {
+      URL.revokeObjectURL(slipPreviewUrl);
+      setSlipPreviewUrl(null);
+    }
+    setSlipFile(file);
+    if (file) {
+      setSlipPreviewUrl(URL.createObjectURL(file));
+    }
+  };
+
+  const handleDownloadQr = () => {
+    if (!createdOrder) return;
+    const src = useOriginalQr
+      ? createdOrder.payment.originalQrDataUrl
+      : createdOrder.payment.dynamicQrDataUrl;
+    const a = document.createElement("a");
+    a.href = src;
+    a.download = `QR-sapapsupap-${createdOrder.orderId}.png`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    onNotify("บันทึกรูป QR แล้ว! เปิดแอปธนาคารเลือกสแกนจากคลังรูปได้เลย");
+  };
+
+  const handleSubmitSlip = async () => {
+    if (!createdOrder) return;
+    if (!slipFile) {
+      setSlipError("กรุณาแนบรูปสลิปการโอนเงินก่อนกดยืนยันครับ");
+      return;
+    }
+
+    setSlipError(null);
+    setSubmittingSlip(true);
+    try {
+      const fd = new FormData();
+      fd.append("orderId", createdOrder.orderId);
+      fd.append("slip", slipFile);
+
+      const res = await fetch("/api/web-checkout/submit-slip", {
+        method: "POST",
+        body: fd,
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        setSlipError(
+          data?.error || "ตรวจสอบสลิปไม่ผ่าน กรุณาแนบรูปสลิปการโอนจากแอปธนาคารอีกครั้งครับ"
+        );
+        return;
+      }
+
+      const lockedIds: string[] = Array.isArray(data.lockedItemIds)
+        ? data.lockedItemIds
+        : createdOrder.items.map((i) => i.id);
+      const lockedStatus: "reserved" | "sold" =
+        data.lockedStatus === "sold" ? "sold" : "reserved";
+
+      setCompletedOrder({
+        orderId: createdOrder.orderId,
+        grandTotal: createdOrder.grandTotal,
+        items: createdOrder.items,
+        customer: createdOrder.customer,
+        sendingBankName: data.order?.slip?.sendingBankName,
+        transRef: data.order?.slip?.transRef,
+        verificationTier: data.order?.slip?.verificationTier,
+        telegramSent: Boolean(data.telegramSent),
+        conflictCodes: Array.isArray(data.conflictCodes) ? data.conflictCodes : [],
+      });
+      setStep("success");
+
+      // Lock items in storefront state & clear cart
+      if (onWebOrderComplete) {
+        onWebOrderComplete(lockedIds, lockedStatus);
+      } else {
+        onClearCart();
+      }
+      onNotify(`ยืนยันออเดอร์ #${createdOrder.orderId} เรียบร้อยแล้ว!`);
+    } catch {
+      setSlipError("ส่งสลิปไม่สำเร็จชั่วคราว กรุณากดตรวจสอบอีกครั้งครับ");
+    } finally {
+      setSubmittingSlip(false);
+    }
+  };
+
+  const activeQrUrl = createdOrder
+    ? useOriginalQr
+      ? createdOrder.payment.originalQrDataUrl
+      : createdOrder.payment.dynamicQrDataUrl
+    : null;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 backdrop-blur-xs sm:items-center sm:p-4"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-[#FAF8F4] shadow-2xl sm:rounded-3xl dark:border dark:border-[#2E2C28] dark:bg-[#171614]"
+        className="flex max-h-[93dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl bg-[#FAF8F4] shadow-2xl sm:rounded-3xl dark:border dark:border-[#2E2C28] dark:bg-[#171614]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Mobile grab handle */}
@@ -210,21 +576,45 @@ export function CartDrawer({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[#E6E0D5] px-4 py-3 sm:px-5 dark:border-[#2B2926]">
           <div className="flex items-center gap-2">
+            {(step === "customer" || step === "payment") && (
+              <button
+                type="button"
+                onClick={() => setStep(step === "payment" ? "customer" : "cart")}
+                aria-label="ย้อนกลับ"
+                className="flex h-8 w-8 items-center justify-center rounded-xl bg-white text-stone-700 ring-1 ring-[#E2DCD1] transition hover:bg-stone-100 dark:bg-[#22201D] dark:text-stone-200 dark:ring-[#34312D]"
+              >
+                <ArrowLeft className="h-4 w-4" />
+              </button>
+            )}
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]">
-              <ShoppingBag className="h-4 w-4" />
+              {step === "payment" ? (
+                <QrCode className="h-4 w-4" />
+              ) : step === "success" ? (
+                <CheckCircle2 className="h-4 w-4 text-emerald-400 dark:text-emerald-600" />
+              ) : (
+                <ShoppingBag className="h-4 w-4" />
+              )}
             </span>
             <div>
               <h2 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
-                ตะกร้าสินค้า ({items.length} ชิ้น)
+                {step === "cart" && `ตะกร้าสินค้า (${items.length} ชิ้น)`}
+                {step === "customer" && "กรอกข้อมูลจัดส่ง (1/2)"}
+                {step === "payment" && "สแกน QR จ่ายเงิน & แนบสลิป (2/2)"}
+                {step === "success" && "สั่งซื้อสำเร็จ!"}
               </h2>
               <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                รวมลิงก์ส่งทักแชท @{igUsername} ทีเดียว · ส่งเหมา +40฿
+                {step === "cart" && `เลือกจ่ายผ่านแอดมิน IG หรือจ่ายเลยผ่านเว็บ · ส่งเหมา +40฿`}
+                {step === "customer" && "ลูกค้าเดิมกรอกแค่เบอร์โทร ข้อมูลขึ้นให้อัตโนมัติ"}
+                {step === "payment" &&
+                  (createdOrder ? `ออเดอร์ #${createdOrder.orderId} · ยอด ฿${createdOrder.grandTotal.toLocaleString()}` : "")}
+                {step === "success" &&
+                  (completedOrder ? `รหัสออเดอร์ #${completedOrder.orderId}` : "")}
               </p>
             </div>
           </div>
 
           <div className="flex items-center gap-1.5">
-            {items.length > 0 && (
+            {step === "cart" && items.length > 0 && (
               <button
                 type="button"
                 onClick={onClearCart}
@@ -244,194 +634,726 @@ export function CartDrawer({
           </div>
         </div>
 
-        {/* Body */}
-        <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3.5 sm:px-5">
-          {items.length === 0 ? (
-            <div className="py-12 text-center">
-              <p className="text-sm font-bold text-stone-700 dark:text-stone-300">
-                ยังไม่มีสินค้าในตะกร้า
-              </p>
-              <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
-                กดปุ่ม + ใส่ตะกร้าที่สินค้าที่ชอบ แล้วค่อยส่งทีเดียวได้เลย
-              </p>
-            </div>
-          ) : (
-            <>
-              <div className="space-y-2">
-                {items.map((item, idx) => (
-                  <div
-                    key={item.id}
-                    className="flex items-center gap-3 rounded-2xl border border-[#E6E0D5] bg-white p-2.5 shadow-2xs dark:border-[#2B2926] dark:bg-[#1F1E1B]"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onClose();
-                        onOpenProduct(item);
-                      }}
-                      className="relative h-16 w-12 shrink-0 overflow-hidden rounded-xl bg-[#E5E3DE] dark:bg-[#2A2824]"
+        {/* ==================== STEP: SUCCESS ==================== */}
+        {step === "success" && completedOrder ? (
+          <>
+            <div className="flex-1 space-y-3.5 overflow-y-auto px-4 py-4 sm:px-5">
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/90 p-4 text-center dark:border-emerald-800/70 dark:bg-emerald-950/40">
+                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-600 text-white shadow-sm">
+                  <CheckCircle2 className="h-7 w-7" />
+                </div>
+                <h3 className="mt-2.5 text-base font-extrabold text-emerald-950 dark:text-emerald-200">
+                  ได้รับออเดอร์และสลิปแล้วครับ!
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-emerald-800 dark:text-emerald-300">
+                  ส่งรายการสินค้า รูปสลิป และที่อยู่จัดส่งให้แอดมินเรียบร้อยแล้ว
+                  พร้อมล็อกสินค้าบนหน้าเว็บไว้ให้คุณแล้วครับ
+                </p>
+                <div className="mt-3 inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-xs font-extrabold text-[#181715] shadow-2xs dark:bg-[#1F1E1B] dark:text-[#F5F2EB]">
+                  <span>ออเดอร์ #{completedOrder.orderId}</span>
+                  <span className="text-stone-300">|</span>
+                  <span className="text-emerald-700 dark:text-emerald-400">
+                    ฿{completedOrder.grandTotal.toLocaleString()}
+                  </span>
+                </div>
+              </div>
+
+              {completedOrder.conflictCodes.length > 0 && (
+                <div className="flex items-start gap-2 rounded-2xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                  <p>
+                    หมายเหตุ: รายการ <strong>{completedOrder.conflictCodes.join(", ")}</strong>{" "}
+                    มีลูกค้าท่านอื่นโอนตัดหน้าเมื่อสักครู่ ระบบแจ้งเตือนแอดมินพร้อมสลิปของคุณแล้ว
+                    แอดมินจะรีบติดต่อกลับเพื่อเปลี่ยนตัวหรือโอนคืนให้ครับ
+                  </p>
+                </div>
+              )}
+
+              {/* Verified Slip Details */}
+              <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 text-xs dark:border-[#2B2926] dark:bg-[#1F1E1B]">
+                <p className="font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                  ข้อมูลการตรวจสอบสลิป
+                </p>
+                <div className="mt-2 space-y-1 text-stone-600 dark:text-stone-300">
+                  <p>
+                    สถานะ:{" "}
+                    <strong className="text-emerald-700 dark:text-emerald-400">
+                      {completedOrder.verificationTier === "bank_api"
+                        ? "ตรวจสลิปตรงยอดผ่านระบบธนาคารแล้ว"
+                        : "ตรวจ Mini-QR ธนาคารผ่าน + ส่งสลิปให้แอดมินแล้ว"}
+                    </strong>
+                  </p>
+                  {completedOrder.sendingBankName && (
+                    <p>ธนาคารผู้โอน: {completedOrder.sendingBankName}</p>
+                  )}
+                  {completedOrder.transRef && (
+                    <p className="break-all">
+                      เลขอ้างอิง: <code className="font-mono text-[11px]">{completedOrder.transRef}</code>
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Customer Shipping Summary */}
+              <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 text-xs dark:border-[#2B2926] dark:bg-[#1F1E1B]">
+                <p className="font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                  ที่อยู่จัดส่ง (บันทึกไว้ใช้รอบหน้าแล้ว)
+                </p>
+                <div className="mt-1.5 space-y-1 text-stone-600 dark:text-stone-300">
+                  <p className="font-semibold text-[#181715] dark:text-stone-100">
+                    {completedOrder.customer.name} · {completedOrder.customer.phone}
+                  </p>
+                  <p className="leading-relaxed">{completedOrder.customer.address}</p>
+                </div>
+              </div>
+
+              {/* Ordered Items */}
+              <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 text-xs dark:border-[#2B2926] dark:bg-[#1F1E1B]">
+                <p className="font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                  สินค้าที่สั่ง ({completedOrder.items.length} ชิ้น)
+                </p>
+                <ul className="mt-2 space-y-1.5">
+                  {completedOrder.items.map((it) => (
+                    <li
+                      key={it.id}
+                      className="flex items-center justify-between gap-2 text-stone-700 dark:text-stone-300"
                     >
-                      <img
-                        src={getThumbUrl(item.imageUrl, 360)}
-                        alt={item.title}
-                        loading="lazy"
-                        decoding="async"
-                        referrerPolicy="no-referrer"
-                        onError={(e) => {
-                          const img = e.currentTarget;
-                          if (img.dataset.fallbackDone) return;
-                          img.dataset.fallbackDone = "1";
-                          img.src = item.imageUrl;
-                        }}
-                        className="h-full w-full object-cover"
-                      />
-                      <span className="absolute top-0.5 left-0.5 rounded bg-black/70 px-1 text-[9px] font-bold text-white">
-                        {idx + 1}
+                      <span className="truncate">
+                        <strong>[{it.code}]</strong> {it.title}
                       </span>
-                    </button>
+                      <span className="shrink-0 font-display font-bold text-[#181715] dark:text-stone-100">
+                        ฿{it.price.toLocaleString()}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
 
+            <div className="flex shrink-0 items-center gap-2 border-t border-[#E6E0D5] bg-white px-4 py-3 dark:border-[#2B2926] dark:bg-[#171614]">
+              <button
+                type="button"
+                onClick={onClose}
+                className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-[#181715] px-4 py-3 text-sm font-extrabold text-white transition hover:bg-stone-800 dark:bg-[#F3EFE8] dark:text-[#111110]"
+              >
+                <span>กลับไปเลือกดูสินค้าต่อ</span>
+              </button>
+            </div>
+          </>
+        ) : step === "payment" && createdOrder ? (
+          /* ==================== STEP: QR PAYMENT + SLIP UPLOAD ==================== */
+          <>
+            <div className="flex-1 space-y-3.5 overflow-y-auto px-4 py-3.5 sm:px-5">
+              {/* Amount + Account Card */}
+              <div className="rounded-2xl border border-emerald-200 bg-white p-4 text-center shadow-2xs dark:border-emerald-900/60 dark:bg-[#1F1E1B]">
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>
+                    {useOriginalQr
+                      ? "QR ถุงเงิน (กรอกยอดเองตามด้านล่าง)"
+                      : "QR ถุงเงิน · ล็อกยอดโอนอัตโนมัติ"}
+                  </span>
+                </div>
+
+                <p className="mt-2 font-display text-3xl font-black tracking-tight text-[#181715] dark:text-[#F5F2EB]">
+                  ฿{createdOrder.grandTotal.toLocaleString()}.00
+                </p>
+                <p className="mt-0.5 text-xs font-bold text-stone-700 dark:text-stone-300">
+                  {createdOrder.payment.merchantName} ({createdOrder.payment.accountHolder})
+                </p>
+
+                {activeQrUrl && (
+                  <div className="mx-auto mt-3 inline-block rounded-2xl border border-stone-200 bg-white p-3 shadow-xs">
+                    <img
+                      src={activeQrUrl}
+                      alt="Thai QR Payment สภาพสุภาพ.สโตร์"
+                      className="h-52 w-52 sm:h-56 sm:w-56"
+                    />
+                  </div>
+                )}
+
+                <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDownloadQr}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#181715] px-3.5 py-2 text-xs font-bold text-white transition hover:bg-stone-800 dark:bg-[#F3EFE8] dark:text-[#111110]"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>บันทึกรูป QR</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setUseOriginalQr((v) => !v)}
+                    className="rounded-xl border border-[#D8D0C3] bg-[#FAF8F4] px-3 py-2 text-[11px] font-semibold text-stone-700 transition hover:border-[#181715] dark:border-[#34312D] dark:bg-[#262420] dark:text-stone-300"
+                  >
+                    {useOriginalQr
+                      ? "กลับใช้ QR ล็อกยอดอัตโนมัติ"
+                      : "สแกนไม่ติด? ใช้ QR กรอกยอดเอง"}
+                  </button>
+                </div>
+              </div>
+
+              {/* Slip Upload Section */}
+              <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 dark:border-[#2B2926] dark:bg-[#1F1E1B]">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                      แนบสลิปการโอนเงิน (บังคับ)
+                    </p>
+                    <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                      ใช้รูปสลิปเต็มใบจากแอปธนาคารที่มี QR มุมล่าง เพื่อตรวจอัตโนมัติ
+                    </p>
+                  </div>
+                </div>
+
+                <input
+                  ref={slipInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => handleSlipSelect(e.target.files?.[0] ?? null)}
+                  className="hidden"
+                />
+
+                {!slipPreviewUrl ? (
+                  <button
+                    type="button"
+                    onClick={() => slipInputRef.current?.click()}
+                    className="mt-2.5 flex w-full flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-[#D8D0C3] bg-[#FAF8F4] px-4 py-6 text-center transition hover:border-emerald-500 hover:bg-emerald-50/40 dark:border-[#3A3732] dark:bg-[#252320] dark:hover:border-emerald-600"
+                  >
+                    <ImagePlus className="h-7 w-7 text-stone-400 dark:text-stone-500" />
+                    <span className="text-xs font-bold text-[#181715] dark:text-stone-100">
+                      กดเพื่อเลือกรูปสลิปโอนเงิน
+                    </span>
+                    <span className="text-[11px] text-stone-500 dark:text-stone-400">
+                      รองรับสลิปทุกธนาคารไทย (K PLUS, SCB, กรุงไทย, กรุงเทพ, ttb, กรุงศรี, ออมสิน)
+                    </span>
+                  </button>
+                ) : (
+                  <div className="mt-2.5 flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/50 p-2.5 dark:border-emerald-800/60 dark:bg-emerald-950/30">
+                    <img
+                      src={slipPreviewUrl}
+                      alt="ตัวอย่างสลิปที่แนบ"
+                      className="h-20 w-16 shrink-0 rounded-xl border border-stone-200 object-cover dark:border-stone-700"
+                    />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5">
-                        <span className="rounded bg-[#F4F1EB] px-1.5 py-0.5 font-display text-[10px] font-extrabold text-[#233754] dark:bg-[#2B2926] dark:text-[#D5C5B2]">
-                          {item.code}
-                        </span>
-                        <span className="inline-flex items-center gap-1 text-[10px] text-stone-500 dark:text-stone-400">
-                          <span
-                            className="h-2 w-2 rounded-full border border-stone-300 dark:border-stone-600"
-                            style={{ backgroundColor: item.colorHex }}
-                          />
-                          สี{item.color}
-                        </span>
-                      </div>
-
+                      <p className="truncate text-xs font-bold text-emerald-900 dark:text-emerald-200">
+                        {slipFile?.name || "รูปสลิปที่เลือก"}
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-emerald-700 dark:text-emerald-400">
+                        พร้อมตรวจสอบ QR สลิปแล้ว กดปุ่มยืนยันด้านล่างได้เลย
+                      </p>
                       <button
                         type="button"
-                        onClick={() => {
-                          onClose();
-                          onOpenProduct(item);
-                        }}
-                        className="mt-0.5 block w-full truncate text-left text-xs font-bold text-[#181715] hover:underline dark:text-[#F5F2EB]"
+                        onClick={() => slipInputRef.current?.click()}
+                        className="mt-1.5 text-[11px] font-bold text-[#181715] underline dark:text-stone-200"
                       >
-                        {item.title}
-                      </button>
-
-                      <div className="mt-0.5 flex items-center justify-between gap-2">
-                        <span className="truncate text-[11px] text-stone-500 dark:text-stone-400">
-                          {item.size}
-                        </span>
-                        <span className="shrink-0 font-display text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
-                          {item.price ? `฿${item.price.toLocaleString()}` : "DM"}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex shrink-0 flex-col items-center gap-1">
-                      <a
-                        href={item.igPermalink}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title="ดูโพสต์บน IG"
-                        className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#FAF8F4] text-stone-600 ring-1 ring-[#E6E0D5] hover:text-[#181715] dark:bg-[#272522] dark:text-stone-300 dark:ring-[#34312D]"
-                      >
-                        <ExternalLink className="h-3.5 w-3.5" />
-                      </a>
-                      <button
-                        type="button"
-                        onClick={() => onRemoveItem(item.id)}
-                        title="นำออกจากตะกร้า"
-                        aria-label={`ลบ ${item.code} ออกจากตะกร้า`}
-                        className="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-50 text-rose-600 transition hover:bg-rose-600 hover:text-white dark:bg-rose-950/50 dark:text-rose-400"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        เปลี่ยนรูปสลิป
                       </button>
                     </div>
                   </div>
-                ))}
-              </div>
+                )}
 
-              {/* Subtotal Box */}
-              <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 text-xs dark:border-[#2B2926] dark:bg-[#1F1E1B]">
-                <div className="flex items-center justify-between text-stone-600 dark:text-stone-400">
-                  <span>ราคาสินค้า ({items.length} ชิ้น)</span>
-                  <span className="font-bold text-[#181715] dark:text-stone-100">
-                    {summary.subtotal > 0 ? `฿${summary.subtotal.toLocaleString()}` : "สอบถามทาง DM"}
-                  </span>
-                </div>
-                <div className="mt-1 flex items-center justify-between text-stone-600 dark:text-stone-400">
-                  <span>ค่าส่งเหมาเอกชน (ไม่จำกัดชิ้น)</span>
-                  <span className="font-semibold text-[#181715] dark:text-stone-100">
-                    +{FLAT_SHIPPING_FEE}฿
-                  </span>
-                </div>
-                {summary.grandTotal > 0 && (
-                  <div className="mt-2 flex items-center justify-between border-t border-[#EFECE5] pt-2 text-sm font-extrabold text-[#181715] dark:border-[#2E2C28] dark:text-[#F5F2EB]">
-                    <span>ยอดรวมประมาณ</span>
-                    <span className="font-display text-base">
-                      ฿{summary.grandTotal.toLocaleString()}
-                    </span>
+                {slipError && (
+                  <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/50 dark:text-rose-200">
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <span>{slipError}</span>
                   </div>
                 )}
               </div>
 
-              {/* Message Preview */}
-              <div className="rounded-2xl border border-stone-200/80 bg-white p-3 dark:border-[#2E2C28] dark:bg-[#1F1E1B]">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-[10px] font-bold text-stone-500 dark:text-stone-400">
-                    {readyRef
-                      ? `พร้อมส่งเข้าแชท IG อัตโนมัติ (${readyRef}) + คัดลอกสำรอง`
-                      : "ข้อความพร้อมลิงก์ทุกชิ้น (คัดลอกอัตโนมัติเมื่อกดไปแชท IG)"}
+              {/* Mini Order Recap */}
+              <div className="rounded-2xl border border-[#E6E0D5] bg-white px-3.5 py-2.5 text-[11px] text-stone-600 dark:border-[#2B2926] dark:bg-[#1F1E1B] dark:text-stone-300">
+                <p className="font-bold text-[#181715] dark:text-stone-100">
+                  ส่งถึง: {createdOrder.customer.name} ({createdOrder.customer.phone})
+                </p>
+                <p className="mt-0.5 line-clamp-2">{createdOrder.customer.address}</p>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2 border-t border-[#E6E0D5] bg-white px-4 py-3 dark:border-[#2B2926] dark:bg-[#171614]">
+              <button
+                type="button"
+                disabled={submittingSlip || !slipFile}
+                onClick={handleSubmitSlip}
+                className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-55"
+              >
+                {submittingSlip ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>กำลังตรวจสลิป & ส่งออเดอร์...</span>
+                  </>
+                ) : (
+                  <>
+                    <ShieldCheck className="h-4 w-4" />
+                    <span>ตรวจสอบสลิป & ยืนยันสั่งซื้อ</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </>
+        ) : step === "customer" ? (
+          /* ==================== STEP: CUSTOMER CONTACT & ADDRESS ==================== */
+          <form onSubmit={handleCreateWebOrder} className="flex min-h-0 flex-1 flex-col">
+            <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3.5 sm:px-5">
+              {/* Compact Order Total Banner */}
+              <div className="flex items-center justify-between rounded-2xl border border-[#E6E0D5] bg-white px-3.5 py-2.5 text-xs dark:border-[#2B2926] dark:bg-[#1F1E1B]">
+                <div>
+                  <span className="font-bold text-[#181715] dark:text-[#F5F2EB]">
+                    สินค้า {items.length} ชิ้น + ส่งเหมา {FLAT_SHIPPING_FEE}฿
                   </span>
+                  <p className="mt-0.5 text-[11px] text-stone-500 dark:text-stone-400">
+                    {items.map((i) => i.code).join(", ")}
+                  </p>
+                </div>
+                <span className="font-display text-base font-black text-emerald-700 dark:text-emerald-400">
+                  ฿{summary.grandTotal.toLocaleString()}
+                </span>
+              </div>
+
+              {/* Phone with Returning Customer Auto-Lookup */}
+              <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 dark:border-[#2B2926] dark:bg-[#1F1E1B]">
+                <label className="flex items-center gap-1.5 text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                  <Phone className="h-3.5 w-3.5 text-emerald-600" />
+                  <span>เบอร์โทรศัพท์ (ลูกค้าเดิมกรอกเบอร์ขึ้นข้อมูลเลย) *</span>
+                </label>
+                <div className="mt-1.5 flex items-center gap-2">
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    required
+                    value={phone}
+                    onChange={(e) => setPhone(cleanThaiPhoneDigits(e.target.value))}
+                    placeholder="0812345678"
+                    maxLength={10}
+                    className="w-full rounded-xl border border-[#D8D0C3] bg-[#FAF8F4] px-3 py-2.5 font-display text-sm font-bold tracking-wider text-[#181715] focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-[#34312D] dark:bg-[#252320] dark:text-stone-100"
+                  />
                   <button
                     type="button"
-                    onClick={handleCopyOnly}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-[#181715] hover:underline dark:text-stone-200"
+                    disabled={lookingUpPhone || cleanThaiPhoneDigits(phone).length < 10}
+                    onClick={() => void lookupCustomerByPhone(phone, false)}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#D8D0C3] bg-[#FAF8F4] px-3 py-2.5 text-xs font-bold text-[#181715] transition hover:border-[#181715] disabled:opacity-50 dark:border-[#34312D] dark:bg-[#252320] dark:text-stone-100"
                   >
-                    {copied ? (
-                      <>
-                        <Check className="h-3.5 w-3.5 text-emerald-500" />
-                        <span className="text-emerald-600 dark:text-emerald-400">คัดลอกแล้ว</span>
-                      </>
+                    {lookingUpPhone ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
                     ) : (
-                      <>
-                        <Copy className="h-3.5 w-3.5" />
-                        <span>คัดลอก</span>
-                      </>
+                      <Search className="h-3.5 w-3.5" />
                     )}
+                    <span>ดึงข้อมูล</span>
                   </button>
                 </div>
-                <pre className="mt-1.5 max-h-32 overflow-y-auto whitespace-pre-wrap break-all font-sans text-[11px] leading-relaxed text-stone-700 dark:text-stone-300">
-                  {orderMessage}
-                </pre>
+
+                {foundCustomerInfo && (
+                  <div className="mt-2 flex items-center gap-1.5 rounded-xl bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                    <Sparkles className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      พบข้อมูลลูกค้าเดิม
+                      {foundCustomerInfo.orderCount > 0
+                        ? ` (เคยสั่ง ${foundCustomerInfo.orderCount} ครั้ง)`
+                        : ""}{" "}
+                      — กรอกชื่อและที่อยู่ให้แล้ว (แก้ไขได้)
+                    </span>
+                  </div>
+                )}
+
+                {!foundCustomerInfo && lookupStatusText && (
+                  <p className="mt-1.5 text-[11px] text-stone-500 dark:text-stone-400">
+                    {lookupStatusText}
+                  </p>
+                )}
               </div>
-            </>
-          )}
-        </div>
 
-        {/* Footer CTA */}
-        {items.length > 0 && (
-          <div className="flex shrink-0 items-center gap-2 border-t border-[#E6E0D5] bg-white px-4 py-3 dark:border-[#2B2926] dark:bg-[#171614]">
-            <button
-              type="button"
-              onClick={handleCopyOnly}
-              className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-[#D8D0C3] bg-[#FAF8F4] px-3.5 py-3 text-xs font-bold text-[#181715] transition hover:border-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
-            >
-              {copied ? (
-                <Check className="h-4 w-4 text-emerald-500" />
-              ) : (
-                <Copy className="h-4 w-4" />
+              {/* Name & Address */}
+              <div className="space-y-3 rounded-2xl border border-[#E6E0D5] bg-white p-3.5 dark:border-[#2B2926] dark:bg-[#1F1E1B]">
+                <div>
+                  <label className="flex items-center gap-1.5 text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                    <User className="h-3.5 w-3.5 text-stone-500" />
+                    <span>ชื่อ-นามสกุล ผู้รับ *</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={customerName}
+                    onChange={(e) => setCustomerName(e.target.value)}
+                    placeholder="เช่น สมชาย ใจดี"
+                    className="mt-1 w-full rounded-xl border border-[#D8D0C3] bg-[#FAF8F4] px-3 py-2 text-xs font-medium text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none dark:border-[#34312D] dark:bg-[#252320] dark:text-stone-100"
+                  />
+                </div>
+
+                <div>
+                  <label className="flex items-center gap-1.5 text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                    <MapPin className="h-3.5 w-3.5 text-stone-500" />
+                    <span>ที่อยู่จัดส่งแบบละเอียด *</span>
+                  </label>
+                  <textarea
+                    required
+                    rows={3}
+                    value={customerAddress}
+                    onChange={(e) => setCustomerAddress(e.target.value)}
+                    placeholder="บ้านเลขที่ ซอย ถนน แขวง/ตำบล เขต/อำเภอ จังหวัด รหัสไปรษณีย์"
+                    className="mt-1 w-full rounded-xl border border-[#D8D0C3] bg-[#FAF8F4] px-3 py-2 text-xs font-medium text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none dark:border-[#34312D] dark:bg-[#252320] dark:text-stone-100"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className="block text-[11px] font-bold text-stone-600 dark:text-stone-400">
+                      ชื่อ IG ของคุณ (ไม่บังคับ)
+                    </label>
+                    <input
+                      type="text"
+                      value={customerIg}
+                      onChange={(e) => setCustomerIg(e.target.value)}
+                      placeholder="@your_ig"
+                      className="mt-1 w-full rounded-xl border border-[#D8D0C3] bg-[#FAF8F4] px-3 py-2 text-xs text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none dark:border-[#34312D] dark:bg-[#252320] dark:text-stone-100"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-stone-600 dark:text-stone-400">
+                      หมายเหตุ (ไม่บังคับ)
+                    </label>
+                    <input
+                      type="text"
+                      value={customerNote}
+                      onChange={(e) => setCustomerNote(e.target.value)}
+                      placeholder="เช่น ฝากถุง / โทรก่อนส่ง"
+                      className="mt-1 w-full rounded-xl border border-[#D8D0C3] bg-[#FAF8F4] px-3 py-2 text-xs text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none dark:border-[#34312D] dark:bg-[#252320] dark:text-stone-100"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {formError && (
+                <div className="flex items-start gap-2 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/50 dark:text-rose-200">
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{formError}</span>
+                </div>
               )}
-              <span>{copied ? "คัดลอกแล้ว" : "ก๊อปลิงก์"}</span>
-            </button>
+            </div>
 
-            <button
-              type="button"
-              onClick={handleOrderAllOnIg}
-              className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-4 py-3 text-xs font-extrabold text-white shadow-sm transition hover:brightness-105 sm:text-sm"
-            >
-              <MessageCircle className="h-4 w-4" />
-              <span>ส่งรายการเข้าแชท IG ({items.length} ชิ้น)</span>
-            </button>
-          </div>
+            <div className="flex shrink-0 items-center gap-2 border-t border-[#E6E0D5] bg-white px-4 py-3 dark:border-[#2B2926] dark:bg-[#171614]">
+              <button
+                type="submit"
+                disabled={creatingOrder || !summary.canWebPay}
+                className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-55"
+              >
+                {creatingOrder ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>กำลังเช็กสต็อกสด & สร้าง QR...</span>
+                  </>
+                ) : (
+                  <>
+                    <QrCode className="h-4 w-4" />
+                    <span>สร้าง QR โอนเงิน ฿{summary.grandTotal.toLocaleString()}</span>
+                    <ArrowRight className="h-4 w-4" />
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
+        ) : (
+          /* ==================== STEP: CART REVIEW + 2 PAYMENT OPTIONS ==================== */
+          <>
+            <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3.5 sm:px-5">
+              {items.length === 0 ? (
+                <div className="py-12 text-center">
+                  <p className="text-sm font-bold text-stone-700 dark:text-stone-300">
+                    ยังไม่มีสินค้าในตะกร้า
+                  </p>
+                  <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+                    กดปุ่ม + ใส่ตะกร้าที่สินค้าที่ชอบ แล้วค่อยเลือกจ่ายผ่าน IG หรือจ่ายเลยผ่านเว็บได้เลย
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <div className="space-y-2">
+                    {items.map((item, idx) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center gap-3 rounded-2xl border border-[#E6E0D5] bg-white p-2.5 shadow-2xs dark:border-[#2B2926] dark:bg-[#1F1E1B]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onOpenProduct(item);
+                          }}
+                          className="relative h-16 w-12 shrink-0 overflow-hidden rounded-xl bg-[#E5E3DE] dark:bg-[#2A2824]"
+                        >
+                          <img
+                            src={getThumbUrl(item.imageUrl, 360)}
+                            alt={item.title}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              const img = e.currentTarget;
+                              if (img.dataset.fallbackDone) return;
+                              img.dataset.fallbackDone = "1";
+                              img.src = item.imageUrl;
+                            }}
+                            className="h-full w-full object-cover"
+                          />
+                          <span className="absolute top-0.5 left-0.5 rounded bg-black/70 px-1 text-[9px] font-bold text-white">
+                            {idx + 1}
+                          </span>
+                        </button>
+
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="rounded bg-[#F4F1EB] px-1.5 py-0.5 font-display text-[10px] font-extrabold text-[#233754] dark:bg-[#2B2926] dark:text-[#D5C5B2]">
+                              {item.code}
+                            </span>
+                            <span className="inline-flex items-center gap-1 text-[10px] text-stone-500 dark:text-stone-400">
+                              <span
+                                className="h-2 w-2 rounded-full border border-stone-300 dark:border-stone-600"
+                                style={{ backgroundColor: item.colorHex }}
+                              />
+                              สี{item.color}
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              onOpenProduct(item);
+                            }}
+                            className="mt-0.5 block w-full truncate text-left text-xs font-bold text-[#181715] hover:underline dark:text-[#F5F2EB]"
+                          >
+                            {item.title}
+                          </button>
+
+                          <div className="mt-0.5 flex items-center justify-between gap-2">
+                            <span className="truncate text-[11px] text-stone-500 dark:text-stone-400">
+                              {item.size}
+                            </span>
+                            <span className="shrink-0 font-display text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                              {item.price ? `฿${item.price.toLocaleString()}` : "DM"}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 flex-col items-center gap-1">
+                          <a
+                            href={item.igPermalink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title="ดูโพสต์บน IG"
+                            className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#FAF8F4] text-stone-600 ring-1 ring-[#E6E0D5] hover:text-[#181715] dark:bg-[#272522] dark:text-stone-300 dark:ring-[#34312D]"
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" />
+                          </a>
+                          <button
+                            type="button"
+                            onClick={() => onRemoveItem(item.id)}
+                            title="นำออกจากตะกร้า"
+                            aria-label={`ลบ ${item.code} ออกจากตะกร้า`}
+                            className="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-50 text-rose-600 transition hover:bg-rose-600 hover:text-white dark:bg-rose-950/50 dark:text-rose-400"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Subtotal Box */}
+                  <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 text-xs dark:border-[#2B2926] dark:bg-[#1F1E1B]">
+                    <div className="flex items-center justify-between text-stone-600 dark:text-stone-400">
+                      <span>ราคาสินค้า ({items.length} ชิ้น)</span>
+                      <span className="font-bold text-[#181715] dark:text-stone-100">
+                        {summary.subtotal > 0
+                          ? `฿${summary.subtotal.toLocaleString()}`
+                          : "สอบถามทาง DM"}
+                      </span>
+                    </div>
+                    <div className="mt-1 flex items-center justify-between text-stone-600 dark:text-stone-400">
+                      <span>ค่าส่งเหมาเอกชน (ไม่จำกัดชิ้น)</span>
+                      <span className="font-semibold text-[#181715] dark:text-stone-100">
+                        +{FLAT_SHIPPING_FEE}฿
+                      </span>
+                    </div>
+                    {summary.grandTotal > 0 && (
+                      <div className="mt-2 flex items-center justify-between border-t border-[#EFECE5] pt-2 text-sm font-extrabold text-[#181715] dark:border-[#2E2C28] dark:text-[#F5F2EB]">
+                        <span>ยอดรวมสุทธิ</span>
+                        <span className="font-display text-base">
+                          ฿{summary.grandTotal.toLocaleString()}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 2-Option Payment Selector */}
+                  <div>
+                    <p className="mb-1.5 text-[11px] font-extrabold text-stone-600 dark:text-stone-400">
+                      เลือกวิธีสั่งซื้อ / ชำระเงิน
+                    </p>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setCheckoutMode("web")}
+                        className={`relative flex flex-col items-start rounded-2xl border-2 p-3 text-left transition ${
+                          checkoutMode === "web"
+                            ? "border-emerald-600 bg-emerald-50/70 shadow-xs dark:border-emerald-500 dark:bg-emerald-950/40"
+                            : "border-[#E6E0D5] bg-white hover:border-stone-400 dark:border-[#2E2C28] dark:bg-[#1F1E1B]"
+                        }`}
+                      >
+                        <span className="absolute top-2 right-2 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                          เร็วสุด
+                        </span>
+                        <span
+                          className={`flex h-7 w-7 items-center justify-center rounded-xl ${
+                            checkoutMode === "web"
+                              ? "bg-emerald-600 text-white"
+                              : "bg-stone-100 text-stone-700 dark:bg-[#2C2A26] dark:text-stone-300"
+                          }`}
+                        >
+                          <QrCode className="h-4 w-4" />
+                        </span>
+                        <p className="mt-2 text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                          จ่ายเลยผ่านเว็บ
+                        </p>
+                        <p className="mt-0.5 text-[10.5px] leading-snug text-stone-500 dark:text-stone-400">
+                          สแกน QR ถุงเงิน + แนบสลิป ล็อกสินค้าทันที
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setCheckoutMode("ig")}
+                        className={`relative flex flex-col items-start rounded-2xl border-2 p-3 text-left transition ${
+                          checkoutMode === "ig"
+                            ? "border-[#E1306C] bg-pink-50/60 shadow-xs dark:border-pink-500 dark:bg-pink-950/30"
+                            : "border-[#E6E0D5] bg-white hover:border-stone-400 dark:border-[#2E2C28] dark:bg-[#1F1E1B]"
+                        }`}
+                      >
+                        <span
+                          className={`flex h-7 w-7 items-center justify-center rounded-xl ${
+                            checkoutMode === "ig"
+                              ? "bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] text-white"
+                              : "bg-stone-100 text-stone-700 dark:bg-[#2C2A26] dark:text-stone-300"
+                          }`}
+                        >
+                          <MessageCircle className="h-4 w-4" />
+                        </span>
+                        <p className="mt-2 text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                          จ่ายผ่านแอดมิน IG
+                        </p>
+                        <p className="mt-0.5 text-[10.5px] leading-snug text-stone-500 dark:text-stone-400">
+                          ส่งรายการทั้งหมดเข้าแชท @{igUsername}
+                        </p>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Mode-Specific Details */}
+                  {checkoutMode === "web" ? (
+                    <div className="rounded-2xl border border-emerald-200/80 bg-white p-3 text-xs dark:border-emerald-900/50 dark:bg-[#1F1E1B]">
+                      {summary.unpricedCount > 0 ? (
+                        <div className="flex items-start gap-2 text-amber-800 dark:text-amber-300">
+                          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                          <p>
+                            มีสินค้า {summary.unpricedCount} ชิ้นที่ไม่ได้ระบุราคาในโพสต์
+                            กรุณาลบออกก่อนจ่ายผ่านเว็บ หรือสลับไปเลือก{" "}
+                            <strong>จ่ายผ่านแอดมิน IG</strong> แทนครับ
+                          </p>
+                        </div>
+                      ) : (
+                        <div className="space-y-1 text-[11px] text-stone-600 dark:text-stone-300">
+                          <p className="font-bold text-emerald-800 dark:text-emerald-300">
+                            ขั้นตอนจ่ายผ่านเว็บ (ไม่เกิน 1 นาที):
+                          </p>
+                          <p>1. กรอกเบอร์โทร + ชื่อ + ที่อยู่ (รอบหน้ากรอกแค่เบอร์จะขึ้นอัตโนมัติ)</p>
+                          <p>2. สแกน QR ถุงเงินยอดตรง ฿{summary.grandTotal.toLocaleString()} แล้วแนบสลิป</p>
+                          <p>3. ระบบตรวจสลิป ล็อกสินค้าทันที และส่งออเดอร์ให้ร้านเตรียมจัดส่ง</p>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="rounded-2xl border border-stone-200/80 bg-white p-3 dark:border-[#2E2C28] dark:bg-[#1F1E1B]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[10px] font-bold text-stone-500 dark:text-stone-400">
+                          {readyRef
+                            ? `พร้อมส่งเข้าแชท IG อัตโนมัติ (${readyRef}) + คัดลอกสำรอง`
+                            : "ข้อความพร้อมลิงก์ทุกชิ้น (คัดลอกอัตโนมัติเมื่อกดไปแชท IG)"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleCopyOnly}
+                          className="inline-flex items-center gap-1 text-[11px] font-bold text-[#181715] hover:underline dark:text-stone-200"
+                        >
+                          {copied ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-emerald-500" />
+                              <span className="text-emerald-600 dark:text-emerald-400">
+                                คัดลอกแล้ว
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" />
+                              <span>คัดลอก</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      <pre className="mt-1.5 max-h-28 overflow-y-auto whitespace-pre-wrap break-all font-sans text-[11px] leading-relaxed text-stone-700 dark:text-stone-300">
+                        {orderMessage}
+                      </pre>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Footer CTA */}
+            {items.length > 0 && (
+              <div className="flex shrink-0 items-center gap-2 border-t border-[#E6E0D5] bg-white px-4 py-3 dark:border-[#2B2926] dark:bg-[#171614]">
+                {checkoutMode === "web" ? (
+                  <button
+                    type="button"
+                    disabled={!summary.canWebPay}
+                    onClick={() => {
+                      setFormError(null);
+                      setStep("customer");
+                    }}
+                    className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-55"
+                  >
+                    <QrCode className="h-4 w-4" />
+                    <span>
+                      กรอกที่อยู่ & สแกนจ่ายเลย (฿{summary.grandTotal.toLocaleString()})
+                    </span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleCopyOnly}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-[#D8D0C3] bg-[#FAF8F4] px-3.5 py-3 text-xs font-bold text-[#181715] transition hover:border-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                    >
+                      {copied ? (
+                        <Check className="h-4 w-4 text-emerald-500" />
+                      ) : (
+                        <Copy className="h-4 w-4" />
+                      )}
+                      <span>{copied ? "คัดลอกแล้ว" : "ก๊อปลิงก์"}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleOrderAllOnIg}
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-4 py-3 text-xs font-extrabold text-white shadow-sm transition hover:brightness-105 sm:text-sm"
+                    >
+                      <MessageCircle className="h-4 w-4" />
+                      <span>ส่งรายการเข้าแชท IG ({items.length} ชิ้น)</span>
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

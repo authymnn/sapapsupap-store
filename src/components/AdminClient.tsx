@@ -16,6 +16,7 @@ import {
   Lock,
   LogOut,
   MessageSquare,
+  PackageCheck,
   Pencil,
   Plus,
   QrCode,
@@ -53,6 +54,7 @@ import type {
   StoreConfig,
   SyncLogEntry,
 } from "@/lib/types";
+import { AdminOrdersPanel } from "./AdminOrdersPanel";
 import { AdminQrTestPanel } from "./AdminQrTestPanel";
 import { Navbar } from "./Navbar";
 
@@ -124,7 +126,14 @@ const CAPTION_PRESETS = [
   },
 ];
 
-type AdminTab = "catalog" | "ai-tester" | "filtered-logs" | "ig-api-guide" | "security" | "qr-test";
+type AdminTab =
+  | "catalog"
+  | "web-orders"
+  | "ai-tester"
+  | "filtered-logs"
+  | "ig-api-guide"
+  | "security"
+  | "qr-test";
 
 const ADMIN_PAGE_STEP = 24;
 
@@ -682,6 +691,19 @@ export function AdminClient({
           >
             <ShoppingBag className="h-4 w-4" />
             <span>จัดการสินค้า & ซิงก์ SOLD จาก IG ({productItems.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("web-orders")}
+            className={`inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold transition sm:text-sm ${
+              activeTab === "web-orders"
+                ? "bg-emerald-700 text-white shadow-xs"
+                : "bg-emerald-50 text-emerald-900 ring-1 ring-emerald-200 hover:bg-emerald-100"
+            }`}
+          >
+            <PackageCheck className="h-4 w-4" />
+            <span>ออเดอร์เว็บ & ลูกค้า</span>
           </button>
 
           <button
@@ -1896,6 +1918,9 @@ GEMINI_API_KEY=AIzaSyxxxxxxxxxxxxxxxx`}
             </div>
           </section>
         )}
+
+        {/* ==================== TAB: WEB ORDERS & CUSTOMERS ==================== */}
+        {activeTab === "web-orders" && <AdminOrdersPanel />}
 
         {/* ==================== TAB 6: TUNG NGERN QR & SLIP TEST LAB ==================== */}
         {activeTab === "qr-test" && <AdminQrTestPanel />}
