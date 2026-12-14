@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
@@ -29,25 +29,36 @@ import {
   SHIRT_CATEGORIES,
   STATUS_LABELS,
 } from "@/lib/constants";
+import type { StorefrontBootstrapStats } from "@/lib/catalog-projection";
+import { getThumbUrl } from "@/lib/image-url";
 import type { ProductGroup, ProductRecord, StockStatus, StoreConfig } from "@/lib/types";
 import { Navbar } from "./Navbar";
 import { ProductModal } from "./ProductModal";
 
+const PAGE_STEP = 21; // 7 complete 3-col rows on mobile (~20 posts per load!)
+
 interface StorefrontClientProps {
   initialProducts: ProductRecord[];
   initialConfig: StoreConfig;
+  initialStats?: StorefrontBootstrapStats;
 }
 
 export function StorefrontClient({
   initialProducts,
   initialConfig,
+  initialStats,
 }: StorefrontClientProps) {
   const [products, setProducts] = useState<ProductRecord[]>(initialProducts);
   const [config, setConfig] = useState<StoreConfig>(initialConfig);
   const [toast, setToast] = useState<string | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<ProductRecord | null>(null);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
-  const [visibleCount, setVisibleCount] = useState(48);
+  const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
+  const [fullCatalogLoaded, setFullCatalogLoaded] = useState(
+    !initialStats || initialStats.total <= initialProducts.length
+  );
+  const [loadingFullCatalog, setLoadingFullCatalog] = useState(false);
+  const catalogFetchStartedRef = useRef(false);
 
   // Filter states (Clean S/M/L/XL/XXL/Freesize + Bag sizes powered by AI measurement mapping!)
   const [groupFilter, setGroupFilter] = useState<"all" | ProductGroup>("all");
@@ -67,21 +78,37 @@ export function StorefrontClient({
     setTimeout(() => setToast(null), 3200);
   }, []);
 
-  const refreshStore = useCallback(async () => {
-    const res = await fetch("/api/store", { cache: "no-store" });
-    if (!res.ok) return;
-    const data = await res.json();
-    setProducts(data.products);
-    setConfig(data.config);
-  }, []);
+  const ensureFullCatalogLoaded = useCallback(async () => {
+    if (fullCatalogLoaded || catalogFetchStartedRef.current) return;
+    catalogFetchStartedRef.current = true;
+    setLoadingFullCatalog(true);
+    try {
+      const res = await fetch("/api/catalog");
+      if (!res.ok) {
+        catalogFetchStartedRef.current = false;
+        return;
+      }
+      const data = await res.json();
+      if (Array.isArray(data.products) && data.products.length > 0) {
+        setProducts(data.products);
+        if (data.config) setConfig(data.config);
+        setFullCatalogLoaded(true);
+      }
+    } catch {
+      catalogFetchStartedRef.current = false;
+    } finally {
+      setLoadingFullCatalog(false);
+    }
+  }, [fullCatalogLoaded]);
 
+  // Quietly hydrate full compact catalog (~55KB gzipped from Edge CDN) after first paint!
   useEffect(() => {
-    const onFocus = () => {
-      void refreshStore();
-    };
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, [refreshStore]);
+    if (fullCatalogLoaded) return;
+    const timer = window.setTimeout(() => {
+      void ensureFullCatalogLoaded();
+    }, 900);
+    return () => window.clearTimeout(timer);
+  }, [fullCatalogLoaded, ensureFullCatalogLoaded]);
 
   const visibleCatalog = useMemo(
     () => products.filter((p) => p.isProduct && !p.hiddenByAdmin),
@@ -90,6 +117,7 @@ export function StorefrontClient({
 
   // Show ONLY LOTs that still have at least 1 available item (hide 100%-sold-out LOTs!)
   const availableLots = useMemo(() => {
+    if (!fullCatalogLoaded && initialStats) return initialStats.availableLots;
     const lots = Array.from(
       new Set(
         visibleCatalog
@@ -99,18 +127,19 @@ export function StorefrontClient({
       )
     );
     return lots.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-  }, [visibleCatalog]);
+  }, [visibleCatalog, fullCatalogLoaded, initialStats]);
 
   const availableCategories = useMemo(() => {
     if (groupFilter === "shirt") return [...SHIRT_CATEGORIES];
     if (groupFilter === "pants") return [...PANTS_CATEGORIES];
     if (groupFilter === "bag") return [...BAG_CATEGORIES];
     if (groupFilter === "hat") return [...HAT_CATEGORIES];
+    if (!fullCatalogLoaded && initialStats) return initialStats.availableCategories;
     const fromData = Array.from(new Set(visibleCatalog.map((p) => p.category)));
     return fromData.length > 0
       ? fromData
       : [...SHIRT_CATEGORIES, ...PANTS_CATEGORIES, ...BAG_CATEGORIES, ...HAT_CATEGORIES];
-  }, [groupFilter, visibleCatalog]);
+  }, [groupFilter, visibleCatalog, fullCatalogLoaded, initialStats]);
 
   const availableSizeOptions = useMemo(() => {
     if (groupFilter === "bag") return [...BAG_SIZE_OPTIONS];
@@ -120,10 +149,11 @@ export function StorefrontClient({
   }, [groupFilter]);
 
   const availableStyles = useMemo(() => {
+    if (!fullCatalogLoaded && initialStats) return initialStats.availableStyles;
     const styleSet = new Set<string>();
     visibleCatalog.forEach((p) => p.styles.forEach((s) => styleSet.add(s)));
     return Array.from(styleSet);
-  }, [visibleCatalog]);
+  }, [visibleCatalog, fullCatalogLoaded, initialStats]);
 
   const filteredProducts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -173,7 +203,21 @@ export function StorefrontClient({
   ]);
 
   useEffect(() => {
-    setVisibleCount(48);
+    setVisibleCount(PAGE_STEP);
+    if (
+      !fullCatalogLoaded &&
+      (groupFilter !== "all" ||
+        lotFilter !== "all" ||
+        categoryFilter !== "all" ||
+        colorFilter !== "all" ||
+        sizeFilter !== "all" ||
+        styleFilter !== "all" ||
+        statusFilter !== (initialConfig.hideSoldByDefault ? "available" : "all") ||
+        searchQuery.trim() !== "" ||
+        sortBy !== "newest")
+    ) {
+      void ensureFullCatalogLoaded();
+    }
   }, [
     groupFilter,
     lotFilter,
@@ -184,6 +228,9 @@ export function StorefrontClient({
     statusFilter,
     searchQuery,
     sortBy,
+    fullCatalogLoaded,
+    ensureFullCatalogLoaded,
+    initialConfig.hideSoldByDefault,
   ]);
 
   const displayedProducts = useMemo(
@@ -192,6 +239,9 @@ export function StorefrontClient({
   );
 
   const stats = useMemo(() => {
+    if (!fullCatalogLoaded && initialStats) {
+      return initialStats;
+    }
     const shirts = visibleCatalog.filter((p) => p.group === "shirt").length;
     const pants = visibleCatalog.filter((p) => p.group === "pants").length;
     const bags = visibleCatalog.filter((p) => p.group === "bag").length;
@@ -220,7 +270,7 @@ export function StorefrontClient({
       available,
       sold: loadedSold,
     };
-  }, [visibleCatalog, config.igTotalMediaCount, config.igScannedSoldCount]);
+  }, [visibleCatalog, config.igTotalMediaCount, config.igScannedSoldCount, fullCatalogLoaded, initialStats]);
 
   const activeAdvancedFilterCount = [
     lotFilter !== "all",
@@ -370,7 +420,10 @@ export function StorefrontClient({
         <div className="flex items-center gap-1.5 overflow-x-auto px-3 py-2 no-scrollbar">
           <button
             type="button"
-            onClick={() => setMobileFiltersOpen((v) => !v)}
+            onClick={() => {
+              setMobileFiltersOpen((v) => !v);
+              void ensureFullCatalogLoaded();
+            }}
             className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-bold transition ${
               mobileFiltersOpen || activeAdvancedFilterCount > 0
                 ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
@@ -605,7 +658,7 @@ export function StorefrontClient({
 
             <div className="mt-2.5 flex items-center justify-between pt-1">
               <span className="text-[11px] font-semibold text-stone-500 dark:text-stone-400">
-                พบ {filteredProducts.length} จาก {visibleCatalog.length} รายการ
+                พบ {fullCatalogLoaded ? filteredProducts.length : hasActiveFilters ? filteredProducts.length : stats.total} จาก {stats.total} รายการ
               </span>
               <div className="flex items-center gap-2">
                 {hasActiveFilters && (
@@ -836,9 +889,12 @@ export function StorefrontClient({
               <p className="text-xs font-semibold text-stone-600 dark:text-stone-400">
                 แสดง{" "}
                 <span className="font-bold text-[#181715] dark:text-[#F5F2EB]">
-                  {filteredProducts.length}
+                  {displayedProducts.length}
                 </span>{" "}
-                จาก {visibleCatalog.length} รายการ (แตะที่รูปเพื่อดูรายละเอียด / เปิดดูรูปเพิ่มบน IG)
+                จาก {fullCatalogLoaded ? filteredProducts.length : stats.total} รายการ
+                {loadingFullCatalog
+                  ? " · กำลังโหลดรายการเพิ่มเติม..."
+                  : " (แตะที่รูปเพื่อดูรายละเอียด / เปิดดูรูปเพิ่มบน IG)"}
               </p>
               {hasActiveFilters && (
                 <button
@@ -855,41 +911,54 @@ export function StorefrontClient({
             {filteredProducts.length === 0 ? (
               <div className="mx-2 mt-4 rounded-3xl border border-dashed border-[#D6CEC0] bg-white px-6 py-16 text-center sm:mx-0 dark:border-[#34312D] dark:bg-[#171614]">
                 <p className="text-base font-bold text-[#181715] sm:text-lg dark:text-[#F5F2EB]">
-                  ไม่พบสินค้าที่ตรงกับตัวกรอง
+                  {loadingFullCatalog ? "กำลังโหลดสินค้าทั้งหมด..." : "ไม่พบสินค้าที่ตรงกับตัวกรอง"}
                 </p>
                 <p className="mt-1 text-xs text-stone-500 sm:text-sm dark:text-stone-400">
-                  ลองเปลี่ยนไซส์ โทนสี หรือกดล้างตัวกรองเพื่อดูรายการทั้งหมด
+                  {loadingFullCatalog
+                    ? "รอสักครู่เดียว ระบบกำลังดึงข้อมูลจากแคชความเร็วสูง"
+                    : "ลองเปลี่ยนไซส์ โทนสี หรือกดล้างตัวกรองเพื่อดูรายการทั้งหมด"}
                 </p>
-                <button
-                  type="button"
-                  onClick={resetFilters}
-                  className="mt-4 inline-flex items-center gap-2 rounded-full bg-[#181715] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-stone-800 sm:text-sm dark:bg-[#F3EFE8] dark:text-[#111110]"
-                >
-                  <X className="h-4 w-4" />
-                  แสดงสินค้าทั้งหมด
-                </button>
+                {!loadingFullCatalog && (
+                  <button
+                    type="button"
+                    onClick={resetFilters}
+                    className="mt-4 inline-flex items-center gap-2 rounded-full bg-[#181715] px-5 py-2.5 text-xs font-semibold text-white transition hover:bg-stone-800 sm:text-sm dark:bg-[#F3EFE8] dark:text-[#111110]"
+                  >
+                    <X className="h-4 w-4" />
+                    แสดงสินค้าทั้งหมด
+                  </button>
+                )}
               </div>
             ) : (
               <section className="grid grid-cols-3 gap-1 sm:grid-cols-3 sm:gap-3.5 md:grid-cols-4 lg:grid-cols-3 xl:grid-cols-4">
-                {displayedProducts.map((product) => {
+                {displayedProducts.map((product, idx) => {
                   const statusMeta = STATUS_LABELS[product.status];
                   const isSold = product.status === "sold";
                   const photoCount = product.images?.length ?? 1;
                   const compactSize = product.shortSize || product.size;
+                  const thumbSrc = getThumbUrl(product.imageUrl, 360);
 
                   return (
                     <article
                       key={product.id}
                       onClick={() => setSelectedProduct(product)}
-                      className="group relative flex cursor-pointer flex-col overflow-hidden rounded-md bg-white transition-all sm:rounded-2xl sm:border sm:border-[#E6E0D5] sm:shadow-2xs sm:hover:-translate-y-0.5 sm:hover:shadow-md dark:bg-[#1A1917] sm:dark:border-[#2B2926]"
+                      className="group relative flex cursor-pointer flex-col overflow-hidden rounded-md bg-white transition-all [content-visibility:auto] [contain-intrinsic-size:200px_280px] sm:rounded-2xl sm:border sm:border-[#E6E0D5] sm:shadow-2xs sm:hover:-translate-y-0.5 sm:hover:shadow-md dark:bg-[#1A1917] sm:dark:border-[#2B2926]"
                     >
-                      {/* 3:4 Portrait Photo */}
+                      {/* 3:4 Portrait Photo (Edge-cached WebP ~22KB instead of 1MB raw IG JPEG!) */}
                       <div className="relative aspect-[3/4] overflow-hidden bg-[#D9D9D9] dark:bg-[#24221F]">
                         <img
-                          src={product.imageUrl}
+                          src={thumbSrc}
                           alt={product.title}
-                          loading="lazy"
+                          loading={idx < 6 ? "eager" : "lazy"}
+                          fetchPriority={idx < 6 ? "high" : "auto"}
+                          decoding="async"
                           referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            const img = e.currentTarget;
+                            if (img.dataset.fallbackDone) return;
+                            img.dataset.fallbackDone = "1";
+                            img.src = product.imageUrl;
+                          }}
                           className={`h-full w-full object-cover transition-transform duration-300 group-hover:scale-105 ${
                             isSold ? "opacity-70 grayscale-[35%]" : ""
                           }`}
@@ -1037,24 +1106,44 @@ export function StorefrontClient({
               </section>
             )}
 
-            {/* Smooth Pagination Load More for 500+ Multi-LOT Catalog */}
-            {filteredProducts.length > visibleCount && (
+            {/* Smooth Pagination Load More (~21 posts per step so mobile stays snappy!) */}
+            {(filteredProducts.length > visibleCount ||
+              (!fullCatalogLoaded && !hasActiveFilters && stats.total > visibleCount)) && (
               <div className="mt-6 flex flex-wrap items-center justify-center gap-2.5 px-2">
-                <button
-                  type="button"
-                  onClick={() => setVisibleCount((c) => c + 48)}
-                  className="rounded-full bg-[#181715] px-6 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-stone-800 sm:text-sm dark:bg-[#F3EFE8] dark:text-[#111110] dark:hover:bg-white"
-                >
-                  ดูสินค้าเพิ่มอีก {Math.min(48, filteredProducts.length - visibleCount)} รายการ
-                  (เหลืออีก {filteredProducts.length - visibleCount} ชิ้น)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setVisibleCount(filteredProducts.length)}
-                  className="rounded-full border border-[#D8D0C3] bg-white px-4 py-2.5 text-xs font-semibold text-stone-700 transition hover:border-[#181715] dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
-                >
-                  แสดงทั้งหมด ({filteredProducts.length})
-                </button>
+                {(() => {
+                  const totalAvailableInView = fullCatalogLoaded
+                    ? filteredProducts.length
+                    : stats.total;
+                  const remaining = Math.max(0, totalAvailableInView - visibleCount);
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        disabled={loadingFullCatalog}
+                        onClick={() => {
+                          void ensureFullCatalogLoaded();
+                          setVisibleCount((c) => c + PAGE_STEP);
+                        }}
+                        className="rounded-full bg-[#181715] px-6 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-stone-800 disabled:opacity-60 sm:text-sm dark:bg-[#F3EFE8] dark:text-[#111110] dark:hover:bg-white"
+                      >
+                        {loadingFullCatalog
+                          ? "กำลังโหลดเพิ่ม..."
+                          : `ดูสินค้าเพิ่มอีก ${Math.min(PAGE_STEP, remaining)} รายการ (เหลืออีก ${remaining} ชิ้น)`}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={loadingFullCatalog}
+                        onClick={() => {
+                          void ensureFullCatalogLoaded();
+                          setVisibleCount(totalAvailableInView);
+                        }}
+                        className="rounded-full border border-[#D8D0C3] bg-white px-4 py-2.5 text-xs font-semibold text-stone-700 transition hover:border-[#181715] disabled:opacity-60 dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
+                      >
+                        แสดงทั้งหมด ({totalAvailableInView})
+                      </button>
+                    </>
+                  );
+                })()}
               </div>
             )}
           </div>

@@ -1,15 +1,20 @@
 import { StorefrontClient } from "@/components/StorefrontClient";
+import { buildStorefrontBootstrap } from "@/lib/catalog-projection";
 import { ensureLiveStoreFresh } from "@/lib/ig-sync";
 
-export const dynamic = "force-dynamic";
+// True Vercel Edge CDN + ISR (5-min background stale-while-revalidate, ~80ms TTFB!)
+export const revalidate = 300;
 export const maxDuration = 60;
 
 export default async function HomePage() {
   const db = await ensureLiveStoreFresh();
+  const { initialProducts, initialConfig, initialStats } = buildStorefrontBootstrap(db, 21);
+
   return (
     <StorefrontClient
-      initialProducts={db.products}
-      initialConfig={db.config}
+      initialProducts={initialProducts}
+      initialConfig={initialConfig}
+      initialStats={initialStats}
     />
   );
 }

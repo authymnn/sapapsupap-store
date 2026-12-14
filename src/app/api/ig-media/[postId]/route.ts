@@ -76,11 +76,19 @@ export async function GET(
         })
       : null;
 
-    return NextResponse.json({
-      images,
-      liveStatus: liveStatus?.status ?? null,
-      statusEvidence: liveStatus?.statusEvidence ?? null,
-    });
+    return NextResponse.json(
+      {
+        images,
+        caption: data.caption ?? null,
+        liveStatus: liveStatus?.status ?? null,
+        statusEvidence: liveStatus?.statusEvidence ?? null,
+      },
+      {
+        headers: {
+          "Cache-Control": "public, max-age=60, s-maxage=180, stale-while-revalidate=600",
+        },
+      }
+    );
   } catch {
     return NextResponse.json({ images: [] });
   }

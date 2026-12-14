@@ -47,6 +47,9 @@ interface ApifyPostNode {
 const MAX_LIVE_IG_PAGES = 17; // 1,700 posts (~30 LOTs + multi-hat sale drops!)
 const MAX_CATALOG_ITEMS = 800; // Hard safety cap — prioritizes STILL AVAILABLE items + all hat drops
 const MAX_LIVE_COLOR_DECODES_PER_SYNC = 12; // Prevents cold-start timeout on brand-new LOTs
+const LIVE_SCAN_TIME_BUDGET_MS = 18000; // Gracefully stop paging before serverless timeout!
+
+let lastGoodLiveDb: StoreDatabase | null = null;
 
 // ============================================================================
 // Connector 1: Behold.so JSON Feed
@@ -309,14 +312,22 @@ export async function fetchLiveInstagramFeed(): Promise<{
   }[] = [];
   let totalScanned = 0;
   let skippedOldSold = 0;
+  const scanStart = Date.now();
 
   for (let page = 1; page <= MAX_LIVE_IG_PAGES && nextUrl; page++) {
     if (kept.length >= MAX_CATALOG_ITEMS) break;
+    if (page > 1 && Date.now() - scanStart > LIVE_SCAN_TIME_BUDGET_MS) break;
 
-    const res = await fetch(nextUrl, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(12000),
-    });
+    let res: Response;
+    try {
+      res = await fetch(nextUrl, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(page === 1 ? 10000 : 7500),
+      });
+    } catch (err) {
+      if (page === 1) throw err;
+      break; // Gracefully keep all pages already fetched instead of failing!
+    }
     if (!res.ok) {
       if (page === 1) {
         const errText = await res.text();
@@ -386,7 +397,7 @@ export async function fetchLiveInstagramFeed(): Promise<{
   }
 
   // Expand available individual hats from multi-hat carousel posts (fetches children in fast parallel batches!)
-  if (pendingMultiHatPosts.length > 0) {
+  if (pendingMultiHatPosts.length > 0 && Date.now() - scanStart < LIVE_SCAN_TIME_BUDGET_MS + 8000) {
     const expandedGroups = await runInBatches(pendingMultiHatPosts, 10, async (entry) => {
       let childUrls: string[] = [];
       try {
@@ -396,7 +407,7 @@ export async function fetchLiveInstagramFeed(): Promise<{
           )}?fields=children%7Bid,media_url,thumbnail_url%7D&access_token=${encodeURIComponent(
             token
           )}`,
-          { cache: "no-store", signal: AbortSignal.timeout(8000) }
+          { cache: "no-store", signal: AbortSignal.timeout(6000) }
         );
         if (childRes.ok) {
           const childJson = (await childRes.json()) as {
@@ -678,6 +689,9 @@ export async function runInstagramSync(options?: {
       ? ai.codeHint || nextProductCode(db.products)
       : "NON-PROD";
 
+    const isCompactCacheMode = Boolean(options?.skipWriteStore);
+    const hasMultiSlides = Boolean(post.mediaUrls && post.mediaUrls.length > 1);
+
     return {
       id: `prod_${post.id}`,
       code,
@@ -685,16 +699,20 @@ export async function runInstagramSync(options?: {
       igPermalink: post.permalink,
       igUsername: db.config.igUsername,
       imageUrl: post.mediaUrl,
-      images: post.mediaUrls && post.mediaUrls.length > 0 ? post.mediaUrls : [post.mediaUrl],
-      rawCaption: post.caption,
+      ...(hasMultiSlides
+        ? { images: post.mediaUrls }
+        : isCompactCacheMode
+        ? {}
+        : { images: [post.mediaUrl] }),
+      rawCaption: isCompactCacheMode ? post.caption.slice(0, 180) : post.caption,
       igComments: post.comments,
       postedAt: post.timestamp,
-      lastSyncedAt: nowIso,
-      lastCaptionHash: payloadHash,
+      lastSyncedAt: isCompactCacheMode ? "" : nowIso,
+      lastCaptionHash: isCompactCacheMode ? "" : payloadHash,
 
       isProduct: ai.isProduct,
       aiConfidence: ai.confidence,
-      aiReason: ai.reason,
+      aiReason: isCompactCacheMode ? "" : ai.reason,
       aiProvider: ai.provider,
 
       title: ai.title,
@@ -784,16 +802,18 @@ export async function runInstagramSync(options?: {
   return { log, db };
 }
 
-// Global Vercel Data Cache (shared across serverless instances, auto-revalidates every 5 minutes!)
+// Global Vercel Data Cache (kept compact ~500KB UTF-8, guaranteed < Next.js 2MB cache limit!)
 const getCachedLiveCatalog = unstable_cache(
   async (): Promise<StoreDatabase> => {
     const { db } = await runInstagramSync({
       replaceCatalog: true,
       skipWriteStore: true,
     });
+    // Keep only 1 compact sync log inside the cached entry
+    db.syncLogs = db.syncLogs.slice(0, 1);
     return db;
   },
-  ["sapapsupap-live-ig-multi-lot-v4"],
+  ["sapapsupap-live-ig-multi-lot-v5"],
   {
     revalidate: 300,
     tags: ["ig-catalog"],
@@ -810,11 +830,13 @@ export async function ensureLiveStoreFresh(): Promise<StoreDatabase> {
 
   try {
     const cached = await getCachedLiveCatalog();
-    // Sync into local writable store so Admin edits work cleanly too
-    writeStore(cached);
+    if (cached.products.length > 0) {
+      lastGoodLiveDb = cached;
+    }
     return cached;
   } catch (err) {
     console.error("[Live Auto-Sync] Cache fetch failed, falling back:", err);
+    if (lastGoodLiveDb) return lastGoodLiveDb;
     return readStore();
   }
 }

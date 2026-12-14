@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { GROUP_LABELS, STATUS_LABELS, STATUS_SOURCE_LABELS } from "@/lib/constants";
+import { getThumbUrl } from "@/lib/image-url";
 import type { ProductRecord } from "@/lib/types";
 
 interface ProductModalProps {
@@ -32,6 +33,7 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
   const [showRawCaption, setShowRawCaption] = useState(false);
   const [activeImageIdx, setActiveImageIdx] = useState(0);
   const [fetchedGallery, setFetchedGallery] = useState<string[] | null>(null);
+  const [fetchedCaption, setFetchedCaption] = useState<string | null>(null);
   const [loadingGallery, setLoadingGallery] = useState(false);
   const [liveStatusOverride, setLiveStatusOverride] = useState<
     ProductRecord["status"] | null
@@ -42,6 +44,7 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
     setShowRawCaption(false);
     setCopied(false);
     setFetchedGallery(null);
+    setFetchedCaption(null);
     setLiveStatusOverride(null);
 
     if (!product?.igPostId || !/^\d+$/.test(product.igPostId)) return;
@@ -54,6 +57,9 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
         if (cancelled || !data) return;
         if (Array.isArray(data.images) && data.images.length > 0) {
           setFetchedGallery(data.images);
+        }
+        if (typeof data.caption === "string" && data.caption.trim()) {
+          setFetchedCaption(data.caption);
         }
         if (
           data.liveStatus === "available" ||
@@ -141,9 +147,17 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
           <div className="relative flex flex-col bg-[#E5E3DE] md:col-span-6 md:justify-between dark:bg-[#22201D]">
             <div className="relative mx-auto w-full max-w-[440px] md:max-w-none md:flex-1">
               <img
-                src={currentImg}
+                key={currentImg}
+                src={getThumbUrl(currentImg, 720)}
                 alt={product.title}
+                decoding="async"
                 referrerPolicy="no-referrer"
+                onError={(e) => {
+                  const img = e.currentTarget;
+                  if (img.dataset.fallbackDone) return;
+                  img.dataset.fallbackDone = "1";
+                  img.src = currentImg;
+                }}
                 className={`aspect-[3/4] max-h-[52vh] w-full object-cover md:h-full md:max-h-none ${
                   product.status === "sold" ? "opacity-75 grayscale-[25%]" : ""
                 }`}
@@ -234,9 +248,17 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
                     }`}
                   >
                     <img
-                      src={imgUrl}
+                      src={getThumbUrl(imgUrl, 360)}
                       alt=""
+                      loading="lazy"
+                      decoding="async"
                       referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        const img = e.currentTarget;
+                        if (img.dataset.fallbackDone) return;
+                        img.dataset.fallbackDone = "1";
+                        img.src = imgUrl;
+                      }}
                       className="h-full w-full object-cover"
                     />
                   </button>
@@ -400,7 +422,15 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
                 </button>
                 {showRawCaption && (
                   <div className="mt-2 rounded-2xl border border-[#E6E0D5] bg-white p-3 text-xs leading-relaxed text-stone-700 dark:border-[#2E2C28] dark:bg-[#1F1E1B] dark:text-stone-300">
-                    <p className="whitespace-pre-line">{product.rawCaption}</p>
+                    <p className="whitespace-pre-line">
+                      {fetchedCaption ||
+                        product.rawCaption ||
+                        (loadingGallery
+                          ? "กำลังดึงแคปชันเต็มจาก IG..."
+                          : `${product.code} ${product.title}\nขนาด: ${product.size}${
+                              product.price ? `\nราคา: ฿${product.price.toLocaleString()}` : ""
+                            }`)}
+                    </p>
                   </div>
                 )}
               </div>
