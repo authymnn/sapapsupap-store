@@ -62,8 +62,8 @@ export async function postIgBotReservedComments(
       }
 
       const message = hatNumber
-        ? `🤖 [บอทเว็บ] หมวกใบที่ #${hatNumber} ติดจองแล้ว (#${orderId}) · AI ตรวจสลิปเบื้องต้นผ่าน รอแอดมินเช็กยอดครับ ⏳`
-        : `🤖 [บอทเว็บ] ติดจองแล้ว (#${orderId}) · AI ตรวจสลิปเบื้องต้นผ่าน รอแอดมินเช็กยอดครับ ⏳`;
+        ? `🤖 หมวกใบที่ #${hatNumber} ติดจองแล้ว (#${orderId}) · รอแอดมินเช็กยอดครับ ⏳`
+        : `🤖 ติดจองแล้ว (#${orderId}) · รอแอดมินเช็กยอดครับ ⏳`;
 
       try {
         const params = new URLSearchParams({

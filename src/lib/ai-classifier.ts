@@ -149,7 +149,7 @@ export function detectStatusFromIg(
             status: "reserved",
             statusSource: "ig_owner_comment",
             statusEvidence: fromBot
-              ? `🤖 บอทเว็บ: "${comment.text}"`
+              ? `🤖 "${comment.text}"`
               : `เม้นต์ @${comment.username}: "${comment.text}"`,
           };
         }

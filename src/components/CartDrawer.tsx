@@ -145,6 +145,27 @@ export function buildMultiItemOrderMessage(items: ProductRecord[]): string {
   return lines.join("\n");
 }
 
+function buildCustomerConfirmIgMessage(order: CompletedOrderState): string {
+  const itemLines = order.items
+    .map((it, idx) => `${idx + 1}. [${it.code}] ${it.title} (฿${it.price.toLocaleString()})`)
+    .join("\n");
+  const postalPart = order.customer.postalCode ? ` ${order.customer.postalCode}.` : ".";
+  return [
+    `สวัสดีครับ แจ้งยืนยันการชำระเงินผ่านเว็บเรียบร้อยแล้วครับ 🙏`,
+    `รหัสออเดอร์: #${order.orderId}`,
+    `ยอดโอน: ฿${order.grandTotal.toLocaleString()}`,
+    ``,
+    `รายการสินค้า (${order.items.length} ชิ้น):`,
+    itemLines,
+    ``,
+    `ที่อยู่จัดส่ง:`,
+    `${order.customer.name}`,
+    `${order.customer.address}${postalPart}  ${order.customer.phone}`,
+    ``,
+    `รบกวนแอดมินช่วยตรวจสอบและยืนยันออเดอร์ให้อีกครั้งนะครับ ขอบคุณมากครับ 🙏`,
+  ].join("\n");
+}
+
 function cleanThaiPhoneDigits(raw: string): string {
   let digits = raw.replace(/\D/g, "");
   if (digits.startsWith("66") && digits.length === 11) {
@@ -167,6 +188,7 @@ export function CartDrawer({
   onWebOrderComplete,
 }: CartDrawerProps) {
   const [copied, setCopied] = useState(false);
+  const [copiedConfirm, setCopiedConfirm] = useState(false);
   const [readyDmUrl, setReadyDmUrl] = useState<string | null>(null);
   const [readyRef, setReadyRef] = useState<string | null>(null);
 
@@ -387,16 +409,14 @@ export function CartDrawer({
 
   const dmUrl = readyDmUrl || `https://ig.me/m/${igUsername}`;
 
-  const copyMessage = async (): Promise<boolean> => {
+  const copyPlainText = async (text: string): Promise<boolean> => {
     try {
-      await navigator.clipboard.writeText(orderMessage);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2600);
+      await navigator.clipboard.writeText(text);
       return true;
     } catch {
       try {
         const ta = document.createElement("textarea");
-        ta.value = orderMessage;
+        ta.value = text;
         ta.style.position = "fixed";
         ta.style.opacity = "0";
         document.body.appendChild(ta);
@@ -404,13 +424,54 @@ export function CartDrawer({
         ta.select();
         document.execCommand("copy");
         document.body.removeChild(ta);
-        setCopied(true);
-        setTimeout(() => setCopied(false), 2600);
         return true;
       } catch {
         return false;
       }
     }
+  };
+
+  const copyMessage = async (): Promise<boolean> => {
+    const ok = await copyPlainText(orderMessage);
+    if (ok) {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2600);
+    }
+    return ok;
+  };
+
+  const handleCopyConfirmOnly = async () => {
+    if (!completedOrder) return;
+    const text = buildCustomerConfirmIgMessage(completedOrder);
+    const ok = await copyPlainText(text);
+    if (ok) {
+      setCopiedConfirm(true);
+      setTimeout(() => setCopiedConfirm(false), 2600);
+    }
+    onNotify(
+      ok
+        ? `คัดลอกข้อความยืนยัน #${completedOrder.orderId} แล้ว! กดวางส่งในแชท @${igUsername} ได้เลยครับ`
+        : "ไม่สามารถคัดลอกอัตโนมัติได้ กรุณากดคัดลอกข้อความจากกล่องด้านบนครับ"
+    );
+  };
+
+  const handleCopyAndOpenConfirmIg = () => {
+    if (!completedOrder) return;
+    const text = buildCustomerConfirmIgMessage(completedOrder);
+    const targetUrl = completedOrder.igReceiptUrl || `https://ig.me/m/${igUsername}`;
+    // Open synchronously inside click gesture so iOS Safari / IG WebView never blocks it
+    window.open(targetUrl, "_blank", "noopener,noreferrer");
+    void copyPlainText(text).then((ok) => {
+      if (ok) {
+        setCopiedConfirm(true);
+        setTimeout(() => setCopiedConfirm(false), 2600);
+      }
+      onNotify(
+        ok
+          ? `คัดลอกข้อความยืนยันแล้ว! กดวางส่งให้แอดมิน @${igUsername} ในแชทได้เลยครับ`
+          : `กำลังเปิดแชท @${igUsername} เพื่อยืนยันออเดอร์ #${completedOrder.orderId}...`
+      );
+    });
   };
 
   const handleCopyOnly = async () => {
@@ -783,6 +844,56 @@ export function CartDrawer({
                 </div>
               )}
 
+              {/* Final Step: Copy Confirmation Message & Send to Admin in IG DM */}
+              <div className="rounded-2xl border-2 border-pink-300 bg-gradient-to-br from-pink-50/80 via-white to-amber-50/70 p-3.5 text-xs shadow-xs dark:border-pink-800/70 dark:from-pink-950/35 dark:via-[#1F1E1B] dark:to-amber-950/25">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                      📌 ขั้นตอนสุดท้าย: โปรดทักยืนยันกับแอดมินใน IG อีกครั้ง
+                    </p>
+                    <p className="mt-1 text-[11px] leading-relaxed text-stone-700 dark:text-stone-300">
+                      เพื่อให้แอดมินตรวจสอบยอดและส่งเลขพัสดุให้ทางแชทได้ทันที
+                      โปรดกดปุ่มด้านล่างเพื่อก๊อปข้อความนี้แล้วส่งเข้าแชท{" "}
+                      <strong>@{igUsername}</strong> อีกครั้งนะครับ ขอบคุณที่อุดหนุนครับ 🙏
+                    </p>
+                  </div>
+                </div>
+
+                <div className="mt-2.5 rounded-xl border border-stone-200 bg-white/95 p-2.5 dark:border-[#34312D] dark:bg-[#171614]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold text-stone-500 dark:text-stone-400">
+                      ข้อความยืนยันออเดอร์ (ก๊อปส่งในแชท IG)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleCopyConfirmOnly}
+                      className="inline-flex items-center gap-1 text-[11px] font-extrabold text-pink-700 hover:underline dark:text-pink-400"
+                    >
+                      {copiedConfirm ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-emerald-600" />
+                          <span className="text-emerald-600 dark:text-emerald-400">คัดลอกแล้ว</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5" />
+                          <span>ก๊อปข้อความ</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <pre className="mt-1.5 max-h-36 overflow-y-auto whitespace-pre-wrap break-words font-sans text-[11px] leading-relaxed text-stone-700 dark:text-stone-300">
+                    {buildCustomerConfirmIgMessage(completedOrder)}
+                  </pre>
+                </div>
+
+                {completedOrder.igDmSent && (
+                  <p className="mt-2 rounded-xl bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
+                    ✅ ระบบส่งสรุปยอดเข้าแชท IG @{igUsername} ให้อัตโนมัติด้วยแล้ว (หรือกดทักยืนยันซ้ำได้เลย)
+                  </p>
+                )}
+              </div>
+
               {/* Verified Slip Details */}
               <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 text-xs dark:border-[#2B2926] dark:bg-[#1F1E1B]">
                 <p className="font-extrabold text-[#181715] dark:text-[#F5F2EB]">
@@ -811,7 +922,7 @@ export function CartDrawer({
                   )}
                   {completedOrder.igBotPostedCodes.length > 0 && (
                     <p className="text-amber-700 dark:text-amber-300">
-                      🤖 บอทเม้นต์ติดจองบน IG แล้ว ({completedOrder.igBotPostedCodes.join(", ")})
+                      🤖 เม้นต์ติดจองบนโพสต์ IG แล้ว ({completedOrder.igBotPostedCodes.join(", ")})
                     </p>
                   )}
                 </div>
@@ -837,22 +948,6 @@ export function CartDrawer({
                     {completedOrder.items.map((i) => i.code).join(", ")}
                   </p>
                 </div>
-
-                {completedOrder.igDmSent ? (
-                  <p className="mt-2 rounded-xl bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
-                    ✅ ส่งสรุปยอดเข้าแชท IG @{igUsername} ให้คุณเรียบร้อยแล้วครับ
-                  </p>
-                ) : completedOrder.igReceiptUrl ? (
-                  <a
-                    href={completedOrder.igReceiptUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mt-2.5 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3 py-2 text-xs font-extrabold text-white shadow-xs transition hover:brightness-105"
-                  >
-                    <MessageCircle className="h-3.5 w-3.5" />
-                    <span>รับสรุปยอดเข้าแชท IG ของฉัน</span>
-                  </a>
-                ) : null}
               </div>
 
               {/* Ordered Items */}
@@ -882,9 +977,21 @@ export function CartDrawer({
               <button
                 type="button"
                 onClick={onClose}
-                className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-[#181715] px-4 py-3 text-sm font-extrabold text-white transition hover:bg-stone-800 dark:bg-[#F3EFE8] dark:text-[#111110]"
+                className="inline-flex items-center justify-center rounded-2xl border border-[#D8D0C3] bg-[#FAF8F4] px-3.5 py-3 text-xs font-bold text-[#181715] transition hover:border-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
               >
-                <span>กลับไปเลือกดูสินค้าต่อ</span>
+                ปิด
+              </button>
+              <button
+                type="button"
+                onClick={handleCopyAndOpenConfirmIg}
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-4 py-3 text-xs font-extrabold text-white shadow-sm transition hover:brightness-105 sm:text-sm"
+              >
+                <MessageCircle className="h-4 w-4 shrink-0" />
+                <span>
+                  {copiedConfirm
+                    ? "คัดลอกแล้ว · เปิดแชท IG..."
+                    : "ก๊อปข้อความ & ทักยืนยันแอดมิน IG"}
+                </span>
               </button>
             </div>
           </>

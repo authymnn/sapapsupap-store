@@ -264,7 +264,7 @@ export async function POST(req: Request) {
             lockableItems.map((it) => ({ id: it.id, code: it.code })),
             lockTargetStatus,
             order.orderId,
-            `🤖 ติดจองผ่านเว็บ (#${order.orderId}) · รอแอดมินยืนยัน`
+            `🤖 ติดจองแล้ว (#${order.orderId}) · รอแอดมินเช็กยอด`
           )
         : Promise.resolve(),
       upsertCustomerProfile({
