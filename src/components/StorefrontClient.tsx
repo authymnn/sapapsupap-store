@@ -8,6 +8,7 @@ import {
   Instagram,
   MapPin,
   MessageCircle,
+  Plus,
   RotateCcw,
   Search,
   Shirt,
@@ -32,10 +33,12 @@ import {
 import type { StorefrontBootstrapStats } from "@/lib/catalog-projection";
 import { getThumbUrl } from "@/lib/image-url";
 import type { ProductGroup, ProductRecord, StockStatus, StoreConfig } from "@/lib/types";
+import { CartDrawer } from "./CartDrawer";
 import { Navbar } from "./Navbar";
 import { ProductModal } from "./ProductModal";
 
 const PAGE_STEP = 21; // 7 complete 3-col rows on mobile (~20 posts per load!)
+const CART_STORAGE_KEY = "sapap_cart_v1";
 
 interface StorefrontClientProps {
   initialProducts: ProductRecord[];
@@ -52,6 +55,8 @@ export function StorefrontClient({
   const [config, setConfig] = useState<StoreConfig>(initialConfig);
   const [toast, setToast] = useState<string | null>(null);
   const [selectedProduct, setSelectedProduct] = useState<ProductRecord | null>(null);
+  const [cartItems, setCartItems] = useState<ProductRecord[]>([]);
+  const [cartOpen, setCartOpen] = useState(false);
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
   const [fullCatalogLoaded, setFullCatalogLoaded] = useState(
@@ -77,6 +82,105 @@ export function StorefrontClient({
     setToast(message);
     setTimeout(() => setToast(null), 3200);
   }, []);
+
+  // Restore saved cart from localStorage on client mount
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(CART_STORAGE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const valid = parsed.filter(
+          (item): item is ProductRecord =>
+            Boolean(item && typeof item.id === "string" && typeof item.igPermalink === "string")
+        );
+        if (valid.length > 0) setCartItems(valid);
+      }
+    } catch {
+      // ignore corrupted storage
+    }
+  }, []);
+
+  // Persist cart changes to localStorage
+  useEffect(() => {
+    try {
+      if (cartItems.length === 0) {
+        localStorage.removeItem(CART_STORAGE_KEY);
+      } else {
+        localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cartItems));
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [cartItems]);
+
+  // Keep cart items synced with live catalog (refresh image URLs and drop newly-SOLD items)
+  useEffect(() => {
+    if (products.length === 0) return;
+    setCartItems((prev) => {
+      if (prev.length === 0) return prev;
+      const byId = new Map(products.map((p) => [p.id, p]));
+      let changed = false;
+      const next: ProductRecord[] = [];
+      for (const item of prev) {
+        const fresh = byId.get(item.id);
+        if (fresh) {
+          if (fresh.status === "sold") {
+            changed = true;
+            continue;
+          }
+          if (fresh.imageUrl !== item.imageUrl || fresh.price !== item.price) {
+            changed = true;
+            next.push(fresh);
+            continue;
+          }
+        }
+        next.push(item);
+      }
+      return changed ? next : prev;
+    });
+  }, [products]);
+
+  const cartIdSet = useMemo(() => new Set(cartItems.map((i) => i.id)), [cartItems]);
+
+  const cartSubtotal = useMemo(
+    () => cartItems.reduce((sum, item) => sum + (item.price ?? 0), 0),
+    [cartItems]
+  );
+
+  const toggleCartItem = useCallback(
+    (product: ProductRecord) => {
+      if (product.status === "sold") {
+        showToast(`[${product.code}] ขายแล้ว ไม่สามารถเพิ่มลงตะกร้าได้`);
+        return;
+      }
+      setCartItems((prev) => {
+        const exists = prev.some((i) => i.id === product.id);
+        if (exists) {
+          showToast(`นำ [${product.code}] ออกจากตะกร้าแล้ว`);
+          return prev.filter((i) => i.id !== product.id);
+        }
+        const next = [...prev, product];
+        showToast(`เพิ่ม [${product.code}] ลงตะกร้าแล้ว (รวม ${next.length} ชิ้น)`);
+        return next;
+      });
+    },
+    [showToast]
+  );
+
+  const removeCartItem = useCallback((productId: string) => {
+    setCartItems((prev) => {
+      const next = prev.filter((i) => i.id !== productId);
+      if (next.length === 0) setCartOpen(false);
+      return next;
+    });
+  }, []);
+
+  const clearCart = useCallback(() => {
+    setCartItems([]);
+    setCartOpen(false);
+    showToast("ล้างตะกร้าเรียบร้อยแล้ว");
+  }, [showToast]);
 
   const ensureFullCatalogLoaded = useCallback(async () => {
     if (fullCatalogLoaded || catalogFetchStartedRef.current) return;
@@ -327,7 +431,11 @@ export function StorefrontClient({
       <Navbar igUsername={config.igUsername} lastSyncAt={config.lastSyncAt} />
 
       {toast && (
-        <div className="fixed right-3 bottom-5 left-3 z-50 mx-auto flex max-w-md items-center gap-2.5 rounded-2xl bg-[#181715] px-4 py-3 text-xs font-medium text-white shadow-xl sm:right-5 sm:left-auto sm:text-sm dark:bg-[#F3EFE8] dark:text-[#111110]">
+        <div
+          className={`fixed right-3 left-3 z-50 mx-auto flex max-w-md items-center gap-2.5 rounded-2xl bg-[#181715] px-4 py-3 text-xs font-medium text-white shadow-xl sm:right-5 sm:left-auto sm:text-sm dark:bg-[#F3EFE8] dark:text-[#111110] ${
+            cartItems.length > 0 ? "bottom-20" : "bottom-5"
+          }`}
+        >
           <Check className="h-4 w-4 shrink-0 text-emerald-400 dark:text-emerald-600" />
           <span>{toast}</span>
         </div>
@@ -937,12 +1045,17 @@ export function StorefrontClient({
                   const photoCount = product.images?.length ?? 1;
                   const compactSize = product.shortSize || product.size;
                   const thumbSrc = getThumbUrl(product.imageUrl, 360);
+                  const isInCart = cartIdSet.has(product.id);
 
                   return (
                     <article
                       key={product.id}
                       onClick={() => setSelectedProduct(product)}
-                      className="group relative flex cursor-pointer flex-col overflow-hidden rounded-md bg-white transition-all [content-visibility:auto] [contain-intrinsic-size:200px_280px] sm:rounded-2xl sm:border sm:border-[#E6E0D5] sm:shadow-2xs sm:hover:-translate-y-0.5 sm:hover:shadow-md dark:bg-[#1A1917] sm:dark:border-[#2B2926]"
+                      className={`group relative flex cursor-pointer flex-col overflow-hidden rounded-md bg-white transition-all [content-visibility:auto] [contain-intrinsic-size:200px_280px] sm:rounded-2xl sm:border sm:shadow-2xs sm:hover:-translate-y-0.5 sm:hover:shadow-md dark:bg-[#1A1917] ${
+                        isInCart
+                          ? "ring-2 ring-emerald-500 sm:border-emerald-500"
+                          : "sm:border-[#E6E0D5] sm:dark:border-[#2B2926]"
+                      }`}
                     >
                       {/* 3:4 Portrait Photo (Edge-cached WebP ~22KB instead of 1MB raw IG JPEG!) */}
                       <div className="relative aspect-[3/4] overflow-hidden bg-[#D9D9D9] dark:bg-[#24221F]">
@@ -996,6 +1109,33 @@ export function StorefrontClient({
                               SOLD OUT
                             </span>
                           </div>
+                        )}
+
+                        {/* Mobile-Only Quick Add-to-Cart Mini Pill */}
+                        {!isSold && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleCartItem(product);
+                            }}
+                            aria-label={
+                              isInCart
+                                ? `นำ ${product.code} ออกจากตะกร้า`
+                                : `เพิ่ม ${product.code} ลงตะกร้า`
+                            }
+                            className={`absolute right-1.5 bottom-7 z-10 flex h-6 w-6 items-center justify-center rounded-full shadow-md transition active:scale-90 sm:hidden ${
+                              isInCart
+                                ? "bg-emerald-500 text-white"
+                                : "bg-[#181715]/80 text-white backdrop-blur-xs"
+                            }`}
+                          >
+                            {isInCart ? (
+                              <Check className="h-3.5 w-3.5" />
+                            ) : (
+                              <Plus className="h-3.5 w-3.5" />
+                            )}
+                          </button>
                         )}
 
                         {/* Mobile-Only IG-Style Bottom Price & Real Measurement Overlay */}
@@ -1089,14 +1229,36 @@ export function StorefrontClient({
                               <span>ดูโพสต์</span>
                             </a>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={(e) => handleDirectIgOrder(e, product)}
-                              className="inline-flex items-center gap-1 rounded-xl bg-[#181715] px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-gradient-to-r hover:from-[#833AB4] hover:via-[#E1306C] hover:to-[#F77737] dark:bg-[#F3EFE8] dark:text-[#111110] dark:hover:text-white"
-                            >
-                              <MessageCircle className="h-3 w-3" />
-                              <span>สั่ง IG</span>
-                            </button>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleCartItem(product);
+                                }}
+                                title={isInCart ? "นำออกจากตะกร้า" : "ใส่ตะกร้า"}
+                                className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1.5 text-[11px] font-bold transition ${
+                                  isInCart
+                                    ? "border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700"
+                                    : "border-[#D8D0C3] bg-[#FAF8F4] text-[#181715] hover:border-[#181715] dark:border-[#34312D] dark:bg-[#24221F] dark:text-stone-100"
+                                }`}
+                              >
+                                {isInCart ? (
+                                  <Check className="h-3 w-3" />
+                                ) : (
+                                  <Plus className="h-3 w-3" />
+                                )}
+                                <span>{isInCart ? "ในตะกร้า" : "ตะกร้า"}</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={(e) => handleDirectIgOrder(e, product)}
+                                className="inline-flex items-center gap-1 rounded-xl bg-[#181715] px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-gradient-to-r hover:from-[#833AB4] hover:via-[#E1306C] hover:to-[#F77737] dark:bg-[#F3EFE8] dark:text-[#111110] dark:hover:text-white"
+                              >
+                                <MessageCircle className="h-3 w-3" />
+                                <span>สั่ง IG</span>
+                              </button>
+                            </div>
                           )}
                         </div>
                       </div>
@@ -1150,9 +1312,45 @@ export function StorefrontClient({
         </div>
       </main>
 
+      {/* Floating Bottom-Right Cart Button — ONLY shown once the customer adds >= 1 item! */}
+      {cartItems.length > 0 && (
+        <button
+          type="button"
+          onClick={() => setCartOpen(true)}
+          aria-label={`เปิดตะกร้าสินค้า ${cartItems.length} ชิ้น`}
+          className="fixed right-4 bottom-5 z-40 flex items-center gap-2.5 rounded-full bg-[#181715] px-4 py-3 text-white shadow-2xl ring-2 ring-white/25 transition hover:scale-[1.03] active:scale-95 sm:right-6 sm:bottom-6 dark:bg-[#F3EFE8] dark:text-[#111110] dark:ring-black/20"
+        >
+          <span className="relative flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] text-white">
+            <ShoppingBag className="h-4 w-4" />
+            <span className="absolute -top-1.5 -right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-emerald-500 px-1 font-display text-[10px] font-extrabold text-white ring-2 ring-[#181715] dark:ring-[#F3EFE8]">
+              {cartItems.length}
+            </span>
+          </span>
+          <div className="pr-0.5 text-left leading-tight">
+            <p className="text-xs font-extrabold">ตะกร้า ({cartItems.length})</p>
+            <p className="font-display text-[10.5px] font-bold opacity-80">
+              {cartSubtotal > 0 ? `฿${cartSubtotal.toLocaleString()}` : "ก๊อปลิงก์สั่ง IG"}
+            </p>
+          </div>
+        </button>
+      )}
+
+      <CartDrawer
+        open={cartOpen}
+        items={cartItems}
+        igUsername={config.igUsername}
+        onClose={() => setCartOpen(false)}
+        onRemoveItem={removeCartItem}
+        onClearCart={clearCart}
+        onOpenProduct={(product) => setSelectedProduct(product)}
+        onNotify={showToast}
+      />
+
       <ProductModal
         product={selectedProduct}
         onClose={() => setSelectedProduct(null)}
+        inCart={selectedProduct ? cartIdSet.has(selectedProduct.id) : false}
+        onToggleCart={toggleCartItem}
         onLiveStatusDetected={(productId, liveStatus) => {
           setProducts((prev) =>
             prev.map((item) =>
@@ -1162,6 +1360,9 @@ export function StorefrontClient({
           setSelectedProduct((prev) =>
             prev && prev.id === productId ? { ...prev, status: liveStatus } : prev
           );
+          if (liveStatus === "sold") {
+            setCartItems((prev) => prev.filter((item) => item.id !== productId));
+          }
         }}
       />
     </div>
