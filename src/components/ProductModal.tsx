@@ -13,6 +13,7 @@ import {
   Instagram,
   Lock,
   MessageCircle,
+  Play,
   Plus,
   Ruler,
   Shirt,
@@ -22,7 +23,86 @@ import {
 } from "lucide-react";
 import { GROUP_LABELS, STATUS_LABELS, STATUS_SOURCE_LABELS } from "@/lib/constants";
 import { getThumbUrl } from "@/lib/image-url";
+import {
+  fetchIgMediaCached,
+  getCachedIgMedia,
+  type CachedMediaSlide,
+} from "@/lib/media-cache";
 import type { ProductRecord } from "@/lib/types";
+
+function SlideImage({
+  rawUrl,
+  width = 540,
+  instantPlaceholderUrl,
+  className = "",
+  eager = true,
+}: {
+  rawUrl: string;
+  width?: 360 | 540;
+  instantPlaceholderUrl?: string;
+  className?: string;
+  eager?: boolean;
+}) {
+  const thumbSrc = getThumbUrl(rawUrl, width);
+  const [src, setSrc] = useState(thumbSrc);
+  const [loaded, setLoaded] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setSrc(getThumbUrl(rawUrl, width));
+    setLoaded(false);
+    setFailed(false);
+  }, [rawUrl, width]);
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-[#DCD8D0] dark:bg-[#24221F]">
+      {/* Instant 0ms already-cached grid thumbnail layer underneath */}
+      {instantPlaceholderUrl && !loaded && (
+        <img
+          src={instantPlaceholderUrl}
+          alt=""
+          aria-hidden="true"
+          decoding="async"
+          draggable={false}
+          referrerPolicy="no-referrer"
+          className={`pointer-events-none absolute inset-0 h-full w-full select-none object-cover ${className}`}
+        />
+      )}
+
+      {/* Subtle shimmer while image downloads */}
+      {!loaded && !failed && !instantPlaceholderUrl && (
+        <div className="absolute inset-0 animate-pulse bg-gradient-to-br from-stone-200 via-stone-300/60 to-stone-200 dark:from-[#262420] dark:via-[#2F2C27] dark:to-[#262420]" />
+      )}
+
+      {!failed ? (
+        <img
+          src={src}
+          alt=""
+          loading={eager ? "eager" : "lazy"}
+          decoding="async"
+          draggable={false}
+          referrerPolicy="no-referrer"
+          onLoad={() => setLoaded(true)}
+          onError={() => {
+            if (src !== rawUrl) {
+              setSrc(rawUrl);
+            } else {
+              setFailed(true);
+            }
+          }}
+          className={`relative h-full w-full select-none object-cover transition-opacity duration-200 ${
+            loaded || instantPlaceholderUrl ? "opacity-100" : "opacity-0"
+          } ${className}`}
+        />
+      ) : (
+        <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 p-4 text-center text-stone-500 dark:text-stone-400">
+          <Images className="h-7 w-7 opacity-60" />
+          <span className="text-[11px] font-medium">แตะปุ่มด้านล่างเพื่อดูรูปบน IG</span>
+        </div>
+      )}
+    </div>
+  );
+}
 
 interface ProductModalProps {
   product: ProductRecord | null;
@@ -42,7 +122,8 @@ export function ProductModal({
   const [copied, setCopied] = useState(false);
   const [showRawCaption, setShowRawCaption] = useState(false);
   const [activeImageIdx, setActiveImageIdx] = useState(0);
-  const [fetchedGallery, setFetchedGallery] = useState<string[] | null>(null);
+  const [fetchedSlides, setFetchedSlides] = useState<CachedMediaSlide[] | null>(null);
+  const [playingVideoIdx, setPlayingVideoIdx] = useState<number | null>(null);
   const [fetchedCaption, setFetchedCaption] = useState<string | null>(null);
   const [loadingGallery, setLoadingGallery] = useState(false);
   const [liveStatusOverride, setLiveStatusOverride] = useState<
@@ -54,43 +135,59 @@ export function ProductModal({
 
   useEffect(() => {
     setActiveImageIdx(0);
+    setPlayingVideoIdx(null);
     setShowRawCaption(false);
     setCopied(false);
-    setFetchedGallery(null);
-    setFetchedCaption(null);
     setLiveStatusOverride(null);
     if (carouselRef.current) {
       carouselRef.current.scrollLeft = 0;
     }
 
-    if (!product?.igPostId || !/^\d+$/.test(product.igPostId)) return;
+    if (!product?.igPostId || !/^\d+$/.test(product.igPostId)) {
+      setFetchedSlides(null);
+      setFetchedCaption(null);
+      setLoadingGallery(false);
+      return;
+    }
+
+    // Check instant client prefetch cache first (0ms if prefetched on touch/hover!)
+    const immediate = getCachedIgMedia(product.igPostId);
+    if (immediate) {
+      setFetchedSlides(immediate.slides.length > 0 ? immediate.slides : null);
+      setFetchedCaption(immediate.caption);
+      if (immediate.liveStatus) {
+        setLiveStatusOverride(immediate.liveStatus);
+        if (immediate.liveStatus !== product.status && onLiveStatusRef.current) {
+          onLiveStatusRef.current(product.id, immediate.liveStatus);
+        }
+      }
+      setLoadingGallery(false);
+      return;
+    }
+
+    setFetchedSlides(null);
+    setFetchedCaption(null);
     const currentProductId = product.id;
     const initialStatus = product.status;
     let cancelled = false;
     setLoadingGallery(true);
 
-    fetch(`/api/ig-media/${encodeURIComponent(product.igPostId)}`)
-      .then((r) => (r.ok ? r.json() : null))
+    fetchIgMediaCached(product.igPostId)
       .then((data) => {
         if (cancelled || !data) return;
-        if (Array.isArray(data.images) && data.images.length > 0) {
-          setFetchedGallery(data.images);
+        if (data.slides.length > 0) {
+          setFetchedSlides(data.slides);
         }
-        if (typeof data.caption === "string" && data.caption.trim()) {
+        if (data.caption) {
           setFetchedCaption(data.caption);
         }
-        if (
-          data.liveStatus === "available" ||
-          data.liveStatus === "reserved" ||
-          data.liveStatus === "sold"
-        ) {
+        if (data.liveStatus) {
           setLiveStatusOverride(data.liveStatus);
           if (data.liveStatus !== initialStatus && onLiveStatusRef.current) {
             onLiveStatusRef.current(currentProductId, data.liveStatus);
           }
         }
       })
-      .catch(() => {})
       .finally(() => {
         if (!cancelled) setLoadingGallery(false);
       });
@@ -102,14 +199,15 @@ export function ProductModal({
 
   if (!product) return null;
 
-  const gallery =
-    fetchedGallery && fetchedGallery.length > 0
-      ? fetchedGallery
+  const slides: CachedMediaSlide[] =
+    fetchedSlides && fetchedSlides.length > 0
+      ? fetchedSlides
       : product.images && product.images.length > 0
-      ? product.images
-      : [product.imageUrl];
-  const hasMultiImages = gallery.length > 1;
+      ? product.images.map((u) => ({ type: "IMAGE" as const, url: u }))
+      : [{ type: "IMAGE" as const, url: product.imageUrl }];
+  const hasMultiImages = slides.length > 1;
   const effectiveStatus = liveStatusOverride ?? product.status;
+  const cachedGridThumb = getThumbUrl(product.imageUrl, 360);
 
   const statusMeta = STATUS_LABELS[effectiveStatus];
   const dmUrl = `https://ig.me/m/${product.igUsername}`;
@@ -134,8 +232,9 @@ export function ProductModal({
   };
 
   const scrollToSlide = (idx: number) => {
-    const clamped = Math.max(0, Math.min(gallery.length - 1, idx));
+    const clamped = Math.max(0, Math.min(slides.length - 1, idx));
     setActiveImageIdx(clamped);
+    setPlayingVideoIdx(null);
     const el = carouselRef.current;
     if (el && el.clientWidth > 0) {
       el.scrollTo({ left: clamped * el.clientWidth, behavior: "smooth" });
@@ -146,16 +245,17 @@ export function ProductModal({
     const el = carouselRef.current;
     if (!el || el.clientWidth <= 0) return;
     const nextIdx = Math.round(el.scrollLeft / el.clientWidth);
-    const clamped = Math.max(0, Math.min(gallery.length - 1, nextIdx));
+    const clamped = Math.max(0, Math.min(slides.length - 1, nextIdx));
     if (clamped !== activeImageIdx) {
       setActiveImageIdx(clamped);
+      setPlayingVideoIdx(null);
     }
   };
 
   const goPrev = () =>
-    scrollToSlide(activeImageIdx === 0 ? gallery.length - 1 : activeImageIdx - 1);
+    scrollToSlide(activeImageIdx === 0 ? slides.length - 1 : activeImageIdx - 1);
   const goNext = () =>
-    scrollToSlide(activeImageIdx === gallery.length - 1 ? 0 : activeImageIdx + 1);
+    scrollToSlide(activeImageIdx === slides.length - 1 ? 0 : activeImageIdx + 1);
 
   return (
     <div
@@ -182,7 +282,7 @@ export function ProductModal({
         </button>
 
         <div className="flex-1 overflow-y-auto md:contents">
-          {/* Left: Native Swipeable Photo Gallery (IG / Mobile Gallery style!) */}
+          {/* Left: Native Swipeable Photo + Video Gallery (IG / Mobile Gallery style!) */}
           <div className="relative flex flex-col bg-[#E5E3DE] md:col-span-6 md:justify-between dark:bg-[#22201D]">
             <div className="relative mx-auto w-full max-w-[440px] md:max-w-none md:flex-1">
               <div
@@ -191,30 +291,65 @@ export function ProductModal({
                 className="flex w-full snap-x snap-mandatory overflow-x-auto overscroll-x-contain no-scrollbar md:h-full"
                 style={{ WebkitOverflowScrolling: "touch" }}
               >
-                {gallery.map((imgUrl, idx) => (
-                  <div
-                    key={`${imgUrl}-${idx}`}
-                    className="w-full shrink-0 snap-center snap-always"
-                  >
-                    <img
-                      src={getThumbUrl(imgUrl, 720)}
-                      alt={`${product.title} รูปที่ ${idx + 1}`}
-                      loading={idx <= activeImageIdx + 1 ? "eager" : "lazy"}
-                      decoding="async"
-                      draggable={false}
-                      referrerPolicy="no-referrer"
-                      onError={(e) => {
-                        const img = e.currentTarget;
-                        if (img.dataset.fallbackDone) return;
-                        img.dataset.fallbackDone = "1";
-                        img.src = imgUrl;
-                      }}
-                      className={`aspect-[3/4] max-h-[52vh] w-full select-none object-cover md:h-full md:max-h-none ${
-                        effectiveStatus === "sold" ? "opacity-75 grayscale-[25%]" : ""
-                      }`}
-                    />
-                  </div>
-                ))}
+                {slides.map((slide, idx) => {
+                  const soldImgClass =
+                    effectiveStatus === "sold" ? "opacity-75 grayscale-[25%]" : "";
+                  const isVideo = slide.type === "VIDEO";
+                  const isPlaying = isVideo && playingVideoIdx === idx;
+                  const visualUrl = isVideo ? slide.posterUrl || "" : slide.url;
+
+                  return (
+                    <div
+                      key={`${slide.url}-${idx}`}
+                      aria-label={`${product.title} รูปที่ ${idx + 1}`}
+                      className="relative aspect-[3/4] max-h-[52vh] w-full shrink-0 snap-center snap-always md:h-full md:max-h-none"
+                    >
+                      {isPlaying ? (
+                        <video
+                          src={slide.url}
+                          poster={
+                            slide.posterUrl ? getThumbUrl(slide.posterUrl, 540) : undefined
+                          }
+                          playsInline
+                          autoPlay
+                          muted
+                          loop
+                          controls
+                          className="h-full w-full bg-black object-cover"
+                        />
+                      ) : (
+                        <>
+                          {visualUrl ? (
+                            <SlideImage
+                              rawUrl={visualUrl}
+                              width={540}
+                              instantPlaceholderUrl={idx === 0 ? cachedGridThumb : undefined}
+                              className={soldImgClass}
+                              eager={true}
+                            />
+                          ) : (
+                            <div className="flex h-full w-full items-center justify-center bg-stone-900 text-white">
+                              <Play className="h-10 w-10 opacity-75" />
+                            </div>
+                          )}
+
+                          {isVideo && (
+                            <button
+                              type="button"
+                              onClick={() => setPlayingVideoIdx(idx)}
+                              className="absolute inset-0 flex items-center justify-center bg-black/20 transition hover:bg-black/30"
+                            >
+                              <span className="inline-flex items-center gap-2 rounded-full bg-[#181715]/85 px-4 py-2.5 text-xs font-bold text-white shadow-xl ring-1 ring-white/25 backdrop-blur-xs">
+                                <Play className="h-4 w-4 fill-white" />
+                                <span>กดเล่นวีดีโอนายแบบ</span>
+                              </span>
+                            </button>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
 
               <div className="pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-1.5">
@@ -229,7 +364,7 @@ export function ProductModal({
                 </span>
                 {hasMultiImages ? (
                   <span className="rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-bold text-white">
-                    {activeImageIdx + 1}/{gallery.length}
+                    {activeImageIdx + 1}/{slides.length}
                   </span>
                 ) : loadingGallery ? (
                   <span className="rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-medium text-white">
@@ -259,7 +394,7 @@ export function ProductModal({
 
                   {/* IG-style Swipe Dot Indicators */}
                   <div className="pointer-events-none absolute right-0 bottom-14 left-0 flex items-center justify-center gap-1.5">
-                    {gallery.map((_, idx) => (
+                    {slides.map((_, idx) => (
                       <span
                         key={idx}
                         className={`h-1.5 rounded-full shadow-xs transition-all ${
@@ -304,33 +439,49 @@ export function ProductModal({
 
             {hasMultiImages && (
               <div className="flex items-center gap-2 overflow-x-auto bg-[#F0ECE4] px-3 py-2 no-scrollbar dark:bg-[#1D1B18]">
-                {gallery.map((imgUrl, idx) => (
-                  <button
-                    key={`${imgUrl}-${idx}`}
-                    type="button"
-                    onClick={() => scrollToSlide(idx)}
-                    className={`h-12 w-10 shrink-0 overflow-hidden rounded-lg border-2 transition ${
-                      idx === activeImageIdx
-                        ? "border-[#181715] opacity-100 dark:border-white"
-                        : "border-transparent opacity-60 hover:opacity-100"
-                    }`}
-                  >
-                    <img
-                      src={getThumbUrl(imgUrl, 360)}
-                      alt=""
-                      loading="lazy"
-                      decoding="async"
-                      referrerPolicy="no-referrer"
-                      onError={(e) => {
-                        const img = e.currentTarget;
-                        if (img.dataset.fallbackDone) return;
-                        img.dataset.fallbackDone = "1";
-                        img.src = imgUrl;
-                      }}
-                      className="h-full w-full object-cover"
-                    />
-                  </button>
-                ))}
+                {slides.map((slide, idx) => {
+                  const thumbRaw = slide.type === "VIDEO" ? slide.posterUrl : slide.url;
+                  // Reuse exact same w=540 URL as main slide so ZERO duplicate network requests!
+                  const thumbSrc = thumbRaw ? getThumbUrl(thumbRaw, 540) : null;
+                  return (
+                    <button
+                      key={`${slide.url}-${idx}`}
+                      type="button"
+                      onClick={() => scrollToSlide(idx)}
+                      className={`relative h-12 w-10 shrink-0 overflow-hidden rounded-lg border-2 bg-[#DCD8D0] transition dark:bg-[#2A2824] ${
+                        idx === activeImageIdx
+                          ? "border-[#181715] opacity-100 dark:border-white"
+                          : "border-transparent opacity-65 hover:opacity-100"
+                      }`}
+                    >
+                      {thumbSrc ? (
+                        <img
+                          src={thumbSrc}
+                          alt=""
+                          loading="eager"
+                          decoding="async"
+                          referrerPolicy="no-referrer"
+                          onError={(e) => {
+                            const img = e.currentTarget;
+                            if (img.dataset.fallbackDone || !thumbRaw) return;
+                            img.dataset.fallbackDone = "1";
+                            img.src = thumbRaw;
+                          }}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-full w-full items-center justify-center bg-stone-800 text-white">
+                          <Play className="h-3.5 w-3.5 fill-white" />
+                        </div>
+                      )}
+                      {slide.type === "VIDEO" && (
+                        <span className="absolute right-0.5 bottom-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-black/75 text-white">
+                          <Play className="h-2.5 w-2.5 fill-white" />
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
               </div>
             )}
           </div>

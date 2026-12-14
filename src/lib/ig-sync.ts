@@ -814,7 +814,7 @@ const getCachedLiveCatalog = unstable_cache(
     db.syncLogs = db.syncLogs.slice(0, 1);
     return db;
   },
-  ["sapapsupap-live-ig-multi-lot-v5"],
+  ["sapapsupap-live-ig-multi-lot-v6"],
   {
     revalidate: 1800,
     tags: ["ig-catalog"],

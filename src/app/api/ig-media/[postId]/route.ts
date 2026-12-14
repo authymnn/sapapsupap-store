@@ -19,6 +19,12 @@ interface GraphMediaDetail {
   children?: { data?: GraphChild[] };
 }
 
+export interface IgMediaSlide {
+  type: "IMAGE" | "VIDEO";
+  url: string;
+  posterUrl?: string;
+}
+
 export async function GET(
   _req: Request,
   context: { params: Promise<{ postId: string }> }
@@ -27,7 +33,7 @@ export async function GET(
   const token = process.env.IG_ACCESS_TOKEN?.trim();
 
   if (!token || !postId || !/^\d+$/.test(postId)) {
-    return NextResponse.json({ images: [], skipped: true });
+    return NextResponse.json({ images: [], slides: [], skipped: true });
   }
 
   try {
@@ -42,32 +48,56 @@ export async function GET(
 
     const res = await fetch(url, {
       next: { revalidate: 30 },
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(7000),
     });
     if (!res.ok) {
-      return NextResponse.json({ images: [], error: `IG status ${res.status}` });
+      return NextResponse.json({ images: [], slides: [], error: `IG status ${res.status}` });
     }
 
     const data = (await res.json()) as GraphMediaDetail;
-    const childImages = (data.children?.data ?? [])
-      .map((ch) =>
-        ch.media_type === "VIDEO"
-          ? ch.thumbnail_url || ch.media_url
-          : ch.media_url || ch.thumbnail_url
-      )
-      .filter((u): u is string => Boolean(u));
+    const rawChildren = data.children?.data ?? [];
 
-    const fallbackPrimary =
-      data.media_type === "VIDEO"
-        ? data.thumbnail_url || data.media_url
-        : data.media_url || data.thumbnail_url;
+    const slides: IgMediaSlide[] = [];
+    for (const ch of rawChildren) {
+      if (ch.media_type === "VIDEO") {
+        const videoUrl = ch.media_url;
+        const posterUrl = ch.thumbnail_url;
+        if (videoUrl || posterUrl) {
+          slides.push({
+            type: "VIDEO",
+            url: videoUrl || posterUrl!,
+            posterUrl: posterUrl || undefined,
+          });
+        }
+      } else {
+        const imgUrl = ch.media_url || ch.thumbnail_url;
+        if (imgUrl && !/\.mp4(\?|$)/i.test(imgUrl)) {
+          slides.push({ type: "IMAGE", url: imgUrl });
+        }
+      }
+    }
 
-    const images =
-      childImages.length > 0
-        ? childImages
-        : fallbackPrimary
-        ? [fallbackPrimary]
-        : [];
+    if (slides.length === 0) {
+      if (data.media_type === "VIDEO") {
+        if (data.media_url || data.thumbnail_url) {
+          slides.push({
+            type: "VIDEO",
+            url: data.media_url || data.thumbnail_url!,
+            posterUrl: data.thumbnail_url || undefined,
+          });
+        }
+      } else {
+        const fallbackImg = data.media_url || data.thumbnail_url;
+        if (fallbackImg && !/\.mp4(\?|$)/i.test(fallbackImg)) {
+          slides.push({ type: "IMAGE", url: fallbackImg });
+        }
+      }
+    }
+
+    // Backward-compatible image-only list (strictly never includes raw .mp4 URLs!)
+    const images = slides
+      .map((s) => (s.type === "VIDEO" ? s.posterUrl : s.url))
+      .filter((u): u is string => Boolean(u && !/\.mp4(\?|$)/i.test(u)));
 
     const liveStatus = data.caption
       ? detectStatusFromIg(data.caption, [], process.env.IG_USERNAME || "sapapsupap.store", {
@@ -79,6 +109,7 @@ export async function GET(
     return NextResponse.json(
       {
         images,
+        slides,
         caption: data.caption ?? null,
         liveStatus: liveStatus?.status ?? null,
         statusEvidence: liveStatus?.statusEvidence ?? null,
@@ -90,6 +121,6 @@ export async function GET(
       }
     );
   } catch {
-    return NextResponse.json({ images: [] });
+    return NextResponse.json({ images: [], slides: [] });
   }
 }

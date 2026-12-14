@@ -32,6 +32,7 @@ import {
 } from "@/lib/constants";
 import type { StorefrontBootstrapStats } from "@/lib/catalog-projection";
 import { getThumbUrl } from "@/lib/image-url";
+import { prefetchIgMedia } from "@/lib/media-cache";
 import type { ProductGroup, ProductRecord, StockStatus, StoreConfig } from "@/lib/types";
 import { CartDrawer } from "./CartDrawer";
 import { Navbar } from "./Navbar";
@@ -1050,6 +1051,9 @@ export function StorefrontClient({
                   return (
                     <article
                       key={product.id}
+                      aria-label={product.title}
+                      onPointerEnter={() => prefetchIgMedia(product.igPostId)}
+                      onTouchStart={() => prefetchIgMedia(product.igPostId)}
                       onClick={() => setSelectedProduct(product)}
                       className={`group relative flex cursor-pointer flex-col overflow-hidden rounded-md bg-white transition-all [content-visibility:auto] [contain-intrinsic-size:200px_280px] sm:rounded-2xl sm:border sm:shadow-2xs sm:hover:-translate-y-0.5 sm:hover:shadow-md dark:bg-[#1A1917] ${
                         isInCart
@@ -1057,11 +1061,11 @@ export function StorefrontClient({
                           : "sm:border-[#E6E0D5] sm:dark:border-[#2B2926]"
                       }`}
                     >
-                      {/* 3:4 Portrait Photo (Edge-cached WebP ~22KB instead of 1MB raw IG JPEG!) */}
+                      {/* 3:4 Portrait Photo (Edge-cached WebP ~11KB from Singapore Edge!) */}
                       <div className="relative aspect-[3/4] overflow-hidden bg-[#D9D9D9] dark:bg-[#24221F]">
                         <img
                           src={thumbSrc}
-                          alt={product.title}
+                          alt=""
                           loading={idx < 6 ? "eager" : "lazy"}
                           fetchPriority={idx < 6 ? "high" : "auto"}
                           decoding="async"
