@@ -19,6 +19,7 @@ export interface StorefrontBootstrapStats {
   availableLots: string[];
   availableCategories: string[];
   availableStyles: string[];
+  locksVersion: string;
 }
 
 /**
@@ -123,6 +124,12 @@ export function buildStorefrontBootstrap(
     .slice(0, initialLimit)
     .map(toLeanStorefrontProduct);
 
+  const locksVersion = visibleCatalog
+    .filter((p) => p.status !== "available")
+    .slice(0, 40)
+    .map((p) => `${p.code}:${p.status[0]}`)
+    .join(",");
+
   return {
     initialProducts,
     initialConfig: db.config,
@@ -139,6 +146,7 @@ export function buildStorefrontBootstrap(
       availableLots,
       availableCategories,
       availableStyles: Array.from(styleSet),
+      locksVersion,
     },
     totalVisibleCount: visibleCatalog.length,
   };

@@ -39,6 +39,15 @@ const RESERVED_PATTERNS = [
   /⏳/,
 ];
 
+const OWNER_CONFIRM_SOLD_PATTERNS = [
+  /^\s*ยืนยัน/i,
+  /ยืนยันแล้ว/,
+  /ยืนยันครับ|ยืนยันค่ะ/,
+  /ยืนยันยอด|ยืนยันสลิป|ยืนยันการโอน/,
+  /ได้รับยอดแล้ว|ยอดเข้าแล้ว|โอนแล้วครับ|โอนแล้วค่ะ/,
+  /คอนเฟิร์ม|^\s*confirm\b/i,
+];
+
 const AVAILABLE_OVERRIDE_PATTERNS = [
   /หลุดจอง/,
   /หลุดคิว/,
@@ -46,7 +55,13 @@ const AVAILABLE_OVERRIDE_PATTERNS = [
   /ว่างครับ|ว่างค่ะ/,
   /เปิดว่าง/,
   /ยกเลิกคิว/,
+  /ยกเลิกออเดอร์/,
 ];
+
+function isBotWebComment(text: string): boolean {
+  const trimmed = text.trim();
+  return /^🤖/u.test(trimmed) || trimmed.includes("[บอทเว็บ]");
+}
 
 const NON_PRODUCT_SIGNALS = [
   /จัดส่งให้แล้ว/,
@@ -106,28 +121,36 @@ export function detectStatusFromIg(
       .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
 
     for (const comment of ownerComments) {
-      if (AVAILABLE_OVERRIDE_PATTERNS.some((p) => p.test(comment.text))) {
-        return {
-          status: "available",
-          statusSource: "ig_owner_comment",
-          statusEvidence: `เม้นต์ @${comment.username}: "${comment.text}"`,
-        };
-      }
-      for (const pattern of SOLD_PATTERNS) {
-        if (pattern.test(comment.text)) {
+      const fromBot = isBotWebComment(comment.text);
+
+      // Human admin comments can unlock ("หลุดจอง") or confirm SOLD ("ยืนยัน" / "SOLD" / "ขายแล้ว")
+      if (!fromBot) {
+        if (AVAILABLE_OVERRIDE_PATTERNS.some((p) => p.test(comment.text))) {
           return {
-            status: "sold",
+            status: "available",
             statusSource: "ig_owner_comment",
-            statusEvidence: `เม้นต์ @${comment.username}: "${comment.text}"`,
+            statusEvidence: `เม้นต์แอดมิน @${comment.username}: "${comment.text}"`,
           };
         }
+        for (const pattern of [...SOLD_PATTERNS, ...OWNER_CONFIRM_SOLD_PATTERNS]) {
+          if (pattern.test(comment.text)) {
+            return {
+              status: "sold",
+              statusSource: "ig_owner_comment",
+              statusEvidence: `เม้นต์แอดมิน @${comment.username}: "${comment.text}"`,
+            };
+          }
+        }
       }
+
       for (const pattern of RESERVED_PATTERNS) {
         if (pattern.test(comment.text)) {
           return {
             status: "reserved",
             statusSource: "ig_owner_comment",
-            statusEvidence: `เม้นต์ @${comment.username}: "${comment.text}"`,
+            statusEvidence: fromBot
+              ? `🤖 บอทเว็บ: "${comment.text}"`
+              : `เม้นต์ @${comment.username}: "${comment.text}"`,
           };
         }
       }

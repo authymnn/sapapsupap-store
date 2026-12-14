@@ -32,12 +32,15 @@ function formatPhoneDisplay(phone: string): string {
 }
 
 export function buildTelegramOrderHtml(order: WebOrderRecord): string {
-  const isBankApi = order.slip?.verificationTier === "bank_api";
-  const verifyBadge = isBankApi
-    ? `✅ <b>ตรวจสลิปผ่านธนาคารแล้ว (${escapeHtml(
-        order.slip?.bankApiProvider?.toUpperCase() || "BANK API"
-      )})</b> — ยอดตรง ฿${order.grandTotal.toLocaleString()} + บัญชีตรง + ไม่ซ้ำ`
-    : `🟡 <b>ตรวจ Mini-QR สลิปธนาคารผ่าน + ไม่ซ้ำ</b>\n⚠️ <i>เช็กยอดเข้าแอปถุงเงิน ฿${order.grandTotal.toLocaleString()} เทียบกับรูปสลิปด้านบนด้วยนะครับ</i>`;
+  const tier = order.slip?.verificationTier;
+  const verifyBadge =
+    tier === "bank_api"
+      ? `✅ <b>ตรวจสลิปผ่านระบบธนาคารแล้ว (${escapeHtml(
+          order.slip?.bankApiProvider?.toUpperCase() || "BANK API"
+        )})</b> — ยอดตรง ฿${order.grandTotal.toLocaleString()} + ไม่ซ้ำ`
+      : tier === "ai_vision"
+      ? `🤖 <b>AI ตรวจสลิปผ่านแล้ว (ยอดตรง + เวลาตรง + บัญชีตรง + QR ไม่ซ้ำ)</b>\n⚠️ <i>รอแอดมินเช็กยอดเข้าแอปถุงเงิน ฿${order.grandTotal.toLocaleString()} เพื่อยืนยันครับ</i>`
+      : `🟡 <b>ตรวจ Mini-QR สลิปธนาคารผ่าน + ไม่ซ้ำ</b>\n⚠️ <i>เช็กยอดเข้าแอปถุงเงิน ฿${order.grandTotal.toLocaleString()} เทียบกับรูปสลิปด้านบนด้วยนะครับ</i>`;
 
   const itemLines = order.items
     .map((it, idx) => {
@@ -45,7 +48,7 @@ export function buildTelegramOrderHtml(order: WebOrderRecord): string {
       return [
         `<b>${idx + 1}. [${escapeHtml(it.code)}]</b> ${escapeHtml(it.title)}`,
         `   └ ${colorPart}${escapeHtml(it.size)} · <b>฿${it.price.toLocaleString()}</b>`,
-        `   └ <a href="${escapeHtml(it.igPermalink)}">เปิดโพสต์ IG</a>`,
+        `   └ <a href="${escapeHtml(it.igPermalink)}">เปิดโพสต์ IG (กดไปเม้นต์ ยืนยัน/SOLD)</a>`,
       ].join("\n");
     })
     .join("\n");
@@ -58,10 +61,33 @@ export function buildTelegramOrderHtml(order: WebOrderRecord): string {
   ];
 
   if (order.slip) {
+    if (order.slip.verifiedAmount != null) {
+      lines.push(`💵 ยอดที่ AI อ่านได้: <b>฿${order.slip.verifiedAmount.toLocaleString()}</b> (ตรงยอดออเดอร์)`);
+    }
+    if (order.slip.slipDate) {
+      lines.push(`⏱️ เวลาโอนบนสลิป: ${escapeHtml(order.slip.slipDate)}`);
+    }
+    if (order.slip.receiverName) {
+      lines.push(`🏪 บัญชีผู้รับบนสลิป: ${escapeHtml(order.slip.receiverName)}`);
+    }
+    if (order.slip.aiSenderName) {
+      lines.push(`👤 ชื่อผู้โอนบนสลิป: ${escapeHtml(order.slip.aiSenderName)}`);
+    }
     lines.push(
       `🏦 ธนาคารผู้โอน: ${escapeHtml(order.slip.sendingBankName)}`,
       `🔖 เลขอ้างอิงสลิป: <code>${escapeHtml(order.slip.transRef)}</code>`
     );
+
+    if (order.slip.igBotComments && order.slip.igBotComments.length > 0) {
+      const codes = order.slip.igBotComments.map((c) => `[${c.code}]`).join(", ");
+      lines.push(`🤖 บอทเม้นต์ <b>ติดจองแล้ว</b> บนโพสต์ IG: ${escapeHtml(codes)}`);
+    }
+    if (order.slip.igBotCommentErrors && order.slip.igBotCommentErrors.length > 0) {
+      const errs = order.slip.igBotCommentErrors
+        .map((e) => `${e.code}: ${e.error}`)
+        .join("; ");
+      lines.push(`⚠️ บอทเม้นต์ IG ไม่สำเร็จบางรายการ: ${escapeHtml(errs)}`);
+    }
   }
 
   lines.push(
@@ -89,7 +115,7 @@ export function buildTelegramOrderHtml(order: WebOrderRecord): string {
     `• ค่าส่งเหมาเอกชน: +฿${order.shippingFee.toLocaleString()}`,
     `• <b>ยอดรวมสุทธิ: ฿${order.grandTotal.toLocaleString()}</b>`,
     ``,
-    `🔒 <i>ระบบล็อกสินค้าบนหน้าเว็บให้แล้ว · จัดการออเดอร์ที่ https://sapapsupap-store.vercel.app/admin</i>`
+    `💡 <i>เมื่อเช็กยอดในถุงเงินตรงแล้ว เม้นต์คำว่า <b>ยืนยัน</b> หรือ <b>SOLD</b> ใต้โพสต์ IG (หรือกดยืนยันใน https://sapapsupap-store.vercel.app/admin ) เว็บจะอัปเดตเป็น <b>ขายแล้ว (SOLD)</b> อัตโนมัติครับ</i>`
   );
 
   return lines.join("\n");
@@ -123,6 +149,9 @@ export async function sendOrderToTelegram(
 
       const photoCaption = [
         `🧾 สลิปออเดอร์ #${order.orderId} · ยอด ฿${order.grandTotal.toLocaleString()}`,
+        order.slip?.verificationTier === "ai_vision"
+          ? `🤖 AI ตรวจแล้ว: ยอดตรง ฿${(order.slip.verifiedAmount ?? order.grandTotal).toLocaleString()} · เวลา ${order.slip.slipDate || "-"}`
+          : "",
         `👤 ${order.customer.name} (${formatPhoneDisplay(order.customer.phone)})`,
         order.slip
           ? `🏦 ${order.slip.sendingBankName} · Ref: ${order.slip.transRef}`
@@ -196,7 +225,7 @@ export async function sendTelegramTestMessage(): Promise<{ ok: boolean; error?: 
         parse_mode: "HTML",
         text:
           `✅ <b>ทดสอบเชื่อมต่อบอทออเดอร์ สภาพสุภาพ.สโตร์ สำเร็จ!</b>\n` +
-          `เมื่อลูกค้าโอนผ่าน QR หน้าเว็บและแนบสลิป ระบบจะส่งรูปสลิป + รายการสินค้า + ที่อยู่จัดส่งเข้ามาที่กลุ่มนี้ทันทีครับ`,
+          `เมื่อลูกค้าโอนผ่าน QR หน้าเว็บและ AI ตรวจสลิปผ่าน ระบบจะเม้นต์ 🤖 ติดจองบนโพสต์ IG และส่งรูปสลิป + รายการสินค้า + ที่อยู่จัดส่งเข้ามาที่กลุ่มนี้ทันทีครับ`,
       }),
       signal: AbortSignal.timeout(10000),
     });

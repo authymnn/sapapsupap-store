@@ -12,6 +12,8 @@ export async function GET() {
     .sort((a, b) => new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime())
     .map(toLeanStorefrontProduct);
 
+  // Never serve long browser-cached JSON over fresh SSR web stock locks!
+  // Server-side unstable_cache already caches the IG feed for 30 min (~25ms response).
   return NextResponse.json(
     {
       config: db.config,
@@ -19,8 +21,7 @@ export async function GET() {
     },
     {
       headers: {
-        "Cache-Control":
-          "public, max-age=300, s-maxage=1800, stale-while-revalidate=7200",
+        "Cache-Control": "no-store, max-age=0",
       },
     }
   );

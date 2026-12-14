@@ -30,12 +30,18 @@ export interface WebOrderSlipInfo {
   transRef: string;
   sendingBankCode: string;
   sendingBankName: string;
-  verificationTier: "bank_api" | "local_mini_qr";
+  verificationTier: "bank_api" | "ai_vision" | "local_mini_qr";
   bankApiProvider?: "easyslip" | "slipok";
   verifiedAmount?: number | null;
   receiverName?: string | null;
   slipDate?: string | null;
   submittedAt: string;
+  aiProvider?: string;
+  aiModel?: string;
+  aiSenderName?: string | null;
+  aiSummaryTh?: string | null;
+  igBotComments?: Array<{ code: string; igPostId: string; commentId: string }>;
+  igBotCommentErrors?: Array<{ code: string; error: string }>;
 }
 
 export type WebOrderStatus =
@@ -180,6 +186,8 @@ export function getStorageBackendInfo(): {
   hasTelegram: boolean;
   hasBankSlipApi: boolean;
   bankSlipProvider: "easyslip" | "slipok" | null;
+  hasAiVision: boolean;
+  aiVisionProvider: string | null;
 } {
   const supa = getSupabaseConfig();
   const kind: StorageBackendKind = supa
@@ -200,6 +208,17 @@ export function getStorageBackendInfo(): {
   );
   const bankSlipProvider = hasEasySlip ? "easyslip" : hasSlipOk ? "slipok" : null;
 
+  const hasGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
+  const hasGateway = Boolean(
+    process.env.AI_GATEWAY_API_KEY?.trim() || process.env.VERCEL_OIDC_TOKEN?.trim()
+  );
+  const hasAiVision = hasGemini || hasGateway;
+  const aiVisionProvider = hasGemini
+    ? "Gemini 4 Vision"
+    : hasGateway
+    ? "Vercel AI Gateway (Gemini 3 Flash)"
+    : null;
+
   return {
     kind,
     label,
@@ -208,6 +227,8 @@ export function getStorageBackendInfo(): {
     ),
     hasBankSlipApi: Boolean(bankSlipProvider),
     bankSlipProvider,
+    hasAiVision,
+    aiVisionProvider,
   };
 }
 

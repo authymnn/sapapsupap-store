@@ -73,6 +73,26 @@ interface CreatedOrderState {
   };
 }
 
+interface SlipAiReport {
+  provider?: string;
+  model?: string | null;
+  checks?: {
+    isBankSlip: boolean;
+    amountMatch: boolean;
+    timeValid: boolean;
+    recipientMatch: boolean;
+    noTamperSignals: boolean;
+  };
+  amountBaht?: number | null;
+  expectedAmount?: number;
+  transferDateRaw?: string | null;
+  recipientName?: string | null;
+  senderName?: string | null;
+  summaryTh?: string | null;
+  sendingBankName?: string;
+  transRef?: string;
+}
+
 interface CompletedOrderState {
   orderId: string;
   grandTotal: number;
@@ -80,7 +100,10 @@ interface CompletedOrderState {
   customer: CreatedOrderState["customer"];
   sendingBankName?: string;
   transRef?: string;
-  verificationTier?: "bank_api" | "local_mini_qr";
+  verifiedAmount?: number | null;
+  slipDate?: string | null;
+  verificationTier?: "bank_api" | "ai_vision" | "local_mini_qr";
+  igBotPostedCodes: string[];
   telegramSent: boolean;
   conflictCodes: string[];
 }
@@ -168,13 +191,18 @@ export function CartDrawer({
   const [createdOrder, setCreatedOrder] = useState<CreatedOrderState | null>(null);
   const [useOriginalQr, setUseOriginalQr] = useState(false);
 
-  // Slip upload & verification state
+  // Slip upload & instant AI verification state
   const [slipFile, setSlipFile] = useState<File | null>(null);
   const [slipPreviewUrl, setSlipPreviewUrl] = useState<string | null>(null);
+  const [inspectingSlip, setInspectingSlip] = useState(false);
+  const [inspectToken, setInspectToken] = useState<string | null>(null);
+  const [slipAiReport, setSlipAiReport] = useState<SlipAiReport | null>(null);
+  const [slipPassed, setSlipPassed] = useState(false);
   const [submittingSlip, setSubmittingSlip] = useState(false);
   const [slipError, setSlipError] = useState<string | null>(null);
   const [completedOrder, setCompletedOrder] = useState<CompletedOrderState | null>(null);
   const slipInputRef = useRef<HTMLInputElement | null>(null);
+  const inspectSeqRef = useRef(0);
 
   const itemsSignature = useMemo(
     () => items.map((i) => `${i.id}:${i.price ?? ""}`).join("|"),
@@ -192,6 +220,10 @@ export function CartDrawer({
     setCreatedOrder(null);
     setUseOriginalQr(false);
     setSlipFile(null);
+    setInspectingSlip(false);
+    setInspectToken(null);
+    setSlipAiReport(null);
+    setSlipPassed(false);
     if (slipPreviewUrl) {
       URL.revokeObjectURL(slipPreviewUrl);
       setSlipPreviewUrl(null);
@@ -455,6 +487,10 @@ export function CartDrawer({
       });
       setUseOriginalQr(false);
       setSlipFile(null);
+      setInspectingSlip(false);
+      setInspectToken(null);
+      setSlipAiReport(null);
+      setSlipPassed(false);
       if (slipPreviewUrl) {
         URL.revokeObjectURL(slipPreviewUrl);
         setSlipPreviewUrl(null);
@@ -468,15 +504,63 @@ export function CartDrawer({
     }
   };
 
-  const handleSlipSelect = (file: File | null) => {
+  const handleSlipSelect = async (file: File | null) => {
+    const seq = ++inspectSeqRef.current;
     setSlipError(null);
+    setInspectToken(null);
+    setSlipAiReport(null);
+    setSlipPassed(false);
     if (slipPreviewUrl) {
       URL.revokeObjectURL(slipPreviewUrl);
       setSlipPreviewUrl(null);
     }
     setSlipFile(file);
-    if (file) {
-      setSlipPreviewUrl(URL.createObjectURL(file));
+    if (!file || !createdOrder) {
+      setInspectingSlip(false);
+      return;
+    }
+
+    setSlipPreviewUrl(URL.createObjectURL(file));
+    setInspectingSlip(true);
+
+    try {
+      const fd = new FormData();
+      fd.append("orderId", createdOrder.orderId);
+      fd.append("slip", file);
+
+      const res = await fetch("/api/web-checkout/inspect-slip", {
+        method: "POST",
+        body: fd,
+      });
+      const data = await res.json().catch(() => null);
+      if (seq !== inspectSeqRef.current) return; // stale upload
+
+      if (data?.aiReport) {
+        setSlipAiReport(data.aiReport);
+      }
+
+      if (!res.ok || !data?.ok || !data?.inspectToken) {
+        setSlipPassed(false);
+        setInspectToken(null);
+        setSlipError(
+          data?.error ||
+            "AI ตรวจสอบสลิปไม่ผ่าน (ยอดหรือเวลาไม่ตรง) กรุณาแนบสลิปใหม่ครับ"
+        );
+        return;
+      }
+
+      setInspectToken(String(data.inspectToken));
+      setSlipPassed(true);
+      setSlipError(null);
+    } catch {
+      if (seq !== inspectSeqRef.current) return;
+      setSlipPassed(false);
+      setInspectToken(null);
+      setSlipError("เชื่อมต่อระบบ AI ตรวจสลิปไม่สำเร็จ กรุณาลองเลือกรูปสลิปใหม่อีกครั้งครับ");
+    } finally {
+      if (seq === inspectSeqRef.current) {
+        setInspectingSlip(false);
+      }
     }
   };
 
@@ -500,6 +584,10 @@ export function CartDrawer({
       setSlipError("กรุณาแนบรูปสลิปการโอนเงินก่อนกดยืนยันครับ");
       return;
     }
+    if (!slipPassed || !inspectToken) {
+      setSlipError("สลิปยังไม่ผ่านการตรวจจาก AI กรุณาแนบสลิปที่มียอดและเวลาถูกต้องก่อนครับ");
+      return;
+    }
 
     setSlipError(null);
     setSubmittingSlip(true);
@@ -507,6 +595,7 @@ export function CartDrawer({
       const fd = new FormData();
       fd.append("orderId", createdOrder.orderId);
       fd.append("slip", slipFile);
+      fd.append("inspectToken", inspectToken);
 
       const res = await fetch("/api/web-checkout/submit-slip", {
         method: "POST",
@@ -533,7 +622,10 @@ export function CartDrawer({
         customer: createdOrder.customer,
         sendingBankName: data.order?.slip?.sendingBankName,
         transRef: data.order?.slip?.transRef,
+        verifiedAmount: data.order?.slip?.verifiedAmount ?? null,
+        slipDate: data.order?.slip?.slipDate ?? null,
         verificationTier: data.order?.slip?.verificationTier,
+        igBotPostedCodes: Array.isArray(data.igBotPostedCodes) ? data.igBotPostedCodes : [],
         telegramSent: Boolean(data.telegramSent),
         conflictCodes: Array.isArray(data.conflictCodes) ? data.conflictCodes : [],
       });
@@ -672,7 +764,7 @@ export function CartDrawer({
               {/* Verified Slip Details */}
               <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 text-xs dark:border-[#2B2926] dark:bg-[#1F1E1B]">
                 <p className="font-extrabold text-[#181715] dark:text-[#F5F2EB]">
-                  ข้อมูลการตรวจสอบสลิป
+                  ผลการตรวจสอบสลิป & สถานะจอง
                 </p>
                 <div className="mt-2 space-y-1 text-stone-600 dark:text-stone-300">
                   <p>
@@ -680,15 +772,24 @@ export function CartDrawer({
                     <strong className="text-emerald-700 dark:text-emerald-400">
                       {completedOrder.verificationTier === "bank_api"
                         ? "ตรวจสลิปตรงยอดผ่านระบบธนาคารแล้ว"
-                        : "ตรวจ Mini-QR ธนาคารผ่าน + ส่งสลิปให้แอดมินแล้ว"}
+                        : "AI ตรวจสลิปตรงยอดและเวลาผ่านแล้ว · รอแอดมินยืนยัน"}
                     </strong>
                   </p>
+                  {completedOrder.verifiedAmount != null && (
+                    <p>ยอดที่ AI ตรวจได้: ฿{completedOrder.verifiedAmount.toLocaleString()}</p>
+                  )}
+                  {completedOrder.slipDate && <p>เวลาโอนบนสลิป: {completedOrder.slipDate}</p>}
                   {completedOrder.sendingBankName && (
                     <p>ธนาคารผู้โอน: {completedOrder.sendingBankName}</p>
                   )}
                   {completedOrder.transRef && (
                     <p className="break-all">
                       เลขอ้างอิง: <code className="font-mono text-[11px]">{completedOrder.transRef}</code>
+                    </p>
+                  )}
+                  {completedOrder.igBotPostedCodes.length > 0 && (
+                    <p className="text-amber-700 dark:text-amber-300">
+                      🤖 บอทเม้นต์ติดจองบน IG แล้ว ({completedOrder.igBotPostedCodes.join(", ")})
                     </p>
                   )}
                 </div>
@@ -793,15 +894,15 @@ export function CartDrawer({
                 </div>
               </div>
 
-              {/* Slip Upload Section */}
+              {/* Slip Upload Section with Instant AI Verification */}
               <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 dark:border-[#2B2926] dark:bg-[#1F1E1B]">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <p className="text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
-                      แนบสลิปการโอนเงิน (บังคับ)
+                      แนบสลิปการโอนเงิน (AI ตรวจยอดและเวลาทันที)
                     </p>
                     <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                      ใช้รูปสลิปเต็มใบจากแอปธนาคารที่มี QR มุมล่าง เพื่อตรวจอัตโนมัติ
+                      ใช้รูปสลิปเต็มใบจากแอปธนาคารที่มี QR มุมล่าง — ถ้ายอด/เวลาไม่ตรงระบบจะแจ้งทันที
                     </p>
                   </div>
                 </div>
@@ -810,7 +911,11 @@ export function CartDrawer({
                   ref={slipInputRef}
                   type="file"
                   accept="image/*"
-                  onChange={(e) => handleSlipSelect(e.target.files?.[0] ?? null)}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] ?? null;
+                    e.target.value = "";
+                    void handleSlipSelect(f);
+                  }}
                   className="hidden"
                 />
 
@@ -825,30 +930,108 @@ export function CartDrawer({
                       กดเพื่อเลือกรูปสลิปโอนเงิน
                     </span>
                     <span className="text-[11px] text-stone-500 dark:text-stone-400">
-                      รองรับสลิปทุกธนาคารไทย (K PLUS, SCB, กรุงไทย, กรุงเทพ, ttb, กรุงศรี, ออมสิน)
+                      AI จะอ่านยอด ฿{createdOrder.grandTotal.toLocaleString()}, เวลาโอน, ชื่อร้าน และ Mini-QR อัตโนมัติ
                     </span>
                   </button>
                 ) : (
-                  <div className="mt-2.5 flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50/50 p-2.5 dark:border-emerald-800/60 dark:bg-emerald-950/30">
-                    <img
-                      src={slipPreviewUrl}
-                      alt="ตัวอย่างสลิปที่แนบ"
-                      className="h-20 w-16 shrink-0 rounded-xl border border-stone-200 object-cover dark:border-stone-700"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-xs font-bold text-emerald-900 dark:text-emerald-200">
-                        {slipFile?.name || "รูปสลิปที่เลือก"}
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-emerald-700 dark:text-emerald-400">
-                        พร้อมตรวจสอบ QR สลิปแล้ว กดปุ่มยืนยันด้านล่างได้เลย
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => slipInputRef.current?.click()}
-                        className="mt-1.5 text-[11px] font-bold text-[#181715] underline dark:text-stone-200"
-                      >
-                        เปลี่ยนรูปสลิป
-                      </button>
+                  <div
+                    className={`mt-2.5 rounded-2xl border p-2.5 ${
+                      inspectingSlip
+                        ? "border-sky-200 bg-sky-50/60 dark:border-sky-800/60 dark:bg-sky-950/30"
+                        : slipPassed
+                        ? "border-emerald-300 bg-emerald-50/60 dark:border-emerald-800/70 dark:bg-emerald-950/35"
+                        : "border-rose-300 bg-rose-50/60 dark:border-rose-800/70 dark:bg-rose-950/35"
+                    }`}
+                  >
+                    <div className="flex items-center gap-3">
+                      <img
+                        src={slipPreviewUrl}
+                        alt="ตัวอย่างสลิปที่แนบ"
+                        className="h-20 w-16 shrink-0 rounded-xl border border-stone-200 object-cover dark:border-stone-700"
+                      />
+                      <div className="min-w-0 flex-1">
+                        {inspectingSlip ? (
+                          <>
+                            <p className="flex items-center gap-1.5 text-xs font-extrabold text-sky-900 dark:text-sky-200">
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              <span>AI กำลังตรวจสอบสลิป...</span>
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-sky-700 dark:text-sky-300">
+                              กำลังเช็กยอด ฿{createdOrder.grandTotal.toLocaleString()}, เวลาโอน, ชื่อบัญชี และ Mini-QR
+                            </p>
+                          </>
+                        ) : slipPassed ? (
+                          <>
+                            <p className="flex items-center gap-1 text-xs font-extrabold text-emerald-800 dark:text-emerald-200">
+                              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                              <span>AI ตรวจสลิปผ่านครบทุกข้อ!</span>
+                            </p>
+                            <div className="mt-1 space-y-0.5 text-[11px] text-emerald-900 dark:text-emerald-300">
+                              {slipAiReport?.amountBaht != null && (
+                                <p>
+                                  ✅ ยอดโอนตรง:{" "}
+                                  <strong>฿{slipAiReport.amountBaht.toLocaleString()}</strong>
+                                </p>
+                              )}
+                              {slipAiReport?.transferDateRaw && (
+                                <p>✅ เวลาโอน: {slipAiReport.transferDateRaw}</p>
+                              )}
+                              {slipAiReport?.recipientName && (
+                                <p className="truncate">
+                                  ✅ ผู้รับ: {slipAiReport.recipientName}
+                                </p>
+                              )}
+                              {slipAiReport?.sendingBankName && (
+                                <p className="truncate text-[10.5px] opacity-80">
+                                  🏦 {slipAiReport.sendingBankName}
+                                </p>
+                              )}
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <p className="flex items-center gap-1 text-xs font-extrabold text-rose-800 dark:text-rose-200">
+                              <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
+                              <span>AI เบรค! ตรวจสอบสลิปไม่ผ่าน</span>
+                            </p>
+                            {slipAiReport && (
+                              <div className="mt-1 space-y-0.5 text-[11px] text-rose-900 dark:text-rose-200">
+                                <p>
+                                  {slipAiReport.checks?.amountMatch ? "✅" : "❌"} ยอดบนสลิป:{" "}
+                                  <strong>
+                                    {slipAiReport.amountBaht != null
+                                      ? `฿${slipAiReport.amountBaht.toLocaleString()}`
+                                      : "อ่านไม่ชัด"}
+                                  </strong>{" "}
+                                  (ต้องโอน ฿{createdOrder.grandTotal.toLocaleString()})
+                                </p>
+                                {slipAiReport.transferDateRaw && (
+                                  <p>
+                                    {slipAiReport.checks?.timeValid ? "✅" : "❌"} เวลาโอน:{" "}
+                                    {slipAiReport.transferDateRaw}
+                                  </p>
+                                )}
+                                {slipAiReport.recipientName && (
+                                  <p className="truncate">
+                                    {slipAiReport.checks?.recipientMatch ? "✅" : "❌"} ผู้รับ:{" "}
+                                    {slipAiReport.recipientName}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                          </>
+                        )}
+
+                        {!inspectingSlip && (
+                          <button
+                            type="button"
+                            onClick={() => slipInputRef.current?.click()}
+                            className="mt-1.5 inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-[#181715] ring-1 ring-stone-300 transition hover:bg-stone-100 dark:bg-[#22201D] dark:text-stone-100 dark:ring-stone-600"
+                          >
+                            <span>{slipPassed ? "เปลี่ยนรูปสลิป" : "แนบสลิปใหม่"}</span>
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -873,19 +1056,34 @@ export function CartDrawer({
             <div className="flex shrink-0 items-center gap-2 border-t border-[#E6E0D5] bg-white px-4 py-3 dark:border-[#2B2926] dark:bg-[#171614]">
               <button
                 type="button"
-                disabled={submittingSlip || !slipFile}
+                disabled={submittingSlip || inspectingSlip || !slipFile || !slipPassed}
                 onClick={handleSubmitSlip}
-                className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-55"
+                className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {submittingSlip ? (
+                {inspectingSlip ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>กำลังตรวจสลิป & ส่งออเดอร์...</span>
+                    <span>AI กำลังตรวจสลิป...</span>
+                  </>
+                ) : submittingSlip ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>กำลังจองสินค้า & ส่งให้แอดมิน...</span>
+                  </>
+                ) : !slipFile ? (
+                  <>
+                    <ShieldCheck className="h-4 w-4" />
+                    <span>กรุณาแนบสลิปเพื่อให้ AI ตรวจก่อน</span>
+                  </>
+                ) : !slipPassed ? (
+                  <>
+                    <AlertCircle className="h-4 w-4" />
+                    <span>สลิปไม่ผ่าน · กรุณาแนบสลิปใหม่</span>
                   </>
                 ) : (
                   <>
                     <ShieldCheck className="h-4 w-4" />
-                    <span>ตรวจสอบสลิป & ยืนยันสั่งซื้อ</span>
+                    <span>ยืนยันสั่งซื้อ & ส่งให้แอดมินตรวจ</span>
                   </>
                 )}
               </button>

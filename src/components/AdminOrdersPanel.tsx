@@ -24,6 +24,8 @@ interface BackendStatus {
   hasTelegram: boolean;
   hasBankSlipApi: boolean;
   bankSlipProvider: "easyslip" | "slipok" | null;
+  hasAiVision?: boolean;
+  aiVisionProvider?: string | null;
 }
 
 const ORDER_STATUS_META: Record<
@@ -246,7 +248,7 @@ export function AdminOrdersPanel() {
             </span>
             <span
               className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 ${
-                backend.hasBankSlipApi
+                backend.hasBankSlipApi || backend.hasAiVision
                   ? "border-emerald-200 bg-emerald-50 text-emerald-800"
                   : "border-amber-200 bg-amber-50 text-amber-900"
               }`}
@@ -255,8 +257,10 @@ export function AdminOrdersPanel() {
               <span>
                 ตรวจสลิป:{" "}
                 {backend.hasBankSlipApi
-                  ? `เช็กยอดอัตโนมัติผ่าน ${backend.bankSlipProvider?.toUpperCase()}`
-                  : "ตรวจ Mini-QR ธนาคาร + กันสลิปซ้ำ + ส่งรูปให้แอดมินเช็กยอด"}
+                  ? `เช็กยอดผ่าน ${backend.bankSlipProvider?.toUpperCase()} + AI`
+                  : backend.hasAiVision
+                  ? `AI อ่านยอด+เวลา+ชื่อบัญชี (${backend.aiVisionProvider}) + Mini-QR กันซ้ำ`
+                  : "ตรวจ Mini-QR ธนาคาร + กันสลิปซ้ำ"}
               </span>
             </span>
           </div>

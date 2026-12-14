@@ -194,7 +194,10 @@ export function StorefrontClient({
     catalogFetchStartedRef.current = true;
     setLoadingFullCatalog(true);
     try {
-      const res = await fetch("/api/catalog");
+      const v = initialStats?.locksVersion
+        ? `?v=${encodeURIComponent(initialStats.locksVersion)}`
+        : "";
+      const res = await fetch(`/api/catalog${v}`, { cache: "no-store" });
       if (!res.ok) {
         catalogFetchStartedRef.current = false;
         return;

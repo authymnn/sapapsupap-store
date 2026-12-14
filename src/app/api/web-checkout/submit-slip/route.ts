@@ -1,4 +1,10 @@
 import { NextResponse } from "next/server";
+import { postIgBotReservedComments } from "@/lib/ig-comment-bot";
+import {
+  auditSlipWithAiVision,
+  sha256Buffer,
+  verifyInspectToken,
+} from "@/lib/slip-ai";
 import { verifyBankSlipBuffer } from "@/lib/slip-verifier";
 import { sendOrderToTelegram } from "@/lib/telegram";
 import {
@@ -21,6 +27,7 @@ export async function POST(req: Request) {
   try {
     const formData = await req.formData();
     const orderId = String(formData.get("orderId") || "").trim();
+    const inspectTokenRaw = String(formData.get("inspectToken") || "").trim();
     const file = formData.get("slip");
 
     if (!orderId) {
@@ -52,7 +59,7 @@ export async function POST(req: Request) {
       );
     }
 
-    // Idempotent return if this exact order was already paid & submitted
+    // Idempotent return if this exact order was already submitted
     if (
       order.status === "paid_verified" ||
       order.status === "paid_pending_review" ||
@@ -62,7 +69,7 @@ export async function POST(req: Request) {
         ok: true,
         alreadySubmitted: true,
         order,
-        lockedStatus: order.status === "paid_verified" || order.status === "confirmed" ? "sold" : "reserved",
+        lockedStatus: order.status === "confirmed" ? "sold" : "reserved",
       });
     }
 
@@ -74,22 +81,105 @@ export async function POST(req: Request) {
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());
-    const verification = await verifyBankSlipBuffer(buffer, order.grandTotal);
-    if (!verification.ok || !verification.parsed?.transRef || !verification.parsed?.sendingBankCode) {
-      return NextResponse.json(
-        {
-          ok: false,
-          error:
-            verification.error ||
-            "ตรวจสอบสลิปไม่ผ่าน กรุณาแนบรูปสลิปการโอนจากแอปธนาคารที่มี QR ชัดเจนครับ",
-        },
-        { status: verification.statusCode ?? 422 }
-      );
-    }
+    const slipHash = sha256Buffer(buffer);
 
-    const bankCode = verification.parsed.sendingBankCode;
-    const bankName = verification.parsed.sendingBankName || `ธนาคารรหัส ${bankCode}`;
-    const transRef = verification.parsed.transRef;
+    // Reuse tamper-proof inspectToken ONLY if it strictly matches (orderId + exact image sha256 + grandTotal)
+    const trustedInspect = verifyInspectToken(
+      inspectTokenRaw,
+      order.orderId,
+      slipHash,
+      order.grandTotal
+    );
+
+    let bankCode: string;
+    let bankName: string;
+    let transRef: string;
+    let verificationTier: "bank_api" | "ai_vision" | "local_mini_qr" = "ai_vision";
+    let bankApiProvider: "easyslip" | "slipok" | undefined;
+    let verifiedAmount: number | null = null;
+    let receiverName: string | null = null;
+    let slipDate: string | null = null;
+    let aiProvider: string | undefined;
+    let aiModel: string | undefined;
+    let aiSenderName: string | null = null;
+    let aiSummaryTh: string | null = null;
+
+    if (trustedInspect) {
+      bankCode = trustedInspect.sendingBankCode;
+      bankName = trustedInspect.sendingBankName;
+      transRef = trustedInspect.transRef;
+      verificationTier = trustedInspect.aiRan ? "ai_vision" : "bank_api";
+      verifiedAmount = trustedInspect.aiAmount ?? order.grandTotal;
+      receiverName = trustedInspect.aiRecipient ?? null;
+      slipDate = trustedInspect.aiDateRaw ?? trustedInspect.aiDateIso ?? null;
+      aiProvider = trustedInspect.aiProvider;
+      aiModel = trustedInspect.aiModel;
+      aiSenderName = trustedInspect.aiSenderName ?? null;
+      aiSummaryTh = trustedInspect.aiSummaryTh ?? null;
+    } else {
+      // Full server-side Mini-QR + AI Vision verification (never bypassable!)
+      const qrCheck = await verifyBankSlipBuffer(buffer, order.grandTotal);
+      if (!qrCheck.ok || !qrCheck.parsed?.transRef || !qrCheck.parsed?.sendingBankCode) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error:
+              qrCheck.error ||
+              "ตรวจสอบสลิปไม่ผ่าน กรุณาแนบรูปสลิปการโอนจากแอปธนาคารที่มี QR ชัดเจนครับ",
+          },
+          { status: qrCheck.statusCode ?? 422 }
+        );
+      }
+
+      bankCode = qrCheck.parsed.sendingBankCode;
+      bankName = qrCheck.parsed.sendingBankName || `ธนาคารรหัส ${bankCode}`;
+      transRef = qrCheck.parsed.transRef;
+      bankApiProvider = qrCheck.bankApiProvider;
+
+      const aiAudit = await auditSlipWithAiVision(
+        buffer,
+        order.grandTotal,
+        order.createdAt
+      );
+
+      if (aiAudit.ran && !aiAudit.passed) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error:
+              aiAudit.rejectReason ||
+              "AI ตรวจสอบสลิปไม่ผ่าน (ยอดเงินหรือวันเวลาไม่ตรง) กรุณาแนบสลิปใหม่ครับ",
+          },
+          { status: 422 }
+        );
+      }
+
+      if (!aiAudit.ran && qrCheck.verificationTier !== "bank_api") {
+        return NextResponse.json(
+          {
+            ok: false,
+            error:
+              "ระบบ AI ตรวจสอบสลิปไม่พร้อมใช้งานชั่วคราว กรุณาลองแนบใหม่อีกครั้ง หรือเลือกสั่งผ่านแอดมิน IG แทนครับ",
+          },
+          { status: 503 }
+        );
+      }
+
+      verificationTier =
+        qrCheck.verificationTier === "bank_api" ? "bank_api" : "ai_vision";
+      verifiedAmount =
+        aiAudit.extraction?.amountBaht ?? qrCheck.verifiedAmount ?? order.grandTotal;
+      receiverName = aiAudit.extraction?.recipientName ?? qrCheck.receiverName ?? null;
+      slipDate =
+        aiAudit.extraction?.transferDateRaw ??
+        aiAudit.extraction?.transferDateIso ??
+        qrCheck.slipDate ??
+        null;
+      aiProvider = aiAudit.ran ? aiAudit.provider : undefined;
+      aiModel = aiAudit.model;
+      aiSenderName = aiAudit.extraction?.senderName ?? null;
+      aiSummaryTh = aiAudit.extraction?.summaryTh ?? null;
+    }
 
     // Anti-duplicate / anti-replay check across all past orders
     const existingSlip = await getUsedSlip(bankCode, transRef);
@@ -108,15 +198,24 @@ export async function POST(req: Request) {
     const conflictItems = order.items.filter(
       (it) => currentLocks[it.id] && currentLocks[it.id].orderId !== order.orderId
     );
+    const lockableItems = order.items.filter(
+      (it) => !currentLocks[it.id] || currentLocks[it.id].orderId === order.orderId
+    );
 
     const nowIso = new Date().toISOString();
-    const isBankApiVerified = verification.verificationTier === "bank_api";
-    const lockTargetStatus: "sold" | "reserved" = isBankApiVerified ? "sold" : "reserved";
+    // Keep status as "reserved" on web & IG bot comment until human admin confirms ("ยืนยัน" / "SOLD")!
+    const lockTargetStatus: "reserved" = "reserved";
+
+    // Post 🤖 [บอทเว็บ] ติดจองแล้ว comment on each lockable item's IG post!
+    const igBotOutcome =
+      lockableItems.length > 0
+        ? await postIgBotReservedComments(lockableItems, order.orderId)
+        : { posted: [], errors: [] };
 
     const updatedOrder: WebOrderRecord = {
       ...order,
       updatedAt: nowIso,
-      status: isBankApiVerified ? "paid_verified" : "paid_pending_review",
+      status: "paid_pending_review",
       customer: {
         ...order.customer,
         ...(conflictItems.length > 0
@@ -131,20 +230,23 @@ export async function POST(req: Request) {
         transRef,
         sendingBankCode: bankCode,
         sendingBankName: bankName,
-        verificationTier: verification.verificationTier ?? "local_mini_qr",
-        bankApiProvider: verification.bankApiProvider,
-        verifiedAmount: verification.verifiedAmount ?? null,
-        receiverName: verification.receiverName ?? null,
-        slipDate: verification.slipDate ?? null,
+        verificationTier,
+        bankApiProvider,
+        verifiedAmount,
+        receiverName,
+        slipDate,
         submittedAt: nowIso,
+        aiProvider,
+        aiModel,
+        aiSenderName,
+        aiSummaryTh,
+        igBotComments: igBotOutcome.posted,
+        igBotCommentErrors:
+          igBotOutcome.errors.length > 0 ? igBotOutcome.errors : undefined,
       },
     };
 
-    // 1. Mark slip permanently used + lock non-conflicting items + increment customer order count
-    const lockableItems = order.items.filter(
-      (it) => !currentLocks[it.id] || currentLocks[it.id].orderId === order.orderId
-    );
-
+    // 1. Mark slip permanently used + lock non-conflicting items as reserved + increment customer order count
     await Promise.all([
       markSlipUsed({
         slipKey: makeSlipKey(bankCode, transRef),
@@ -159,9 +261,7 @@ export async function POST(req: Request) {
             lockableItems.map((it) => ({ id: it.id, code: it.code })),
             lockTargetStatus,
             order.orderId,
-            isBankApiVerified
-              ? `ขายแล้วผ่านเว็บ (#${order.orderId})`
-              : `โอนผ่านเว็บแล้ว · รอแอดมินเช็กยอด (#${order.orderId})`
+            `🤖 ติดจองผ่านเว็บ (#${order.orderId}) · รอแอดมินยืนยัน`
           )
         : Promise.resolve(),
       upsertCustomerProfile({
@@ -173,7 +273,7 @@ export async function POST(req: Request) {
       }),
     ]);
 
-    // 2. Send Slip Photo + Full Order Details to Admin Telegram Group
+    // 2. Send Slip Photo + AI Audit Report + IG Bot Status + Full Order Details to Admin Telegram Group
     const tgResult = await sendOrderToTelegram(updatedOrder, buffer);
     if (tgResult.ok) {
       updatedOrder.telegramNotifiedAt = new Date().toISOString();
@@ -191,12 +291,13 @@ export async function POST(req: Request) {
       lockedStatus: lockTargetStatus,
       lockedItemIds: lockableItems.map((i) => i.id),
       conflictCodes: conflictItems.map((i) => i.code),
+      igBotPostedCodes: igBotOutcome.posted.map((p) => p.code),
       telegramSent: tgResult.ok,
     });
   } catch (err) {
     console.error("[Web Checkout Submit Slip] Error:", err);
     return NextResponse.json(
-      { ok: false, error: "ไม่สามารถตรวจสอบสลิปได้ในขณะนี้ กรุณาลองกดส่งใหม่อีกครั้งครับ" },
+      { ok: false, error: "ไม่สามารถยืนยันคำสั่งซื้อได้ในขณะนี้ กรุณาลองกดส่งอีกครั้งครับ" },
       { status: 500 }
     );
   }

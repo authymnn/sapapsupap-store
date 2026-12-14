@@ -848,7 +848,7 @@ const getCachedLiveCatalog = unstable_cache(
     db.syncLogs = db.syncLogs.slice(0, 1);
     return db;
   },
-  ["sapapsupap-live-ig-multi-lot-v7"],
+  ["sapapsupap-live-ig-multi-lot-v8"],
   {
     revalidate: 1800,
     tags: ["ig-catalog"],
@@ -865,8 +865,16 @@ async function applyWebStockLocks(db: StoreDatabase): Promise<StoreDatabase> {
     const mergedProducts = db.products.map((product) => {
       const lock = locks[product.id];
       if (!lock) return product;
-      // Never downgrade an item that Instagram already confirmed as SOLD
+      // Never downgrade an item that Instagram (caption or human admin "ยืนยัน"/"SOLD") already confirmed as SOLD
       if (product.status === "sold" && lock.status !== "sold") {
+        return product;
+      }
+      // If human admin explicitly commented "หลุดจอง"/"ว่างครับ" on IG, allow unlocking a web-reserved item
+      if (
+        lock.status === "reserved" &&
+        product.status === "available" &&
+        product.statusSource === "ig_owner_comment"
+      ) {
         return product;
       }
       changed = true;
