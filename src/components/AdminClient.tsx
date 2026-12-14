@@ -18,6 +18,7 @@ import {
   MessageSquare,
   Pencil,
   Plus,
+  QrCode,
   RefreshCw,
   RotateCcw,
   Save,
@@ -52,6 +53,7 @@ import type {
   StoreConfig,
   SyncLogEntry,
 } from "@/lib/types";
+import { AdminQrTestPanel } from "./AdminQrTestPanel";
 import { Navbar } from "./Navbar";
 
 interface RuntimeStatus {
@@ -122,7 +124,7 @@ const CAPTION_PRESETS = [
   },
 ];
 
-type AdminTab = "catalog" | "ai-tester" | "filtered-logs" | "ig-api-guide" | "security";
+type AdminTab = "catalog" | "ai-tester" | "filtered-logs" | "ig-api-guide" | "security" | "qr-test";
 
 const ADMIN_PAGE_STEP = 24;
 
@@ -732,6 +734,19 @@ export function AdminClient({
           >
             <KeyRound className="h-4 w-4" />
             <span>ตั้งค่ารหัสผ่าน</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("qr-test")}
+            className={`inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold transition sm:text-sm ${
+              activeTab === "qr-test"
+                ? "bg-[#0082B8] text-white shadow-xs"
+                : "bg-sky-50 text-sky-900 ring-1 ring-sky-200 hover:bg-sky-100"
+            }`}
+          >
+            <QrCode className="h-4 w-4" />
+            <span>เทสโอน QR ถุงเงิน</span>
           </button>
         </div>
 
@@ -1881,6 +1896,9 @@ GEMINI_API_KEY=AIzaSyxxxxxxxxxxxxxxxx`}
             </div>
           </section>
         )}
+
+        {/* ==================== TAB 6: TUNG NGERN QR & SLIP TEST LAB ==================== */}
+        {activeTab === "qr-test" && <AdminQrTestPanel />}
       </main>
 
       {/* Edit Product Modal */}
