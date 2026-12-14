@@ -190,6 +190,11 @@ export function AdminClient({
   const [isSyncing, setIsSyncing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editingProduct, setEditingProduct] = useState<ProductRecord | null>(null);
+  const [pendingStatusAction, setPendingStatusAction] = useState<{
+    product: ProductRecord;
+    nextStatus: StockStatus;
+    mode: "change" | "sync_only";
+  } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   // Admin Catalog Filters + Pagination
@@ -562,7 +567,10 @@ export function AdminClient({
     }
   };
 
-  const handlePatchProduct = async (id: string, patch: Partial<ProductRecord>) => {
+  const handlePatchProduct = async (
+    id: string,
+    patch: Partial<ProductRecord> & { syncIgComment?: boolean }
+  ) => {
     setBusyId(id);
     try {
       const res = await fetch(`/api/products/${encodeURIComponent(id)}`, {
@@ -571,10 +579,45 @@ export function AdminClient({
         body: JSON.stringify(patch),
       });
       const data = await res.json();
-      if (res.ok && data.product) {
-        setProducts((prev) => prev.map((p) => (p.id === id ? data.product : p)));
-        if (editingProduct?.id === id) setEditingProduct(null);
-        showToast(`บันทึก [${data.product.code}] เรียบร้อย`);
+      if (!res.ok || !data.product) {
+        showToast(data?.error || "บันทึกไม่สำเร็จ");
+        return;
+      }
+      setProducts((prev) => prev.map((p) => (p.id === id ? data.product : p)));
+      if (editingProduct?.id === id) setEditingProduct(null);
+      if (pendingStatusAction?.product.id === id) setPendingStatusAction(null);
+
+      const igRes = data.igCommentResult as
+        | {
+            ok: boolean;
+            action: string;
+            deletedCount: number;
+            message?: string;
+            error?: string;
+          }
+        | null
+        | undefined;
+
+      if (patch.syncIgComment && igRes) {
+        if (!igRes.ok) {
+          showToast(
+            `บันทึก [${data.product.code}] ลง Supabase แล้ว แต่ IG มีปัญหา: ${igRes.error || "ไม่สำเร็จ"}`
+          );
+        } else if (igRes.action === "posted_sold") {
+          showToast(`บันทึก [${data.product.code}] ถาวร + เม้นต์ 🤖 ❌SOLD❌ บน IG แล้ว`);
+        } else if (igRes.action === "posted_reserved") {
+          showToast(`บันทึก [${data.product.code}] ถาวร + เม้นต์ 🤖 ติดจองบน IG แล้ว`);
+        } else if (igRes.action === "deleted") {
+          showToast(
+            igRes.deletedCount > 0
+              ? `บันทึก [${data.product.code}] เป็นพร้อมส่ง + ลบเม้นต์ 🤖 บน IG แล้ว (${igRes.deletedCount})`
+              : `บันทึก [${data.product.code}] เป็นพร้อมส่งถาวรแล้ว (ไม่มีเม้นต์ 🤖 ค้างบน IG)`
+          );
+        } else {
+          showToast(`บันทึก [${data.product.code}] ถาวรลง Supabase เรียบร้อย`);
+        }
+      } else {
+        showToast(`บันทึก [${data.product.code}] ถาวรลง Supabase เรียบร้อย`);
       }
     } finally {
       setBusyId(null);
@@ -1308,17 +1351,40 @@ export function AdminClient({
                                 aria-label="เปลี่ยนสถานะสินค้า"
                                 value={item.status}
                                 disabled={isBusy}
-                                onChange={(e) =>
-                                  handlePatchProduct(item.id, {
-                                    status: e.target.value as StockStatus,
-                                  })
-                                }
+                                onChange={(e) => {
+                                  const nextStatus = e.target.value as StockStatus;
+                                  if (nextStatus === item.status) return;
+                                  setPendingStatusAction({
+                                    product: item,
+                                    nextStatus,
+                                    mode: "change",
+                                  });
+                                }}
                                 className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-[11.5px] font-semibold text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
                               >
                                 <option value="available">ตัวว่าง</option>
                                 <option value="reserved">ติดจอง</option>
                                 <option value="sold">ขายแล้ว</option>
                               </select>
+
+                              {runtime.hasLiveIg && (
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() =>
+                                    setPendingStatusAction({
+                                      product: item,
+                                      nextStatus: item.status,
+                                      mode: "sync_only",
+                                    })
+                                  }
+                                  title="ยืนยันให้บอทไปเม้นต์ / ลบเม้นต์ 🤖 บนโพสต์ IG ตามสถานะนี้"
+                                  className="inline-flex items-center gap-1 rounded-xl border border-pink-200 bg-pink-50 px-2.5 py-1.5 text-[11.5px] font-bold text-pink-700 transition hover:bg-pink-600 hover:text-white disabled:opacity-50 dark:border-pink-900/60 dark:bg-pink-950/40 dark:text-pink-300 dark:hover:bg-pink-600 dark:hover:text-white"
+                                >
+                                  <Instagram className="h-3 w-3" />
+                                  <span>เม้นต์ IG</span>
+                                </button>
+                              )}
 
                               <button
                                 type="button"
@@ -2094,10 +2160,147 @@ export function AdminClient({
         </div>
       </nav>
 
+      {/* Status Change & IG Comment Confirmation Modal */}
+      {pendingStatusAction && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+          onClick={() => !busyId && setPendingStatusAction(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl dark:bg-[#191816]"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-[#833AB4] via-[#E1306C] to-[#F77737] text-white">
+                  <Instagram className="h-4 w-4" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                    {pendingStatusAction.mode === "sync_only"
+                      ? "ยืนยันเม้นต์สถานะบนโพสต์ IG"
+                      : "ยืนยันเปลี่ยนสถานะสินค้า"}
+                  </h3>
+                  <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                    [{pendingStatusAction.product.code}] {pendingStatusAction.product.title}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={Boolean(busyId)}
+                onClick={() => setPendingStatusAction(null)}
+                className="rounded-lg p-1 text-stone-400 hover:text-stone-600 dark:hover:text-stone-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="mt-3.5 rounded-2xl border border-[#E6E0D5] bg-[#FAF8F4] p-3 text-xs dark:border-[#2C2A26] dark:bg-[#22201D]">
+              <div className="flex flex-wrap items-center gap-1.5 font-bold">
+                <span className="text-stone-500 dark:text-stone-400">สถานะ:</span>
+                {pendingStatusAction.mode === "change" && (
+                  <>
+                    <span className="rounded-full bg-stone-200/80 px-2 py-0.5 text-[11px] text-stone-700 dark:bg-[#2F2C28] dark:text-stone-300">
+                      {STATUS_LABELS[pendingStatusAction.product.status].label}
+                    </span>
+                    <span className="text-stone-400">→</span>
+                  </>
+                )}
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] ${
+                    STATUS_LABELS[pendingStatusAction.nextStatus].badgeClass
+                  }`}
+                >
+                  {STATUS_LABELS[pendingStatusAction.nextStatus].label}
+                </span>
+              </div>
+
+              <p className="mt-2 leading-relaxed text-stone-600 dark:text-stone-300">
+                {pendingStatusAction.nextStatus === "sold" ? (
+                  <>
+                    ถ้ากด <strong className="text-[#181715] dark:text-white">เม้นต์ลง IG ด้วย</strong>{" "}
+                    บอทจะลบเม้นต์ 🤖 เก่า (ถ้ามี) และเม้นต์{" "}
+                    <code className="rounded bg-white px-1.5 py-0.5 font-bold text-rose-700 dark:bg-[#191816] dark:text-rose-300">
+                      🤖 ❌SOLD❌
+                    </code>{" "}
+                    ใต้โพสต์ IG ของร้านทันที
+                  </>
+                ) : pendingStatusAction.nextStatus === "reserved" ? (
+                  <>
+                    ถ้ากด <strong className="text-[#181715] dark:text-white">เม้นต์ลง IG ด้วย</strong>{" "}
+                    บอทจะเม้นต์{" "}
+                    <code className="rounded bg-white px-1.5 py-0.5 font-bold text-amber-800 dark:bg-[#191816] dark:text-amber-300">
+                      🤖 ติดจองแล้ว · รอแอดมินเช็กยอดครับ ⏳
+                    </code>{" "}
+                    ใต้โพสต์ IG ของร้านทันที
+                  </>
+                ) : (
+                  <>
+                    ถ้ากด <strong className="text-[#181715] dark:text-white">ลบเม้นต์ 🤖 บน IG ด้วย</strong>{" "}
+                    บอทจะลบเฉพาะคอมเมนต์ที่ขึ้นต้นด้วย 🤖 ของร้านออกจากโพสต์ IG (ไม่แตะคอมเมนต์คนจริง)
+                  </>
+                )}
+              </p>
+            </div>
+
+            <div className="mt-4 space-y-2">
+              <button
+                type="button"
+                disabled={busyId === pendingStatusAction.product.id}
+                onClick={() =>
+                  void handlePatchProduct(pendingStatusAction.product.id, {
+                    status: pendingStatusAction.nextStatus,
+                    syncIgComment: true,
+                  })
+                }
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-4 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:brightness-105 disabled:opacity-50"
+              >
+                <Instagram className="h-4 w-4" />
+                <span>
+                  {busyId === pendingStatusAction.product.id
+                    ? "กำลังบันทึก & อัปเดตบน IG..."
+                    : pendingStatusAction.nextStatus === "available"
+                    ? "ยืนยัน + ลบเม้นต์ 🤖 บน IG ด้วย"
+                    : "ยืนยัน + เม้นต์ลง IG ด้วย"}
+                </span>
+              </button>
+
+              {pendingStatusAction.mode === "change" && (
+                <button
+                  type="button"
+                  disabled={busyId === pendingStatusAction.product.id}
+                  onClick={() =>
+                    void handlePatchProduct(pendingStatusAction.product.id, {
+                      status: pendingStatusAction.nextStatus,
+                      syncIgComment: false,
+                    })
+                  }
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-4 py-2.5 text-xs font-bold text-[#181715] transition hover:border-[#181715] disabled:opacity-50 dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  <span>บันทึกถาวรเฉพาะหน้าเว็บ (ไม่เม้นต์ IG)</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={busyId === pendingStatusAction.product.id}
+                onClick={() => setPendingStatusAction(null)}
+                className="w-full rounded-xl py-2 text-xs font-semibold text-stone-500 hover:text-stone-700 dark:text-stone-400 dark:hover:text-stone-200"
+              >
+                ยกเลิก
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Edit Product Modal */}
       {editingProduct && (
         <EditProductModal
           product={editingProduct}
+          hasLiveIg={runtime.hasLiveIg}
           onClose={() => setEditingProduct(null)}
           onSave={(patch) => handlePatchProduct(editingProduct.id, patch)}
         />
@@ -2108,12 +2311,14 @@ export function AdminClient({
 
 function EditProductModal({
   product,
+  hasLiveIg,
   onClose,
   onSave,
 }: {
   product: ProductRecord;
+  hasLiveIg: boolean;
   onClose: () => void;
-  onSave: (patch: Partial<ProductRecord>) => Promise<void>;
+  onSave: (patch: Partial<ProductRecord> & { syncIgComment?: boolean }) => Promise<void>;
 }) {
   const [title, setTitle] = useState(product.title);
   const [group, setGroup] = useState(product.group);
@@ -2125,6 +2330,7 @@ function EditProductModal({
   const [price, setPrice] = useState(product.price ? String(product.price) : "");
   const [status, setStatus] = useState<StockStatus>(product.status);
   const [styles, setStyles] = useState<string[]>(product.styles);
+  const [syncIgComment, setSyncIgComment] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const toggleStyle = (st: string) => {
@@ -2148,6 +2354,7 @@ function EditProductModal({
         price: price.trim() ? Number(price) : null,
         status,
         styles,
+        syncIgComment: hasLiveIg && syncIgComment,
       });
     } finally {
       setSaving(false);
@@ -2328,7 +2535,28 @@ function EditProductModal({
           </div>
         </div>
 
-        <div className="mt-5 flex justify-end gap-2">
+        {hasLiveIg && (
+          <label className="mt-4 flex cursor-pointer items-start gap-2 rounded-2xl border border-pink-200 bg-pink-50/70 p-3 text-xs dark:border-pink-900/60 dark:bg-pink-950/30">
+            <input
+              type="checkbox"
+              checked={syncIgComment}
+              onChange={(e) => setSyncIgComment(e.target.checked)}
+              className="mt-0.5 accent-pink-600"
+            />
+            <span className="leading-snug text-pink-950 dark:text-pink-200">
+              <strong>ยืนยันเม้นต์สถานะลงโพสต์ IG ด้วย</strong>{" "}
+              <span className="text-[11px] opacity-85">
+                ({status === "sold"
+                  ? "เม้นต์ 🤖 ❌SOLD❌"
+                  : status === "reserved"
+                  ? "เม้นต์ 🤖 ติดจองแล้ว"
+                  : "ลบเม้นต์ 🤖 ค้างบน IG"})
+              </span>
+            </span>
+          </label>
+        )}
+
+        <div className="mt-4 flex justify-end gap-2">
           <button
             type="button"
             onClick={onClose}

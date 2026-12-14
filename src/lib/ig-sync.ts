@@ -4,7 +4,12 @@ import { detectDominantGarmentColor, getCachedGarmentColor } from "./color-visio
 import { DEFAULT_CONFIG, simpleHash } from "./seed-data";
 import { readStore, writeStore } from "./store";
 import type { IgComment, ProductRecord, RawIgPost, StoreDatabase, SyncLogEntry } from "./types";
-import { getCachedWebStockLocks } from "./web-orders";
+import {
+  getCachedProductOverrides,
+  getCachedWebStockLocks,
+  type ProductOverrideRecord,
+  type WebStockLock,
+} from "./web-orders";
 
 interface GraphIgCommentNode {
   id: string;
@@ -856,42 +861,115 @@ const getCachedLiveCatalog = unstable_cache(
   }
 );
 
-async function applyWebStockLocks(db: StoreDatabase): Promise<StoreDatabase> {
+async function applyOverridesAndLocks(db: StoreDatabase): Promise<StoreDatabase> {
   try {
-    const locks = await getCachedWebStockLocks();
-    const lockIds = Object.keys(locks);
-    if (lockIds.length === 0) return db;
+    const [overrides, locks] = await Promise.all([
+      getCachedProductOverrides().catch(() => ({}) as Record<string, ProductOverrideRecord>),
+      getCachedWebStockLocks().catch(() => ({}) as Record<string, WebStockLock>),
+    ]);
+
+    if (Object.keys(overrides).length === 0 && Object.keys(locks).length === 0) {
+      return db;
+    }
 
     let changed = false;
-    const mergedProducts = db.products.map((product) => {
+    const nextProducts: ProductRecord[] = [];
+
+    for (const product of db.products) {
+      const ov = overrides[product.id];
       const lock = locks[product.id];
-      if (!lock) return product;
-      // Never downgrade an item that Instagram (caption or human admin "ยืนยัน"/"SOLD") already confirmed as SOLD
-      if (product.status === "sold" && lock.status !== "sold") {
-        return product;
+
+      if (!ov && !lock) {
+        nextProducts.push(product);
+        continue;
       }
-      // If human admin explicitly commented "หลุดจอง"/"ว่างครับ" on IG, allow unlocking a web-reserved item
-      if (
-        lock.status === "reserved" &&
-        product.status === "available" &&
-        product.statusSource === "ig_owner_comment"
-      ) {
-        return product;
+
+      if (ov?.deletedByAdmin) {
+        changed = true;
+        continue;
       }
-      changed = true;
-      return {
-        ...product,
-        status: lock.status,
-        statusSource: "admin_override" as const,
-        statusEvidence: lock.reason,
-        lockStatusFromIgSync: true,
-      };
-    });
+
+      let merged: ProductRecord = product;
+      let adminStatusWinsOverLock = false;
+
+      if (ov) {
+        changed = true;
+        merged = {
+          ...merged,
+          ...(ov.title !== undefined ? { title: ov.title } : {}),
+          ...(ov.group !== undefined ? { group: ov.group } : {}),
+          ...(ov.category !== undefined ? { category: ov.category } : {}),
+          ...(ov.color !== undefined ? { color: ov.color } : {}),
+          ...(ov.colorHex !== undefined ? { colorHex: ov.colorHex } : {}),
+          ...(ov.size !== undefined ? { size: ov.size } : {}),
+          ...(ov.shortSize !== undefined ? { shortSize: ov.shortSize } : {}),
+          ...(ov.measurements !== undefined ? { measurements: ov.measurements } : {}),
+          ...(ov.fitOrCapacity !== undefined ? { fitOrCapacity: ov.fitOrCapacity } : {}),
+          ...(ov.defectNote !== undefined ? { defectNote: ov.defectNote || undefined } : {}),
+          ...(ov.styles !== undefined ? { styles: ov.styles } : {}),
+          ...(ov.priceOverridden ? { price: ov.price ?? null } : {}),
+          ...(ov.hiddenByAdmin !== undefined ? { hiddenByAdmin: ov.hiddenByAdmin } : {}),
+          ...(ov.isProduct !== undefined ? { isProduct: ov.isProduct } : {}),
+          ...(ov.lockStatusFromIgSync !== undefined
+            ? { lockStatusFromIgSync: ov.lockStatusFromIgSync }
+            : {}),
+          adminEdited: true,
+        };
+
+        if (ov.status) {
+          // If unlocked and admin had only set "reserved", let a real IG SOLD upgrade it to sold
+          const allowIgUpgradeToSold =
+            !ov.lockStatusFromIgSync && ov.status === "reserved" && product.status === "sold";
+          if (!allowIgUpgradeToSold) {
+            merged.status = ov.status;
+            merged.statusSource = "admin_override";
+            merged.statusEvidence = ov.igBotCommentId
+              ? ov.status === "sold"
+                ? "🤖 ❌SOLD❌ (แอดมินยืนยัน + เม้นต์ IG แล้ว)"
+                : ov.status === "reserved"
+                ? "🤖 ติดจองแล้ว (แอดมินปรับ + เม้นต์ IG แล้ว)"
+                : "แอดมินปรับเป็นพร้อมส่ง"
+              : "แอดมินปรับสถานะถาวร (Supabase)";
+          }
+
+          if (lock) {
+            const ovTime = Date.parse(ov.updatedAt) || 0;
+            const lockTime = Date.parse(lock.lockedAt) || 0;
+            if (ovTime >= lockTime) {
+              adminStatusWinsOverLock = true;
+            }
+          }
+        }
+      }
+
+      if (lock && !adminStatusWinsOverLock) {
+        // Never downgrade an item that Instagram (caption or human admin "ยืนยัน"/"SOLD") already confirmed as SOLD
+        const igAlreadySold = product.status === "sold" && lock.status !== "sold";
+        // If human admin explicitly commented "หลุดจอง"/"ว่างครับ" on IG, allow unlocking a web-reserved item
+        const igHumanReleased =
+          lock.status === "reserved" &&
+          product.status === "available" &&
+          product.statusSource === "ig_owner_comment";
+
+        if (!igAlreadySold && !igHumanReleased) {
+          changed = true;
+          merged = {
+            ...merged,
+            status: lock.status,
+            statusSource: "admin_override" as const,
+            statusEvidence: lock.reason,
+            lockStatusFromIgSync: true,
+          };
+        }
+      }
+
+      nextProducts.push(merged);
+    }
 
     if (!changed) return db;
     return {
       ...db,
-      products: mergedProducts,
+      products: nextProducts,
     };
   } catch {
     return db;
@@ -903,7 +981,7 @@ export async function ensureLiveStoreFresh(): Promise<StoreDatabase> {
     process.env.IG_ACCESS_TOKEN?.trim() || process.env.BEHOLD_FEED_URL?.trim()
   );
   if (!hasLiveSource) {
-    return applyWebStockLocks(readStore());
+    return applyOverridesAndLocks(readStore());
   }
 
   try {
@@ -911,10 +989,10 @@ export async function ensureLiveStoreFresh(): Promise<StoreDatabase> {
     if (cached.products.length > 0) {
       lastGoodLiveDb = cached;
     }
-    return applyWebStockLocks(cached);
+    return applyOverridesAndLocks(cached);
   } catch (err) {
     console.error("[Live Auto-Sync] Cache fetch failed, falling back:", err);
-    if (lastGoodLiveDb) return applyWebStockLocks(lastGoodLiveDb);
-    return applyWebStockLocks(readStore());
+    if (lastGoodLiveDb) return applyOverridesAndLocks(lastGoodLiveDb);
+    return applyOverridesAndLocks(readStore());
   }
 }

@@ -1219,3 +1219,251 @@ export async function removeWebStockLocksForOrder(orderId: string): Promise<void
   }
   revalidateCatalogLocks();
 }
+
+// ==================== PERMANENT ADMIN PRODUCT OVERRIDES ====================
+
+export interface ProductOverrideRecord {
+  productId: string;
+  code?: string;
+  title?: string;
+  group?: "shirt" | "pants" | "bag" | "hat" | "other";
+  category?: string;
+  color?: string;
+  colorHex?: string;
+  size?: string;
+  shortSize?: string;
+  measurements?: string;
+  fitOrCapacity?: string;
+  defectNote?: string;
+  styles?: string[];
+  price?: number | null;
+  priceOverridden?: boolean;
+  status?: "available" | "reserved" | "sold";
+  lockStatusFromIgSync?: boolean;
+  hiddenByAdmin?: boolean;
+  isProduct?: boolean;
+  deletedByAdmin?: boolean;
+  igBotCommentId?: string | null;
+  igBotCommentStatus?: "reserved" | "sold" | null;
+  igBotCommentPostId?: string | null;
+  updatedAt: string;
+}
+
+interface RawProductOverrideRow {
+  product_id: string;
+  code?: string | null;
+  title?: string | null;
+  product_group?: "shirt" | "pants" | "bag" | "hat" | "other" | null;
+  category?: string | null;
+  color?: string | null;
+  color_hex?: string | null;
+  size?: string | null;
+  short_size?: string | null;
+  measurements?: string | null;
+  fit_or_capacity?: string | null;
+  defect_note?: string | null;
+  styles?: string[] | null;
+  price?: number | null;
+  price_overridden?: boolean | null;
+  status?: "available" | "reserved" | "sold" | null;
+  lock_status_from_ig_sync?: boolean | null;
+  hidden_by_admin?: boolean | null;
+  is_product?: boolean | null;
+  deleted_by_admin?: boolean | null;
+  ig_bot_comment_id?: string | null;
+  ig_bot_comment_status?: "reserved" | "sold" | null;
+  ig_bot_comment_post_id?: string | null;
+  updated_at: string;
+}
+
+let memProductOverrides: Record<string, ProductOverrideRecord> | null = null;
+
+function mapProductOverrideRow(r: RawProductOverrideRow): ProductOverrideRecord {
+  return {
+    productId: r.product_id,
+    code: r.code ?? undefined,
+    title: r.title ?? undefined,
+    group: r.product_group ?? undefined,
+    category: r.category ?? undefined,
+    color: r.color ?? undefined,
+    colorHex: r.color_hex ?? undefined,
+    size: r.size ?? undefined,
+    shortSize: r.short_size ?? undefined,
+    measurements: r.measurements ?? undefined,
+    fitOrCapacity: r.fit_or_capacity ?? undefined,
+    defectNote: r.defect_note ?? undefined,
+    styles: Array.isArray(r.styles) ? r.styles : undefined,
+    price: r.price_overridden ? (r.price ?? null) : undefined,
+    priceOverridden: Boolean(r.price_overridden),
+    status: r.status ?? undefined,
+    lockStatusFromIgSync:
+      typeof r.lock_status_from_ig_sync === "boolean" ? r.lock_status_from_ig_sync : undefined,
+    hiddenByAdmin: typeof r.hidden_by_admin === "boolean" ? r.hidden_by_admin : undefined,
+    isProduct: typeof r.is_product === "boolean" ? r.is_product : undefined,
+    deletedByAdmin: Boolean(r.deleted_by_admin),
+    igBotCommentId: r.ig_bot_comment_id || null,
+    igBotCommentStatus:
+      r.ig_bot_comment_status === "reserved" || r.ig_bot_comment_status === "sold"
+        ? r.ig_bot_comment_status
+        : null,
+    igBotCommentPostId: r.ig_bot_comment_post_id || null,
+    updatedAt: r.updated_at || new Date().toISOString(),
+  };
+}
+
+export async function getProductOverridesLive(): Promise<Record<string, ProductOverrideRecord>> {
+  const supa = getSupabaseConfig();
+
+  if (supa?.mode === "rpc_bridge") {
+    const rpc = await supaRpcCall<RawProductOverrideRow[]>("get_product_overrides");
+    if (rpc.ok && Array.isArray(rpc.data)) {
+      const map: Record<string, ProductOverrideRecord> = {};
+      for (const r of rpc.data) {
+        map[r.product_id] = mapProductOverrideRow(r);
+      }
+      memProductOverrides = map;
+      return map;
+    }
+  } else if (supa?.mode === "service_role") {
+    try {
+      const res = await supaDirectFetch("product_overrides?select=*");
+      if (res?.ok) {
+        const rows = (await res.json()) as RawProductOverrideRow[];
+        const map: Record<string, ProductOverrideRecord> = {};
+        for (const r of rows) {
+          map[r.product_id] = mapProductOverrideRow(r);
+        }
+        memProductOverrides = map;
+        return map;
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  const blobVal = await readPrivateBlobJson<Record<string, ProductOverrideRecord>>(
+    "product-overrides/all.json"
+  );
+  if (blobVal && typeof blobVal === "object") {
+    memProductOverrides = blobVal;
+    return blobVal;
+  }
+
+  if (memProductOverrides) return memProductOverrides;
+
+  const local = readLocalJson<Record<string, ProductOverrideRecord>>("product-overrides/all.json");
+  memProductOverrides = local ?? {};
+  return memProductOverrides;
+}
+
+export const getCachedProductOverrides = unstable_cache(
+  async (): Promise<Record<string, ProductOverrideRecord>> => {
+    return getProductOverridesLive();
+  },
+  ["sapapsupap-product-overrides-v1"],
+  {
+    revalidate: 1800,
+    tags: ["product-overrides"],
+  }
+);
+
+export function revalidateProductOverrides(includeIgCatalog = false): void {
+  try {
+    revalidateTag("product-overrides");
+    revalidateTag("web-stock-locks");
+    if (includeIgCatalog) {
+      revalidateTag("ig-catalog");
+    }
+    revalidatePath("/");
+    revalidatePath("/admin");
+    revalidatePath("/api/catalog");
+  } catch {
+    // safe outside request context
+  }
+}
+
+export async function upsertProductOverride(
+  productId: string,
+  patch: Partial<Omit<ProductOverrideRecord, "productId" | "updatedAt">>,
+  includeIgCatalogRevalidate = false
+): Promise<ProductOverrideRecord> {
+  const nowIso = new Date().toISOString();
+  const payload: Record<string, unknown> = { product_id: productId };
+  if (patch.code !== undefined) payload.code = patch.code;
+  if (patch.title !== undefined) payload.title = patch.title;
+  if (patch.group !== undefined) payload.product_group = patch.group;
+  if (patch.category !== undefined) payload.category = patch.category;
+  if (patch.color !== undefined) payload.color = patch.color;
+  if (patch.colorHex !== undefined) payload.color_hex = patch.colorHex;
+  if (patch.size !== undefined) payload.size = patch.size;
+  if (patch.shortSize !== undefined) payload.short_size = patch.shortSize;
+  if (patch.measurements !== undefined) payload.measurements = patch.measurements;
+  if (patch.fitOrCapacity !== undefined) payload.fit_or_capacity = patch.fitOrCapacity;
+  if (patch.defectNote !== undefined) payload.defect_note = patch.defectNote;
+  if (patch.styles !== undefined) payload.styles = patch.styles;
+  if (patch.price !== undefined) {
+    payload.price = patch.price;
+    payload.price_overridden = true;
+  }
+  if (patch.status !== undefined) payload.status = patch.status;
+  if (patch.lockStatusFromIgSync !== undefined) {
+    payload.lock_status_from_ig_sync = patch.lockStatusFromIgSync;
+  }
+  if (patch.hiddenByAdmin !== undefined) payload.hidden_by_admin = patch.hiddenByAdmin;
+  if (patch.isProduct !== undefined) payload.is_product = patch.isProduct;
+  if (patch.deletedByAdmin !== undefined) payload.deleted_by_admin = patch.deletedByAdmin;
+  if (patch.igBotCommentId !== undefined) payload.ig_bot_comment_id = patch.igBotCommentId ?? "";
+  if (patch.igBotCommentStatus !== undefined) {
+    payload.ig_bot_comment_status = patch.igBotCommentStatus ?? "";
+  }
+  if (patch.igBotCommentPostId !== undefined) {
+    payload.ig_bot_comment_post_id = patch.igBotCommentPostId ?? "";
+  }
+
+  const supa = getSupabaseConfig();
+  if (supa?.mode === "rpc_bridge") {
+    const rpc = await supaRpcCall<RawProductOverrideRow>("upsert_product_override", payload);
+    if (rpc.ok && rpc.data) {
+      const mapped = mapProductOverrideRow(rpc.data);
+      if (memProductOverrides) memProductOverrides[productId] = mapped;
+      revalidateProductOverrides(includeIgCatalogRevalidate);
+      return mapped;
+    }
+  } else if (supa?.mode === "service_role") {
+    try {
+      const res = await supaDirectFetch("product_overrides?on_conflict=product_id", {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=representation" },
+        body: JSON.stringify({ ...payload, updated_at: nowIso }),
+      });
+      if (res?.ok) {
+        const rows = (await res.json()) as RawProductOverrideRow[];
+        if (rows[0]) {
+          const mapped = mapProductOverrideRow(rows[0]);
+          if (memProductOverrides) memProductOverrides[productId] = mapped;
+          revalidateProductOverrides(includeIgCatalogRevalidate);
+          return mapped;
+        }
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  const current = await getProductOverridesLive();
+  const merged: ProductOverrideRecord = {
+    ...(current[productId] ?? { productId, updatedAt: nowIso }),
+    ...patch,
+    ...(patch.price !== undefined ? { priceOverridden: true } : {}),
+    productId,
+    updatedAt: nowIso,
+  };
+  const nextAll = { ...current, [productId]: merged };
+  memProductOverrides = nextAll;
+  const ok = await writePrivateBlobJson("product-overrides/all.json", nextAll);
+  if (!ok) {
+    writeLocalJson("product-overrides/all.json", nextAll);
+  }
+  revalidateProductOverrides(includeIgCatalogRevalidate);
+  return merged;
+}

@@ -303,3 +303,166 @@ export async function deleteIgBotComments(
 
   return { deleted, alreadyGone, errors };
 }
+
+export interface AdminManualIgCommentSyncResult {
+  ok: boolean;
+  action: "posted_sold" | "posted_reserved" | "deleted" | "noop";
+  igPostId: string | null;
+  commentId: string | null;
+  deletedCount: number;
+  message?: string;
+  error?: string;
+}
+
+/**
+ * Syncs an Instagram 🤖 bot comment for a product when an Admin explicitly confirms
+ * "บันทึก + เม้นต์ลง IG ด้วย" in /admin -> จัดการสินค้า.
+ *
+ * Safety rules:
+ * - Only touches @sapapsupap.store's own post & only deletes comments starting with 🤖.
+ * - For multi-hat carousel posts, only touches comments matching "หมวกใบที่ #N".
+ */
+export async function syncAdminManualIgCommentForProduct(
+  product: { id: string; code: string },
+  targetStatus: "available" | "reserved" | "sold",
+  knownCommentId?: string | null
+): Promise<AdminManualIgCommentSyncResult> {
+  const cfg = getIgGraphConfig();
+  if (!cfg) {
+    return {
+      ok: false,
+      action: "noop",
+      igPostId: null,
+      commentId: null,
+      deletedCount: 0,
+      error: "IG_ACCESS_TOKEN ไม่พร้อมใช้งาน",
+    };
+  }
+
+  const { igPostId, hatNumber } = extractIgPostIdFromProductId(product.id);
+  if (!igPostId) {
+    return {
+      ok: false,
+      action: "noop",
+      igPostId: null,
+      commentId: null,
+      deletedCount: 0,
+      error: "ไม่พบ IG Post ID ของสินค้านี้",
+    };
+  }
+
+  // 1. Collect known bot comment + scan recent 25 comments on this post for any old 🤖 bot comment
+  const toDelete = new Map<string, IgBotCommentRef>();
+  if (knownCommentId?.trim()) {
+    toDelete.set(knownCommentId.trim(), {
+      code: product.code,
+      igPostId,
+      commentId: knownCommentId.trim(),
+    });
+  }
+
+  try {
+    const listUrl = `${cfg.baseHost}/${encodeURIComponent(
+      igPostId
+    )}/comments?fields=id,text,username&limit=25&access_token=${encodeURIComponent(cfg.token)}`;
+    const listRes = await fetch(listUrl, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (listRes.ok) {
+      const json = (await listRes.json().catch(() => null)) as {
+        data?: Array<{ id?: string; text?: string; username?: string }>;
+      } | null;
+      const hatPrefix = hatNumber ? `หมวกใบที่ #${hatNumber}` : null;
+      for (const c of json?.data ?? []) {
+        if (!c.id || !c.text) continue;
+        const handle = c.username?.replace(/^@/, "").toLowerCase();
+        if (handle && handle !== cfg.ownerHandle) continue;
+        if (!isBotCommentText(c.text)) continue;
+        if (hatPrefix && !c.text.includes(hatPrefix)) continue;
+        toDelete.set(c.id, {
+          code: product.code,
+          igPostId,
+          commentId: c.id,
+        });
+      }
+    }
+  } catch {
+    // non-fatal; proceed with knownCommentId if present
+  }
+
+  const delOutcome =
+    toDelete.size > 0
+      ? await deleteIgBotComments(Array.from(toDelete.values()))
+      : { deleted: [], alreadyGone: [], errors: [] };
+
+  // 2. If targetStatus is "available", deleting old 🤖 comments completes the sync!
+  if (targetStatus === "available") {
+    return {
+      ok: delOutcome.errors.length === 0,
+      action: "deleted",
+      igPostId,
+      commentId: null,
+      deletedCount: delOutcome.deleted.length,
+      error: delOutcome.errors[0]?.error,
+    };
+  }
+
+  // 3. Otherwise post the clean 🤖 status comment on IG
+  const message =
+    targetStatus === "sold"
+      ? hatNumber
+        ? `🤖 หมวกใบที่ #${hatNumber} ❌SOLD❌`
+        : `🤖 ❌SOLD❌`
+      : hatNumber
+      ? `🤖 หมวกใบที่ #${hatNumber} ติดจองแล้ว · รอแอดมินเช็กยอดครับ ⏳`
+      : `🤖 ติดจองแล้ว · รอแอดมินเช็กยอดครับ ⏳`;
+
+  try {
+    const params = new URLSearchParams({
+      message,
+      access_token: cfg.token,
+    });
+    const postRes = await fetch(`${cfg.baseHost}/${encodeURIComponent(igPostId)}/comments`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: params.toString(),
+      signal: AbortSignal.timeout(9000),
+    });
+    const postJson = (await postRes.json().catch(() => null)) as {
+      id?: string;
+      error?: { message?: string };
+    } | null;
+
+    if (!postRes.ok || !postJson?.id) {
+      return {
+        ok: false,
+        action: targetStatus === "sold" ? "posted_sold" : "posted_reserved",
+        igPostId,
+        commentId: null,
+        deletedCount: delOutcome.deleted.length,
+        message,
+        error: postJson?.error?.message || `IG API ${postRes.status}`,
+      };
+    }
+
+    return {
+      ok: true,
+      action: targetStatus === "sold" ? "posted_sold" : "posted_reserved",
+      igPostId,
+      commentId: postJson.id,
+      deletedCount: delOutcome.deleted.length,
+      message,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      action: targetStatus === "sold" ? "posted_sold" : "posted_reserved",
+      igPostId,
+      commentId: null,
+      deletedCount: delOutcome.deleted.length,
+      message,
+      error: err instanceof Error ? err.message : "คอมเมนต์ IG ไม่สำเร็จ",
+    };
+  }
+}
