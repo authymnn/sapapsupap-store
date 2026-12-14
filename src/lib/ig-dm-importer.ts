@@ -179,36 +179,51 @@ export function parseThaiShippingFromDmText(rawText: string): {
   };
 }
 
+const PHONE_ANY_RE = /(?:\+?66|0)[\s.\-]?[689]\d[\s.\-]?\d{3}[\s.\-]?\d{4}/;
+const CHATTY_FOLLOWUP_RE = /(?:ได้ไหม|ไหมครับ|ไหมคะ|งงไหม|เหรอ|แบบนี้|รบกวน|สอบถาม|ยืนยันออเดอร์|รับยอด)/i;
+
 function extractShippingFromMessages(msgs: GraphDmMessage[]): {
   parsed: NonNullable<ReturnType<typeof parseThaiShippingFromDmText>>;
   createdAt?: string;
 } | null {
-  for (let idx = 0; idx < msgs.length; idx++) {
-    const m = msgs[idx];
+  // Pass 1: ALWAYS prefer a clean single-message shipping block first!
+  // Prevents chatty follow-up messages ("แบบนี้", "ได้ไหม") from ever merging into a complete address.
+  for (const m of msgs) {
     if (!m.message) continue;
     const p = parseThaiShippingFromDmText(m.message);
     if (p) return { parsed: p, createdAt: m.created_time };
+  }
 
-    const m1 = msgs[idx + 1];
-    if (m1?.message) {
-      const sameFrom = Boolean(m.from?.id && m1.from?.id && m.from.id === m1.from.id);
-      if (sameFrom) {
-        const p2 = parseThaiShippingFromDmText(`${m1.message}\n${m.message}`);
-        if (p2) return { parsed: p2, createdAt: m.created_time };
-      }
+  // Pass 2 (fallback only): combine 2 consecutive same-sender messages sent within 2 mins
+  // ONLY when one bubble has the address and the adjacent bubble has the phone number (split address/phone)
+  for (let idx = 0; idx + 1 < msgs.length; idx++) {
+    const newer = msgs[idx];
+    const older = msgs[idx + 1];
+    if (!newer?.message || !older?.message) continue;
+    const sameFrom = Boolean(newer.from?.id && older.from?.id && newer.from.id === older.from.id);
+    if (!sameFrom) continue;
+    if (CHATTY_FOLLOWUP_RE.test(newer.message) || CHATTY_FOLLOWUP_RE.test(older.message)) continue;
+
+    if (newer.created_time && older.created_time) {
+      const diffMs = Math.abs(
+        new Date(newer.created_time).getTime() - new Date(older.created_time).getTime()
+      );
+      if (diffMs > 180_000) continue; // must be sent within 3 minutes of each other
     }
 
-    const m2 = msgs[idx + 2];
-    if (m1?.message && m2?.message) {
-      const sameFrom = Boolean(
-        m.from?.id && m1.from?.id === m.from.id && m2.from?.id === m.from.id
-      );
-      if (sameFrom) {
-        const p3 = parseThaiShippingFromDmText(`${m2.message}\n${m1.message}\n${m.message}`);
-        if (p3) return { parsed: p3, createdAt: m.created_time };
-      }
+    const newerHasPhone = PHONE_ANY_RE.test(newer.message);
+    const olderHasPhone = PHONE_ANY_RE.test(older.message);
+    const newerHasAddr = ADDRESS_SIGNAL_RE.test(newer.message);
+    const olderHasAddr = ADDRESS_SIGNAL_RE.test(older.message);
+
+    // Only combine when one bubble supplies missing phone/address for the other
+    if ((olderHasAddr && newerHasPhone && !olderHasPhone) || (olderHasPhone && newerHasAddr && !newerHasPhone)) {
+      const combined = `${older.message}\n${newer.message}`;
+      const p2 = parseThaiShippingFromDmText(combined);
+      if (p2) return { parsed: p2, createdAt: newer.created_time };
     }
   }
+
   return null;
 }
 
@@ -465,6 +480,7 @@ export async function scanConfirmedIgDmOrdersForBatch(
       if (msgs.length === 0) continue;
 
       // Find an owner confirmation message sent within the selected time window
+      // (ignore casual discussion questions like "...ได้ไหม")
       const confirmMsg = msgs.find((m) => {
         const fromOwner =
           m.from?.username?.replace(/^@/, "").toLowerCase() === ownerHandle ||
@@ -472,6 +488,7 @@ export async function scanConfirmedIgDmOrdersForBatch(
         if (!fromOwner || !m.message) return false;
         const ts = m.created_time ? new Date(m.created_time).getTime() : 0;
         if (ts > 0 && ts < cutoffMs) return false;
+        if (/[?？]|ได้ไหม|ไหมครับ|ไหมคะ|งงไหม|เหรอ/i.test(m.message)) return false;
         return confirmRe.test(m.message);
       });
 
@@ -543,4 +560,91 @@ export async function scanConfirmedIgDmOrdersForBatch(
   return results.sort(
     (a, b) => new Date(b.confirmedAt).getTime() - new Date(a.confirmedAt).getTime()
   );
+}
+
+export interface CustomerIgDmOrderItem {
+  codes: string[];
+  confirmedAt: string;
+  snippet: string;
+}
+
+/**
+ * Looks up a specific customer's IG DM thread (via their igScopedId) and extracts past ordered
+ * item codes (L239.xx / HAT #xx) & confirmation dates for display inside the Admin Customer Modal.
+ */
+export async function fetchCustomerIgDmHistory(
+  igScopedId?: string | null
+): Promise<{ itemCodes: string[]; sessions: CustomerIgDmOrderItem[] }> {
+  const token = process.env.IG_ACCESS_TOKEN?.trim();
+  const igUserId = process.env.IG_USER_ID?.trim() || "17841464540746251";
+  const ownerHandle = (process.env.IG_USERNAME || "sapapsupap.store")
+    .replace(/^@/, "")
+    .toLowerCase();
+
+  if (!token || !igScopedId?.trim()) {
+    return { itemCodes: [], sessions: [] };
+  }
+
+  const baseHost = token.startsWith("EAA")
+    ? "https://graph.facebook.com/v22.0"
+    : "https://graph.instagram.com/v22.0";
+
+  try {
+    // Direct lookup of the single conversation with this user_id!
+    const convUrl = `${baseHost}/${encodeURIComponent(
+      igUserId
+    )}/conversations?platform=instagram&user_id=${encodeURIComponent(
+      igScopedId.trim()
+    )}&fields=id,updated_time&limit=1&access_token=${encodeURIComponent(token)}`;
+    const convRes = await fetch(convUrl, {
+      cache: "no-store",
+      signal: AbortSignal.timeout(7000),
+    });
+    if (!convRes.ok) return { itemCodes: [], sessions: [] };
+    const convJson = (await convRes.json()) as { data?: Array<{ id: string }> };
+    const convId = convJson.data?.[0]?.id;
+    if (!convId) return { itemCodes: [], sessions: [] };
+
+    const msgRes = await fetch(
+      `${baseHost}/${encodeURIComponent(
+        convId
+      )}/messages?fields=id,message,from,created_time&limit=50&access_token=${encodeURIComponent(
+        token
+      )}`,
+      { cache: "no-store", signal: AbortSignal.timeout(8000) }
+    );
+    if (!msgRes.ok) return { itemCodes: [], sessions: [] };
+    const msgJson = (await msgRes.json()) as { data?: GraphDmMessage[] };
+    const msgs = msgJson.data ?? [];
+
+    const allCodes = new Set<string>();
+    const sessions: CustomerIgDmOrderItem[] = [];
+
+    for (const m of msgs) {
+      const txt = m.message || "";
+      if (!txt) continue;
+      const matched = Array.from(txt.matchAll(/\b(L\d{2,4}\.\d{1,3}|HAT\s*#?\d+)\b/gi)).map((mt) =>
+        mt[1].toUpperCase().replace(/\s+/g, " ")
+      );
+      for (const c of matched) allCodes.add(c);
+
+      const fromOwner =
+        m.from?.username?.replace(/^@/, "").toLowerCase() === ownerHandle ||
+        m.from?.id === igUserId;
+      if (fromOwner && matched.length > 0 && m.created_time) {
+        sessions.push({
+          codes: Array.from(new Set(matched)),
+          confirmedAt: m.created_time,
+          snippet: txt.split(/\r?\n/).slice(0, 2).join(" · ").slice(0, 110),
+        });
+      }
+    }
+
+    return {
+      itemCodes: Array.from(allCodes),
+      sessions: sessions.slice(0, 15),
+    };
+  } catch {
+    return { itemCodes: [], sessions: [] };
+  }
 }

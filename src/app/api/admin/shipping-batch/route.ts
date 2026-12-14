@@ -29,6 +29,7 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const hours = Math.max(6, Math.min(Number(searchParams.get("hours") || 48), 168));
     const includeIg = searchParams.get("includeIg") !== "0";
+    const includePending = searchParams.get("includePending") === "1";
     const cutoffMs = Date.now() - hours * 60 * 60 * 1000;
 
     const [webOrders, igOrders] = await Promise.all([
@@ -39,9 +40,13 @@ export async function GET(req: Request) {
     const entries: ShippingBatchEntry[] = [];
     const seenKeys = new Set<string>();
 
-    // 1. Confirmed Web Orders within timeframe
+    // 1. Confirmed (and optionally pending) Web Orders within timeframe
     for (const o of webOrders) {
-      if (o.status !== "confirmed") continue;
+      const isPending =
+        o.status === "paid_pending_review" ||
+        o.status === "paid_verified" ||
+        o.status === "pending_payment";
+      if (o.status !== "confirmed" && !(includePending && isPending)) continue;
       const ts = new Date(o.updatedAt || o.createdAt).getTime();
       if (ts < cutoffMs) continue;
 

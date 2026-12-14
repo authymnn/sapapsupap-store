@@ -1,0 +1,111 @@
+import { NextResponse } from "next/server";
+import { requireAdminAuth } from "@/lib/admin-auth";
+import { fetchCustomerIgDmHistory } from "@/lib/ig-dm-importer";
+import {
+  getCustomerByPhone,
+  listWebOrders,
+  normalizeThaiPhone,
+  normalizeThaiPostalCode,
+  upsertCustomerProfile,
+} from "@/lib/web-orders";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+export const maxDuration = 30;
+
+export async function GET(req: Request) {
+  const denied = await requireAdminAuth();
+  if (denied) return denied;
+
+  try {
+    const { searchParams } = new URL(req.url);
+    const phone = normalizeThaiPhone(searchParams.get("phone") || "");
+    if (!phone) {
+      return NextResponse.json({ ok: false, error: "เบอร์โทรศัพท์ไม่ถูกต้อง" }, { status: 400 });
+    }
+
+    const [customer, allOrders] = await Promise.all([
+      getCustomerByPhone(phone),
+      listWebOrders(200),
+    ]);
+
+    if (!customer) {
+      return NextResponse.json({ ok: false, error: "ไม่พบข้อมูลลูกค้ารายนี้" }, { status: 404 });
+    }
+
+    const webOrders = allOrders.filter((o) => o.customer.phone === phone);
+    const igHistory = await fetchCustomerIgDmHistory(customer.igScopedId);
+
+    return NextResponse.json({
+      ok: true,
+      customer,
+      webOrders,
+      igHistory,
+    });
+  } catch (err) {
+    console.error("[Admin Customers GET] Error:", err);
+    return NextResponse.json(
+      { ok: false, error: "ไม่สามารถโหลดประวัติลูกค้าได้" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(req: Request) {
+  const denied = await requireAdminAuth();
+  if (denied) return denied;
+
+  try {
+    const body = (await req.json().catch(() => ({}))) as {
+      phone?: string;
+      name?: string;
+      address?: string;
+      postalCode?: string;
+      igHandle?: string;
+    };
+
+    const phone = normalizeThaiPhone(body.phone || "");
+    const name = String(body.name || "").trim();
+    const address = String(body.address || "").trim();
+    const rawPostal = String(body.postalCode || "").trim();
+    const postalCode = rawPostal ? normalizeThaiPostalCode(rawPostal) : null;
+    const igHandle = String(body.igHandle || "").trim().replace(/^@/, "");
+
+    if (!phone) {
+      return NextResponse.json({ ok: false, error: "เบอร์โทรศัพท์ไม่ถูกต้อง" }, { status: 400 });
+    }
+    if (name.length < 2) {
+      return NextResponse.json({ ok: false, error: "กรุณากรอกชื่อลูกค้า" }, { status: 400 });
+    }
+    if (address.length < 6) {
+      return NextResponse.json({ ok: false, error: "กรุณากรอกที่อยู่จัดส่งให้ครบถ้วน" }, { status: 400 });
+    }
+    if (rawPostal && !postalCode) {
+      return NextResponse.json({ ok: false, error: "รหัสไปรษณีย์ต้องเป็นตัวเลข 5 หลัก" }, { status: 400 });
+    }
+
+    const existing = await getCustomerByPhone(phone);
+    const updated = await upsertCustomerProfile({
+      phone,
+      name,
+      address,
+      postalCode: postalCode || undefined,
+      igHandle: igHandle || undefined,
+      igScopedId: existing?.igScopedId,
+      source: existing?.source || "web",
+      incrementOrderCount: false,
+      incrementItemCount: 0,
+    });
+
+    return NextResponse.json({
+      ok: true,
+      customer: updated,
+    });
+  } catch (err) {
+    console.error("[Admin Customers PATCH] Error:", err);
+    return NextResponse.json(
+      { ok: false, error: "ไม่สามารถบันทึกข้อมูลลูกค้าได้" },
+      { status: 500 }
+    );
+  }
+}

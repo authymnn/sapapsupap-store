@@ -5,10 +5,12 @@ import {
   Check,
   CheckCircle2,
   ClipboardList,
+  Clock,
   Copy,
   Database,
   DownloadCloud,
   ExternalLink,
+  History,
   Instagram,
   Loader2,
   MapPin,
@@ -23,6 +25,7 @@ import {
   XCircle,
 } from "lucide-react";
 import type { CustomerProfile, WebOrderRecord } from "@/lib/web-orders";
+import { CustomerDetailModal } from "./CustomerDetailModal";
 import { ShippingBatchModal } from "./ShippingBatchModal";
 
 interface BackendStatus {
@@ -58,12 +61,12 @@ const ORDER_STATUS_META: Record<
       "bg-stone-100 text-stone-700 border-stone-200 dark:bg-[#262421] dark:text-stone-300 dark:border-[#3A3733]",
   },
   paid_pending_review: {
-    label: "รอเช็กยอด",
+    label: "รอยืนยัน",
     className:
       "bg-amber-50 text-amber-900 border-amber-200 dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-800/70",
   },
   paid_verified: {
-    label: "สลิปตรงยอดแล้ว",
+    label: "สลิปตรงยอด · รอยืนยัน",
     className:
       "bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/70",
   },
@@ -78,6 +81,14 @@ const ORDER_STATUS_META: Record<
       "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/70",
   },
 };
+
+function isPendingOrder(o: WebOrderRecord): boolean {
+  return (
+    o.status === "paid_pending_review" ||
+    o.status === "paid_verified" ||
+    o.status === "pending_payment"
+  );
+}
 
 function formatDateTime(iso: string): string {
   try {
@@ -99,27 +110,28 @@ export function AdminOrdersPanel({
   onOrderMutated,
 }: AdminOrdersPanelProps = {}) {
   const [loading, setLoading] = useState(true);
-  const [subTab, setSubTab] = useState<"orders" | "customers">("orders");
+  const [subTab, setSubTab] = useState<"pending" | "orders" | "customers">("pending");
+  const [historyFilter, setHistoryFilter] = useState<"all" | "confirmed" | "cancelled">("all");
   const [orders, setOrders] = useState<WebOrderRecord[]>([]);
   const [customers, setCustomers] = useState<CustomerProfile[]>([]);
   const [totalCustomers, setTotalCustomers] = useState<number>(0);
   const [backend, setBackend] = useState<BackendStatus | null>(null);
   const [query, setQuery] = useState("");
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [sendingTgId, setSendingTgId] = useState<string | null>(null);
   const [testingTg, setTestingTg] = useState(false);
   const [importingIg, setImportingIg] = useState(false);
   const [importCursor, setImportCursor] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [batchModalOpen, setBatchModalOpen] = useState(false);
+  const [selectedCustomer, setSelectedCustomer] = useState<CustomerProfile | null>(null);
   const [customerVisibleCount, setCustomerVisibleCount] = useState(40);
 
   const reportSummary = useCallback(
     (orderList: WebOrderRecord[], custTotal: number) => {
       if (!onOrdersSummary) return;
-      const pendingOrders = orderList.filter(
-        (o) => o.status === "paid_pending_review" || o.status === "paid_verified"
-      ).length;
+      const pendingOrders = orderList.filter(isPendingOrder).length;
       onOrdersSummary({
         totalOrders: orderList.length,
         pendingOrders,
@@ -158,6 +170,15 @@ export function AdminOrdersPanel({
     void loadData();
   }, [loadData]);
 
+  const buildOrderPackingText = (order: WebOrderRecord) => {
+    const postal = order.customer.postalCode?.trim() || "";
+    const addr = postal
+      ? `${order.customer.address.replace(new RegExp(`\\s*${postal}\\.?\\s*$`), "").trim()} ${postal}.`
+      : `${order.customer.address.trim()}.`;
+    const codes = order.items.map((i) => i.code).join(", ");
+    return `${order.customer.name.trim()}\n${addr}  ${order.customer.phone}\n\n${codes}`;
+  };
+
   const handleOrderAction = async (
     order: WebOrderRecord,
     action: "confirm_sold" | "cancel_release" | "resend_ig_dm"
@@ -192,7 +213,7 @@ export function AdminOrdersPanel({
       const dmNote = data.igDmConfirmed
         ? `ส่งแชทยืนยันเข้า IG ${igHandleText} แล้ว`
         : data.igDmReason === "outside_24h"
-        ? `แชท IG ${igHandleText} เกิน 24 ชม. (รอลูกค้าทักแชทมาก่อนแล้วกดส่งซ้ำได้)`
+        ? `แชท IG ${igHandleText} เกิน 24 ชม. (รอลูกค้าทักมาแล้วกดส่งซ้ำได้)`
         : data.igDmReason === "no_igsid"
         ? `ยังไม่พบแชท IG ของ ${igHandleText} (รอลูกค้าทักมา 1 ครั้งแล้วกดส่งซ้ำได้)`
         : data.igDmError
@@ -236,6 +257,48 @@ export function AdminOrdersPanel({
       setFeedback({ type: "err", text: "เกิดข้อผิดพลาดในการเชื่อมต่อ" });
     } finally {
       setBusyOrderId(null);
+    }
+  };
+
+  const handleSendLabelsToTelegram = async (
+    keyId: string,
+    title: string,
+    orderList: WebOrderRecord[]
+  ) => {
+    if (orderList.length === 0) return;
+    setSendingTgId(keyId);
+    setFeedback(null);
+    try {
+      const batchText =
+        orderList.length === 1
+          ? `ที่อยู่จัดส่ง:\n${buildOrderPackingText(orderList[0])}`
+          : [...orderList]
+              .reverse()
+              .map((o, idx) => `${idx + 1}.\nที่อยู่จัดส่ง:\n${buildOrderPackingText(o)}`)
+              .join("\n\n");
+
+      const res = await fetch("/api/admin/shipping-batch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title,
+          count: orderList.length,
+          batchText,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        setFeedback({ type: "err", text: data?.error || "ส่งป้ายจ่าหน้าเข้า Telegram ไม่สำเร็จ" });
+        return;
+      }
+      setFeedback({
+        type: "ok",
+        text: `ส่งป้ายจ่าหน้า (${orderList.length} ออเดอร์) เข้ากลุ่ม Telegram แล้ว (แตะข้อความใน Telegram เพื่อก๊อปได้เลย)`,
+      });
+    } catch {
+      setFeedback({ type: "err", text: "เชื่อมต่อ Telegram ไม่สำเร็จ" });
+    } finally {
+      setSendingTgId(null);
     }
   };
 
@@ -286,15 +349,6 @@ export function AdminOrdersPanel({
     }
   };
 
-  const buildOrderPackingText = (order: WebOrderRecord) => {
-    const postal = order.customer.postalCode?.trim() || "";
-    const addr = postal
-      ? `${order.customer.address.replace(new RegExp(`\\s*${postal}\\.?\\s*$`), "").trim()} ${postal}.`
-      : `${order.customer.address.trim()}.`;
-    const codes = order.items.map((i) => i.code).join(", ");
-    return `${order.customer.name.trim()}\n${addr}  ${order.customer.phone}\n\n${codes}`;
-  };
-
   const handleTestTelegram = async () => {
     setTestingTg(true);
     setFeedback(null);
@@ -320,33 +374,54 @@ export function AdminOrdersPanel({
     }
   };
 
-  const filteredOrders = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return orders;
-    return orders.filter((o) => {
-      const hay = [
-        o.orderId,
-        o.customer.name,
-        o.customer.phone,
-        o.customer.address,
-        o.customer.igHandle || "",
-        o.slip?.transRef || "",
-        ...o.items.map((i) => `${i.code} ${i.title}`),
-      ]
-        .join(" ")
-        .toLowerCase();
-      return hay.includes(q);
-    });
-  }, [orders, query]);
+  const pendingOrdersList = useMemo(() => orders.filter(isPendingOrder), [orders]);
+
+  const filterBySearch = useCallback(
+    (list: WebOrderRecord[]) => {
+      const q = query.trim().toLowerCase();
+      if (!q) return list;
+      return list.filter((o) => {
+        const hay = [
+          o.orderId,
+          o.customer.name,
+          o.customer.phone,
+          o.customer.address,
+          o.customer.igHandle || "",
+          o.slip?.transRef || "",
+          ...o.items.map((i) => `${i.code} ${i.title}`),
+        ]
+          .join(" ")
+          .toLowerCase();
+        return hay.includes(q);
+      });
+    },
+    [query]
+  );
+
+  const visibleOrders = useMemo(() => {
+    if (subTab === "pending") {
+      return filterBySearch(pendingOrdersList);
+    }
+    const base =
+      historyFilter === "all"
+        ? orders
+        : orders.filter((o) => o.status === historyFilter);
+    return filterBySearch(base);
+  }, [subTab, pendingOrdersList, orders, historyFilter, filterBySearch]);
 
   const filteredCustomers = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return customers;
     return customers.filter((c) => {
-      const hay = `${c.phone} ${c.name} ${c.address} ${c.igHandle || ""}`.toLowerCase();
+      const hay = `${c.phone} ${c.name} ${c.address} ${c.postalCode || ""} ${c.igHandle || ""}`.toLowerCase();
       return hay.includes(q);
     });
   }, [customers, query]);
+
+  const handleCustomerUpdated = (updated: CustomerProfile) => {
+    setCustomers((prev) => prev.map((c) => (c.phone === updated.phone ? updated : c)));
+    setSelectedCustomer(updated);
+  };
 
   return (
     <section className="space-y-3.5">
@@ -452,32 +527,46 @@ export function AdminOrdersPanel({
         )}
       </div>
 
-      {/* Sub-tabs & Search */}
+      {/* 3 Sub-tabs (รอยืนยัน / ออเดอร์ทั้งหมด / ลูกค้า) + Search */}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="grid grid-cols-2 gap-1.5 sm:flex sm:items-center">
+        <div className="grid grid-cols-3 gap-1.5 sm:flex sm:items-center">
+          <button
+            type="button"
+            onClick={() => setSubTab("pending")}
+            className={`inline-flex items-center justify-center gap-1 rounded-xl px-2.5 py-2 text-xs font-bold transition sm:px-3.5 ${
+              subTab === "pending"
+                ? "bg-amber-500 text-white shadow-2xs"
+                : "bg-white text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-50 dark:bg-[#191816] dark:text-stone-300 dark:ring-[#2C2A26] dark:hover:bg-[#24221F]"
+            }`}
+          >
+            <Clock className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">รอยืนยัน ({pendingOrdersList.length})</span>
+          </button>
+
           <button
             type="button"
             onClick={() => setSubTab("orders")}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+            className={`inline-flex items-center justify-center gap-1 rounded-xl px-2.5 py-2 text-xs font-bold transition sm:px-3.5 ${
               subTab === "orders"
                 ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                 : "bg-white text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-50 dark:bg-[#191816] dark:text-stone-300 dark:ring-[#2C2A26] dark:hover:bg-[#24221F]"
             }`}
           >
-            <PackageCheck className="h-3.5 w-3.5" />
-            <span>ออเดอร์ ({orders.length})</span>
+            <PackageCheck className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">ทั้งหมด ({orders.length})</span>
           </button>
+
           <button
             type="button"
             onClick={() => setSubTab("customers")}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
+            className={`inline-flex items-center justify-center gap-1 rounded-xl px-2.5 py-2 text-xs font-bold transition sm:px-3.5 ${
               subTab === "customers"
                 ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                 : "bg-white text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-50 dark:bg-[#191816] dark:text-stone-300 dark:ring-[#2C2A26] dark:hover:bg-[#24221F]"
             }`}
           >
-            <Users className="h-3.5 w-3.5" />
-            <span>ลูกค้า ({totalCustomers || customers.length})</span>
+            <Users className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">ลูกค้า ({totalCustomers || customers.length})</span>
           </button>
         </div>
 
@@ -493,26 +582,178 @@ export function AdminOrdersPanel({
         </div>
       </div>
 
+      {/* History Status Filter Chips (only on "ทั้งหมด" tab) */}
+      {subTab === "orders" && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+            {(
+              [
+                { id: "all", label: `ทุกสถานะ (${orders.length})` },
+                {
+                  id: "confirmed",
+                  label: `ยืนยันแล้ว (${orders.filter((o) => o.status === "confirmed").length})`,
+                },
+                {
+                  id: "cancelled",
+                  label: `ยกเลิกแล้ว (${orders.filter((o) => o.status === "cancelled").length})`,
+                },
+              ] as const
+            ).map((chip) => (
+              <button
+                key={chip.id}
+                type="button"
+                onClick={() => setHistoryFilter(chip.id)}
+                className={`rounded-full px-3 py-1 transition ${
+                  historyFilter === chip.id
+                    ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                    : "bg-white text-stone-600 ring-1 ring-[#E6E0D5] dark:bg-[#191816] dark:text-stone-300 dark:ring-[#2C2A26]"
+                }`}
+              >
+                {chip.label}
+              </button>
+            ))}
+          </div>
+
+          {visibleOrders.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() =>
+                  void handleCopyText(
+                    "bulk_copy_orders",
+                    [...visibleOrders]
+                      .reverse()
+                      .map((o, i) => `${i + 1}.\nที่อยู่จัดส่ง:\n${buildOrderPackingText(o)}`)
+                      .join("\n\n")
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-white px-2.5 py-1 text-[11px] font-bold text-[#181715] dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-200"
+              >
+                {copiedId === "bulk_copy_orders" ? (
+                  <>
+                    <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                    <span>ก๊อปรวมแล้ว</span>
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" />
+                    <span>ก๊อปจ่าหน้ารวม ({visibleOrders.length})</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                disabled={sendingTgId === "bulk_orders"}
+                onClick={() =>
+                  void handleSendLabelsToTelegram(
+                    "bulk_orders",
+                    "สรุปป้ายจ่าหน้าออเดอร์เว็บ",
+                    visibleOrders
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-xl bg-sky-600 px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-50"
+              >
+                {sendingTgId === "bulk_orders" ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Send className="h-3 w-3" />
+                )}
+                <span>ส่งเข้า TG</span>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Pending Quick Summary Bar */}
+      {subTab === "pending" && visibleOrders.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs dark:border-amber-800/70 dark:bg-amber-950/40">
+          <span className="font-bold text-amber-900 dark:text-amber-200">
+            มี {visibleOrders.length} ออเดอร์รอยืนยัน / ตรวจสอบยอดถุงเงิน
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                void handleCopyText(
+                  "bulk_copy_pending",
+                  [...visibleOrders]
+                    .reverse()
+                    .map((o, i) => `${i + 1}.\nที่อยู่จัดส่ง:\n${buildOrderPackingText(o)}`)
+                    .join("\n\n")
+                )
+              }
+              className="inline-flex items-center gap-1 rounded-xl bg-white px-2.5 py-1 text-[11px] font-bold text-[#181715] ring-1 ring-amber-200 dark:bg-[#191816] dark:text-stone-100 dark:ring-amber-800/70"
+            >
+              {copiedId === "bulk_copy_pending" ? (
+                <>
+                  <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                  <span>ก๊อปรวมแล้ว</span>
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3 w-3" />
+                  <span>ก๊อปจ่าหน้ารวม ({visibleOrders.length})</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              disabled={sendingTgId === "bulk_pending"}
+              onClick={() =>
+                void handleSendLabelsToTelegram(
+                  "bulk_pending",
+                  "สรุปป้ายจ่าหน้า (ออเดอร์รอยืนยัน)",
+                  visibleOrders
+                )
+              }
+              className="inline-flex items-center gap-1 rounded-xl bg-sky-600 px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-50"
+            >
+              {sendingTgId === "bulk_pending" ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Send className="h-3 w-3" />
+              )}
+              <span>ส่งสรุปเข้า TG</span>
+            </button>
+          </div>
+        </div>
+      )}
+
       {loading ? (
         <div className="flex items-center justify-center rounded-2xl border border-[#E6E0D5] bg-white py-12 text-xs font-semibold text-stone-500 dark:border-[#2C2A26] dark:bg-[#191816] dark:text-stone-400">
           <Loader2 className="mr-2 h-4 w-4 animate-spin" />
           กำลังโหลดข้อมูล...
         </div>
-      ) : subTab === "orders" ? (
-        filteredOrders.length === 0 ? (
+      ) : subTab === "pending" || subTab === "orders" ? (
+        visibleOrders.length === 0 ? (
           <div className="rounded-2xl border border-[#E6E0D5] bg-white py-12 text-center dark:border-[#2C2A26] dark:bg-[#191816]">
             <p className="text-sm font-bold text-stone-700 dark:text-stone-200">
-              ยังไม่มีออเดอร์ผ่านเว็บ
+              {subTab === "pending"
+                ? "ไม่มีออเดอร์ค้างรอยืนยัน 🎉"
+                : "ยังไม่มีออเดอร์ในหมวดนี้"}
             </p>
             <p className="mt-1 px-4 text-xs text-stone-500 dark:text-stone-400">
-              เมื่อลูกค้าสแกนจ่ายผ่านเว็บ รายการจะเข้ามาแสดงที่นี่และแจ้งเข้า Telegram ทันที
+              {subTab === "pending"
+                ? "เมื่อลูกค้าสแกนจ่ายผ่านเว็บ รายการใหม่จะมาขึ้นที่หน้านี้เพื่อให้กดยืนยัน SOLD หรือยกเลิก"
+                : "กดแท็บ รอยืนยัน หรือดูประวัติออเดอร์ทั้งหมดได้ที่นี่"}
             </p>
+            {subTab === "pending" && orders.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSubTab("orders")}
+                className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#181715] px-4 py-1.5 text-xs font-bold text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+              >
+                <span>ดูประวัติออเดอร์ทั้งหมด ({orders.length})</span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="space-y-2.5">
-            {filteredOrders.map((order) => {
+            {visibleOrders.map((order) => {
               const statusMeta = ORDER_STATUS_META[order.status];
               const isBusy = busyOrderId === order.orderId;
+              const isSendingTg = sendingTgId === order.orderId;
               return (
                 <div
                   key={order.orderId}
@@ -641,25 +882,47 @@ export function AdminOrdersPanel({
 
                   {/* Actions */}
                   <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void handleCopyText(`lbl_${order.orderId}`, buildOrderPackingText(order))
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-1.5 text-[11.5px] font-bold text-[#181715] transition hover:border-[#181715] dark:border-[#34312D] dark:bg-[#24221F] dark:text-stone-200 dark:hover:border-stone-500"
-                    >
-                      {copiedId === `lbl_${order.orderId}` ? (
-                        <>
-                          <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                          <span className="text-emerald-700 dark:text-emerald-300">ก๊อปแล้ว</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3.5 w-3.5" />
-                          <span>ก๊อปป้ายจ่าหน้า</span>
-                        </>
-                      )}
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopyText(`lbl_${order.orderId}`, buildOrderPackingText(order))
+                        }
+                        className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-[11.5px] font-bold text-[#181715] transition hover:border-[#181715] dark:border-[#34312D] dark:bg-[#24221F] dark:text-stone-200 dark:hover:border-stone-500"
+                      >
+                        {copiedId === `lbl_${order.orderId}` ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                            <span className="text-emerald-700 dark:text-emerald-300">ก๊อปแล้ว</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" />
+                            <span>ก๊อปจ่าหน้า</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isSendingTg}
+                        onClick={() =>
+                          void handleSendLabelsToTelegram(
+                            order.orderId,
+                            `ป้ายจ่าหน้า #${order.orderId}`,
+                            [order]
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-xl border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-[11.5px] font-bold text-sky-800 transition hover:bg-sky-600 hover:text-white disabled:opacity-50 dark:border-sky-800/70 dark:bg-sky-950/40 dark:text-sky-300 dark:hover:bg-sky-600 dark:hover:text-white"
+                      >
+                        {isSendingTg ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Send className="h-3.5 w-3.5" />
+                        )}
+                        <span>ส่งจ่าหน้า TG</span>
+                      </button>
+                    </div>
 
                     {order.status !== "cancelled" ? (
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -748,7 +1011,16 @@ export function AdminOrdersPanel({
               return (
                 <div
                   key={c.phone}
-                  className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 text-xs shadow-2xs dark:border-[#2C2A26] dark:bg-[#191816]"
+                  onClick={() => setSelectedCustomer(c)}
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setSelectedCustomer(c);
+                    }
+                  }}
+                  className="cursor-pointer rounded-2xl border border-[#E6E0D5] bg-white p-3.5 text-xs shadow-2xs transition hover:border-[#181715] dark:border-[#2C2A26] dark:bg-[#191816] dark:hover:border-stone-500"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -778,27 +1050,40 @@ export function AdminOrdersPanel({
                   <p className="mt-1.5 leading-snug text-stone-600 dark:text-stone-300">
                     {addrFull}
                   </p>
-                  <div className="mt-2 flex items-center justify-between gap-2">
+                  <div className="mt-2.5 flex items-center justify-between gap-2">
                     <span className="text-[10px] text-stone-400">
                       {formatDateTime(c.updatedAt)}
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyText(`cust_${c.phone}`, copyAddr)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#FAF8F4] px-2.5 py-1 text-[11px] font-bold text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-100 dark:bg-[#24221F] dark:text-stone-200 dark:ring-[#34312D] dark:hover:bg-[#2D2A26]"
+                    <div
+                      className="flex items-center gap-1.5"
+                      onClick={(e) => e.stopPropagation()}
                     >
-                      {copiedId === `cust_${c.phone}` ? (
-                        <>
-                          <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                          <span className="text-emerald-700 dark:text-emerald-300">ก๊อปแล้ว</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3 w-3" />
-                          <span>ก๊อปที่อยู่</span>
-                        </>
-                      )}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedCustomer(c)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#181715] px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-stone-800 dark:bg-[#F3EFE8] dark:text-[#111110]"
+                      >
+                        <History className="h-3 w-3" />
+                        <span>ประวัติ / แก้ไข</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyText(`cust_${c.phone}`, copyAddr)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-[#FAF8F4] px-2.5 py-1 text-[11px] font-bold text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-100 dark:bg-[#24221F] dark:text-stone-200 dark:ring-[#34312D] dark:hover:bg-[#2D2A26]"
+                      >
+                        {copiedId === `cust_${c.phone}` ? (
+                          <>
+                            <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                            <span className="text-emerald-700 dark:text-emerald-300">ก๊อปแล้ว</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3 w-3" />
+                            <span>ก๊อปที่อยู่</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -820,6 +1105,14 @@ export function AdminOrdersPanel({
 
       {batchModalOpen && (
         <ShippingBatchModal onClose={() => setBatchModalOpen(false)} />
+      )}
+
+      {selectedCustomer && (
+        <CustomerDetailModal
+          customer={selectedCustomer}
+          onClose={() => setSelectedCustomer(null)}
+          onUpdated={handleCustomerUpdated}
+        />
       )}
     </section>
   );

@@ -42,6 +42,7 @@ function formatShortTime(iso: string): string {
 export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
   const [hours, setHours] = useState(48);
   const [includeIg, setIncludeIg] = useState(true);
+  const [includePending, setIncludePending] = useState(true);
   const [numbered, setNumbered] = useState(true);
   const [includePrefix, setIncludePrefix] = useState(true);
   const [loading, setLoading] = useState(true);
@@ -51,12 +52,12 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
   const [sendingTg, setSendingTg] = useState(false);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
-  const loadBatch = useCallback(async (h: number, withIg: boolean) => {
+  const loadBatch = useCallback(async (h: number, withIg: boolean, withPending: boolean) => {
     setLoading(true);
     setFeedback(null);
     try {
       const res = await fetch(
-        `/api/admin/shipping-batch?hours=${h}&includeIg=${withIg ? "1" : "0"}`,
+        `/api/admin/shipping-batch?hours=${h}&includeIg=${withIg ? "1" : "0"}&includePending=${withPending ? "1" : "0"}`,
         { cache: "no-store" }
       );
       const data = await res.json().catch(() => null);
@@ -77,8 +78,8 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
   }, []);
 
   useEffect(() => {
-    void loadBatch(hours, includeIg);
-  }, [hours, includeIg, loadBatch]);
+    void loadBatch(hours, includeIg, includePending);
+  }, [hours, includeIg, includePending, loadBatch]);
 
   const toggleId = (id: string) => {
     setSelectedIds((prev) => {
@@ -219,7 +220,7 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
               </label>
               <button
                 type="button"
-                onClick={() => void loadBatch(hours, includeIg)}
+                onClick={() => void loadBatch(hours, includeIg, includePending)}
                 disabled={loading}
                 aria-label="รีโหลดรอบจัดส่ง"
                 className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-white text-stone-600 ring-1 ring-[#E2DCD1] dark:bg-[#22201D] dark:text-stone-300 dark:ring-[#34312D]"
@@ -230,7 +231,16 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <label className="inline-flex cursor-pointer items-center gap-1 font-semibold text-stone-600 dark:text-stone-300">
+                <input
+                  type="checkbox"
+                  checked={includePending}
+                  onChange={(e) => setIncludePending(e.target.checked)}
+                  className="accent-amber-600"
+                />
+                <span>รวมรอยืนยัน</span>
+              </label>
               <label className="inline-flex cursor-pointer items-center gap-1 font-semibold text-stone-600 dark:text-stone-300">
                 <input
                   type="checkbox"

@@ -237,6 +237,33 @@ export async function deleteIgBotComments(
   await Promise.all(
     Array.from(targetsByCommentId.values()).map(async ({ code, commentId }) => {
       try {
+        // Safety guard: verify comment belongs to @sapapsupap.store and is a 🤖 bot comment before deleting
+        const checkUrl = `${cfg.baseHost}/${encodeURIComponent(
+          commentId
+        )}?fields=id,text,username&access_token=${encodeURIComponent(cfg.token)}`;
+        const checkRes = await fetch(checkUrl, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(7000),
+        });
+        if (checkRes.ok) {
+          const meta = (await checkRes.json().catch(() => null)) as {
+            text?: string;
+            username?: string;
+          } | null;
+          if (meta?.text && !isBotCommentText(meta.text)) {
+            errors.push({ code, error: "ข้ามการลบ: ไม่ใช่คอมเมนต์ของบอท 🤖" });
+            return;
+          }
+          const commentOwner = meta?.username?.replace(/^@/, "").toLowerCase();
+          if (commentOwner && commentOwner !== cfg.ownerHandle) {
+            errors.push({ code, error: "ข้ามการลบ: ไม่ใช่คอมเมนต์ของบัญชีร้าน" });
+            return;
+          }
+        } else if (checkRes.status === 404) {
+          alreadyGone.push({ code, commentId });
+          return;
+        }
+
         const url = `${cfg.baseHost}/${encodeURIComponent(
           commentId
         )}?access_token=${encodeURIComponent(cfg.token)}`;
