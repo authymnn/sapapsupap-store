@@ -114,7 +114,7 @@ export async function POST(req: Request) {
           stage: "ai_vision",
           error:
             aiAudit.rejectReason ||
-            "AI ตรวจสอบสลิปไม่ผ่าน (ยอดเงินหรือวันเวลาไม่ตรง) กรุณาแนบสลิปใหม่ครับ",
+            "ตรวจสอบสลิปไม่ผ่าน (ยอดเงินหรือวันเวลาไม่ตรง) กรุณาแนบสลิปใหม่ครับ",
           aiReport: {
             provider: aiAudit.provider,
             model: aiAudit.model ?? null,
@@ -141,7 +141,7 @@ export async function POST(req: Request) {
           stage: "ai_unavailable",
           aiUnavailableReason: aiAudit.unavailableReason ?? null,
           error:
-            "ระบบ AI ตรวจสอบสลิปไม่พร้อมใช้งานชั่วคราว ไม่สามารถยืนยันยอดเงินอัตโนมัติได้ กรุณาลองแนบใหม่อีกครั้ง หรือเลือก \"จ่ายผ่านแอดมิน IG\" แทนครับ",
+            "ระบบตรวจสอบสลิปไม่พร้อมใช้งานชั่วคราว ไม่สามารถยืนยันยอดเงินอัตโนมัติได้ กรุณาลองแนบใหม่อีกครั้ง หรือเลือก \"จ่ายผ่านแอดมิน IG\" แทนครับ",
         },
         { status: 503 }
       );

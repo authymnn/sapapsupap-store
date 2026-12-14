@@ -622,7 +622,7 @@ export function CartDrawer({
         setInspectToken(null);
         setSlipError(
           data?.error ||
-            "AI ตรวจสอบสลิปไม่ผ่าน (ยอดหรือเวลาไม่ตรง) กรุณาแนบสลิปใหม่ครับ"
+            "ตรวจสอบสลิปไม่ผ่าน (ยอดหรือเวลาไม่ตรง) กรุณาแนบสลิปใหม่ครับ"
         );
         return;
       }
@@ -634,7 +634,7 @@ export function CartDrawer({
       if (seq !== inspectSeqRef.current) return;
       setSlipPassed(false);
       setInspectToken(null);
-      setSlipError("เชื่อมต่อระบบ AI ตรวจสลิปไม่สำเร็จ กรุณาลองเลือกรูปสลิปใหม่อีกครั้งครับ");
+      setSlipError("เชื่อมต่อระบบตรวจสอบสลิปไม่สำเร็จ กรุณาลองเลือกรูปสลิปใหม่อีกครั้งครับ");
     } finally {
       if (seq === inspectSeqRef.current) {
         setInspectingSlip(false);
@@ -663,7 +663,7 @@ export function CartDrawer({
       return;
     }
     if (!slipPassed || !inspectToken) {
-      setSlipError("สลิปยังไม่ผ่านการตรวจจาก AI กรุณาแนบสลิปที่มียอดและเวลาถูกต้องก่อนครับ");
+      setSlipError("สลิปยังไม่ผ่านการตรวจสอบ กรุณาแนบสลิปที่มียอดและเวลาถูกต้องก่อนครับ");
       return;
     }
 
@@ -905,11 +905,11 @@ export function CartDrawer({
                     <strong className="text-emerald-700 dark:text-emerald-400">
                       {completedOrder.verificationTier === "bank_api"
                         ? "ตรวจสลิปตรงยอดผ่านระบบธนาคารแล้ว"
-                        : "AI ตรวจสลิปตรงยอดและเวลาผ่านแล้ว · รอแอดมินยืนยัน"}
+                        : "ตรวจสอบสลิปตรงยอดและเวลาแล้ว · รอแอดมินยืนยัน"}
                     </strong>
                   </p>
                   {completedOrder.verifiedAmount != null && (
-                    <p>ยอดที่ AI ตรวจได้: ฿{completedOrder.verifiedAmount.toLocaleString()}</p>
+                    <p>ยอดที่ตรวจสอบได้: ฿{completedOrder.verifiedAmount.toLocaleString()}</p>
                   )}
                   {completedOrder.slipDate && <p>เวลาโอนบนสลิป: {completedOrder.slipDate}</p>}
                   {completedOrder.sendingBankName && (
@@ -1053,7 +1053,7 @@ export function CartDrawer({
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <p className="text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
-                      แนบสลิปการโอนเงิน (AI ตรวจยอดและเวลาทันที)
+                      แนบสลิปการโอนเงิน (ตรวจสอบยอดและเวลาอัตโนมัติ)
                     </p>
                     <p className="text-[11px] text-stone-500 dark:text-stone-400">
                       ใช้รูปสลิปเต็มใบจากแอปธนาคารที่มี QR มุมล่าง — ถ้ายอด/เวลาไม่ตรงระบบจะแจ้งทันที
@@ -1084,7 +1084,7 @@ export function CartDrawer({
                       กดเพื่อเลือกรูปสลิปโอนเงิน
                     </span>
                     <span className="text-[11px] text-stone-500 dark:text-stone-400">
-                      AI จะอ่านยอด ฿{createdOrder.grandTotal.toLocaleString()}, เวลาโอน, ชื่อร้าน และ Mini-QR อัตโนมัติ
+                      ระบบจะตรวจสอบยอด ฿{createdOrder.grandTotal.toLocaleString()}, เวลาโอน, ชื่อร้าน และ QR อัตโนมัติ
                     </span>
                   </button>
                 ) : (
@@ -1108,17 +1108,17 @@ export function CartDrawer({
                           <>
                             <p className="flex items-center gap-1.5 text-xs font-extrabold text-sky-900 dark:text-sky-200">
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              <span>AI กำลังตรวจสอบสลิป...</span>
+                              <span>กำลังตรวจสอบสลิป...</span>
                             </p>
                             <p className="mt-0.5 text-[11px] text-sky-700 dark:text-sky-300">
-                              กำลังเช็กยอด ฿{createdOrder.grandTotal.toLocaleString()}, เวลาโอน, ชื่อบัญชี และ Mini-QR
+                              กำลังเช็กยอด ฿{createdOrder.grandTotal.toLocaleString()}, เวลาโอน, ชื่อบัญชี และ QR
                             </p>
                           </>
                         ) : slipPassed ? (
                           <>
                             <p className="flex items-center gap-1 text-xs font-extrabold text-emerald-800 dark:text-emerald-200">
                               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-                              <span>AI ตรวจสลิปผ่านครบทุกข้อ!</span>
+                              <span>ตรวจสอบสลิปผ่านครบทุกข้อ!</span>
                             </p>
                             <div className="mt-1 space-y-0.5 text-[11px] text-emerald-900 dark:text-emerald-300">
                               {slipAiReport?.amountBaht != null && (
@@ -1146,7 +1146,7 @@ export function CartDrawer({
                           <>
                             <p className="flex items-center gap-1 text-xs font-extrabold text-rose-800 dark:text-rose-200">
                               <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
-                              <span>AI เบรค! ตรวจสอบสลิปไม่ผ่าน</span>
+                              <span>ตรวจสอบสลิปไม่ผ่าน</span>
                             </p>
                             {slipAiReport && (
                               <div className="mt-1 space-y-0.5 text-[11px] text-rose-900 dark:text-rose-200">
@@ -1217,7 +1217,7 @@ export function CartDrawer({
                 {inspectingSlip ? (
                   <>
                     <Loader2 className="h-4 w-4 animate-spin" />
-                    <span>AI กำลังตรวจสลิป...</span>
+                    <span>กำลังตรวจสอบสลิป...</span>
                   </>
                 ) : submittingSlip ? (
                   <>
@@ -1227,7 +1227,7 @@ export function CartDrawer({
                 ) : !slipFile ? (
                   <>
                     <ShieldCheck className="h-4 w-4" />
-                    <span>กรุณาแนบสลิปเพื่อให้ AI ตรวจก่อน</span>
+                    <span>กรุณาแนบสลิปเพื่อตรวจสอบก่อน</span>
                   </>
                 ) : !slipPassed ? (
                   <>

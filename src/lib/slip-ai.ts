@@ -375,7 +375,7 @@ export function evaluateSlipExtraction(
   if (slipMs === null) {
     // Couldn't parse exact timestamp — require readable date/time!
     timeValid = false;
-    timeErrorDetail = "AI ไม่สามารถอ่านวันและเวลาโอนบนสลิปได้ชัดเจน กรุณาแนบรูปสลิปเต็มใบที่ไม่ถูกครอปครับ";
+    timeErrorDetail = "ไม่สามารถอ่านวันและเวลาโอนบนสลิปได้ชัดเจน กรุณาแนบรูปสลิปเต็มใบที่ไม่ถูกครอปครับ";
   } else {
     const earliestAllowed = Math.min(orderCreatedMs - 45 * 60 * 1000, nowMs - 45 * 60 * 1000);
     const maxAgeMs = 4 * 60 * 60 * 1000;
@@ -383,7 +383,7 @@ export function evaluateSlipExtraction(
 
     if (slipMs < earliestAllowed || nowMs - slipMs > maxAgeMs) {
       timeValid = false;
-      timeErrorDetail = `เวลาในสลิปไม่ตรงรอบออเดอร์ (สลิปเก่า)! AI อ่านเวลาโอนได้ "${
+      timeErrorDetail = `เวลาในสลิปไม่ตรงรอบออเดอร์ (สลิปเก่า)! เวลาโอนในสลิปคือ "${
         extraction.transferDateRaw || extraction.transferDateIso
       }" — กรุณาโอนและแนบสลิปล่าสุดสำหรับออเดอร์นี้ครับ`;
     } else if (slipMs > latestAllowed) {
@@ -404,14 +404,14 @@ export function evaluateSlipExtraction(
   } else if (!amountMatch) {
     rejectReason =
       extraction.amountBaht !== null
-        ? `ยอดโอนไม่ตรง! AI อ่านยอดในสลิปได้ ฿${extraction.amountBaht.toLocaleString()} แต่ยอดที่ต้องชำระคือ ฿${expectedAmount.toLocaleString()} — กรุณาโอนให้ครบตรงยอดแล้วแนบสลิปใหม่ครับ`
-        : `AI อ่านยอดเงินในสลิปไม่ชัดเจน (ต้องโอน ฿${expectedAmount.toLocaleString()}) กรุณาแนบรูปสลิปเต็มใบที่คมชัดอีกครั้งครับ`;
+        ? `ยอดโอนไม่ตรง! ยอดในสลิปคือ ฿${extraction.amountBaht.toLocaleString()} แต่ยอดที่ต้องชำระคือ ฿${expectedAmount.toLocaleString()} — กรุณาโอนให้ครบตรงยอดแล้วแนบสลิปใหม่ครับ`
+        : `อ่านยอดเงินในสลิปไม่ชัดเจน (ต้องโอน ฿${expectedAmount.toLocaleString()}) กรุณาแนบรูปสลิปเต็มใบที่คมชัดอีกครั้งครับ`;
   } else if (!timeValid) {
     rejectReason = timeErrorDetail;
   } else if (!recipientMatch) {
-    rejectReason = `ชื่อบัญชีปลายทางไม่ตรง! AI อ่านผู้รับได้ "${extraction.recipientName}" (ต้องโอนเข้า สภาพสุภาพ.สโตร์ / น.ส. ญาณิศา เนื่องโนราช) กรุณาตรวจสอบแล้วแนบสลิปใหม่ครับ`;
+    rejectReason = `ชื่อบัญชีปลายทางไม่ตรง! ผู้รับในสลิปคือ "${extraction.recipientName}" (ต้องโอนเข้า สภาพสุภาพ.สโตร์ / น.ส. ญาณิศา เนื่องโนราช) กรุณาตรวจสอบแล้วแนบสลิปใหม่ครับ`;
   } else if (!noTamperSignals) {
-    rejectReason = `AI ตรวจพบความผิดปกติบนรูปสลิป (${extraction.suspiciousEditSignals}) กรุณาแนบสลิปต้นฉบับจากแอปธนาคารครับ`;
+    rejectReason = `ตรวจพบความผิดปกติบนรูปสลิป (${extraction.suspiciousEditSignals}) กรุณาแนบสลิปต้นฉบับจากแอปธนาคารครับ`;
   }
 
   return {
