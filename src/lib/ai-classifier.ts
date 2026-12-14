@@ -26,6 +26,9 @@ const SOLD_PATTERNS = [
 ];
 
 const RESERVED_PATTERNS = [
+  /\d+\s*คิว/i,
+  /ติดคิว|คิว\s*dm|มีคิว|จองคิว|ต่อคิว/i,
+  /รับ\s*c?f/i,
   /ติดจอง/,
   /จองแล้ว/,
   /รอโอน/,
@@ -34,6 +37,15 @@ const RESERVED_PATTERNS = [
   /\breserved\b/i,
   /\bon\s*hold\b/i,
   /⏳/,
+];
+
+const AVAILABLE_OVERRIDE_PATTERNS = [
+  /หลุดจอง/,
+  /หลุดคิว/,
+  /ว่างแล้ว/,
+  /ว่างครับ|ว่างค่ะ/,
+  /เปิดว่าง/,
+  /ยกเลิกคิว/,
 ];
 
 const NON_PRODUCT_SIGNALS = [
@@ -94,6 +106,13 @@ export function detectStatusFromIg(
       .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
 
     for (const comment of ownerComments) {
+      if (AVAILABLE_OVERRIDE_PATTERNS.some((p) => p.test(comment.text))) {
+        return {
+          status: "available",
+          statusSource: "ig_owner_comment",
+          statusEvidence: `เม้นต์ @${comment.username}: "${comment.text}"`,
+        };
+      }
       for (const pattern of SOLD_PATTERNS) {
         if (pattern.test(comment.text)) {
           return {

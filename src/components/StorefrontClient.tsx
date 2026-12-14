@@ -126,7 +126,7 @@ export function StorefrontClient({
       for (const item of prev) {
         const fresh = byId.get(item.id);
         if (fresh) {
-          if (fresh.status === "sold") {
+          if (fresh.status === "sold" || fresh.status === "reserved") {
             changed = true;
             continue;
           }
@@ -153,6 +153,10 @@ export function StorefrontClient({
     (product: ProductRecord) => {
       if (product.status === "sold") {
         showToast(`[${product.code}] ขายแล้ว ไม่สามารถเพิ่มลงตะกร้าได้`);
+        return;
+      }
+      if (product.status === "reserved") {
+        showToast(`[${product.code}] ติดจองอยู่ กรุณาทักแอดมินเพื่อสอบถาม/ต่อคิวครับ`);
         return;
       }
       setCartItems((prev) => {
@@ -226,7 +230,7 @@ export function StorefrontClient({
     const lots = Array.from(
       new Set(
         visibleCatalog
-          .filter((p) => p.status === "available")
+          .filter((p) => p.status === "available" || p.status === "reserved")
           .map((p) => p.lotCode || p.code.match(/^(L\d+)/i)?.[1]?.toUpperCase())
           .filter((x): x is string => Boolean(x))
       )
@@ -352,6 +356,7 @@ export function StorefrontClient({
     const bags = visibleCatalog.filter((p) => p.group === "bag").length;
     const hats = visibleCatalog.filter((p) => p.group === "hat").length;
     const available = visibleCatalog.filter((p) => p.status === "available").length;
+    const reserved = visibleCatalog.filter((p) => p.status === "reserved").length;
     const loadedSold = visibleCatalog.filter((p) => p.status === "sold").length;
 
     // Reflect @sapapsupap.store's real all-time sold history from Meta IG media_count
@@ -359,10 +364,10 @@ export function StorefrontClient({
     const scannedSold = loadedSold + (config.igScannedSoldCount ?? 0);
     const allTimeMedia = config.igTotalMediaCount ?? 0;
     const displaySold =
-      allTimeMedia > available + scannedSold
-        ? Math.max(scannedSold, allTimeMedia - available)
+      allTimeMedia > available + reserved + scannedSold
+        ? Math.max(scannedSold, allTimeMedia - available - reserved)
         : scannedSold;
-    const displayTotal = displaySold + available;
+    const displayTotal = displaySold + available + reserved;
 
     return {
       total: visibleCatalog.length,
@@ -415,12 +420,19 @@ export function StorefrontClient({
 
   const handleDirectIgOrder = async (e: React.MouseEvent, product: ProductRecord) => {
     e.stopPropagation();
-    const msg = `สวัสดีครับ สนใจ [${product.code}] ${product.title} (${product.size}${
-      product.price ? ` · ฿${product.price.toLocaleString()}` : ""
-    }) ยังว่างอยู่ไหมครับ? ${product.igPermalink}`;
+    const isReserved = product.status === "reserved";
+    const msg = isReserved
+      ? `สวัสดีครับ สอบถาม [${product.code}] ${product.title} (${product.size}) เห็นขึ้นติดจองอยู่ ยังต่อคิว/หลุดจองไหมครับ? ${product.igPermalink}`
+      : `สวัสดีครับ สนใจ [${product.code}] ${product.title} (${product.size}${
+          product.price ? ` · ฿${product.price.toLocaleString()}` : ""
+        }) ยังว่างอยู่ไหมครับ? ${product.igPermalink}`;
     try {
       await navigator.clipboard.writeText(msg);
-      showToast(`คัดลอกรหัส [${product.code}] แล้ว! กดวางในแชท @${product.igUsername} ได้เลย`);
+      showToast(
+        isReserved
+          ? `คัดลอกข้อความสอบถามคิว [${product.code}] แล้ว! กดวางในแชท @${product.igUsername} ได้เลย`
+          : `คัดลอกรหัส [${product.code}] แล้ว! กดวางในแชท @${product.igUsername} ได้เลย`
+      );
     } catch {
       showToast(`กำลังเปิดแชท @${product.igUsername}...`);
     }
@@ -1043,6 +1055,8 @@ export function StorefrontClient({
                 {displayedProducts.map((product, idx) => {
                   const statusMeta = STATUS_LABELS[product.status];
                   const isSold = product.status === "sold";
+                  const isReserved = product.status === "reserved";
+                  const isLocked = isSold || isReserved;
                   const photoCount = product.images?.length ?? 1;
                   const compactSize = product.shortSize || product.size;
                   const thumbSrc = getThumbUrl(product.imageUrl, 360);
@@ -1115,8 +1129,16 @@ export function StorefrontClient({
                           </div>
                         )}
 
-                        {/* Mobile-Only Quick Add-to-Cart Mini Pill */}
-                        {!isSold && (
+                        {isReserved && (
+                          <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-amber-950/18">
+                            <span className="rounded-lg bg-amber-500/95 px-2 py-1 text-center text-[9.5px] font-extrabold text-white shadow-sm sm:rounded-xl sm:px-3 sm:py-1.5 sm:text-[11px]">
+                              ติดจอง · ทักสอบถาม
+                            </span>
+                          </div>
+                        )}
+
+                        {/* Mobile-Only Quick Add-to-Cart Mini Pill (locked when sold OR reserved!) */}
+                        {!isLocked && (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -1232,6 +1254,15 @@ export function StorefrontClient({
                               <Instagram className="h-3 w-3" />
                               <span>ดูโพสต์</span>
                             </a>
+                          ) : isReserved ? (
+                            <button
+                              type="button"
+                              onClick={(e) => handleDirectIgOrder(e, product)}
+                              className="inline-flex items-center gap-1 rounded-xl bg-amber-500 px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-amber-600"
+                            >
+                              <MessageCircle className="h-3 w-3" />
+                              <span>ติดจอง · สอบถาม</span>
+                            </button>
                           ) : (
                             <div className="flex items-center gap-1">
                               <button
@@ -1364,7 +1395,7 @@ export function StorefrontClient({
           setSelectedProduct((prev) =>
             prev && prev.id === productId ? { ...prev, status: liveStatus } : prev
           );
-          if (liveStatus === "sold") {
+          if (liveStatus === "sold" || liveStatus === "reserved") {
             setCartItems((prev) => prev.filter((item) => item.id !== productId));
           }
         }}

@@ -129,6 +129,7 @@ export function ProductModal({
   const [liveStatusOverride, setLiveStatusOverride] = useState<
     ProductRecord["status"] | null
   >(null);
+  const [liveStatusEvidence, setLiveStatusEvidence] = useState<string | null>(null);
   const [singleOrderDmUrl, setSingleOrderDmUrl] = useState<string | null>(null);
   const carouselRef = useRef<HTMLDivElement | null>(null);
   const onLiveStatusRef = useRef(onLiveStatusDetected);
@@ -140,6 +141,7 @@ export function ProductModal({
     setShowRawCaption(false);
     setCopied(false);
     setLiveStatusOverride(null);
+    setLiveStatusEvidence(null);
     if (carouselRef.current) {
       carouselRef.current.scrollLeft = 0;
     }
@@ -156,6 +158,9 @@ export function ProductModal({
     if (immediate) {
       setFetchedSlides(immediate.slides.length > 0 ? immediate.slides : null);
       setFetchedCaption(immediate.caption);
+      if (immediate.statusEvidence) {
+        setLiveStatusEvidence(immediate.statusEvidence);
+      }
       if (immediate.liveStatus) {
         setLiveStatusOverride(immediate.liveStatus);
         if (immediate.liveStatus !== product.status && onLiveStatusRef.current) {
@@ -182,6 +187,9 @@ export function ProductModal({
         if (data.caption) {
           setFetchedCaption(data.caption);
         }
+        if (data.statusEvidence) {
+          setLiveStatusEvidence(data.statusEvidence);
+        }
         if (data.liveStatus) {
           setLiveStatusOverride(data.liveStatus);
           if (data.liveStatus !== initialStatus && onLiveStatusRef.current) {
@@ -201,7 +209,7 @@ export function ProductModal({
   // Pre-create 1-item ?ref=cart_xxx deep link so clicking "ทักแชทสั่งเลย" triggers IG Webhook auto-reply!
   useEffect(() => {
     setSingleOrderDmUrl(null);
-    if (!product || product.status === "sold") return;
+    if (!product || product.status === "sold" || product.status === "reserved") return;
     let cancelled = false;
 
     fetch("/api/cart-order", {
@@ -244,13 +252,19 @@ export function ProductModal({
       : [{ type: "IMAGE" as const, url: product.imageUrl }];
   const hasMultiImages = slides.length > 1;
   const effectiveStatus = liveStatusOverride ?? product.status;
+  const effectiveEvidence = liveStatusEvidence ?? product.statusEvidence;
+  const isReserved = effectiveStatus === "reserved";
   const cachedGridThumb = getThumbUrl(product.imageUrl, 360);
 
   const statusMeta = STATUS_LABELS[effectiveStatus];
-  const dmUrl = singleOrderDmUrl || `https://ig.me/m/${product.igUsername}`;
-  const orderMessage = `สวัสดีครับ สนใจ [${product.code}] ${product.title} (${product.size}${
-    product.price ? ` · ฿${product.price.toLocaleString()}` : ""
-  }) ยังว่างอยู่ไหมครับ? ${product.igPermalink}`;
+  const dmUrl = isReserved
+    ? `https://ig.me/m/${product.igUsername}`
+    : singleOrderDmUrl || `https://ig.me/m/${product.igUsername}`;
+  const orderMessage = isReserved
+    ? `สวัสดีครับ สอบถาม [${product.code}] ${product.title} (${product.size}) เห็นขึ้นติดจองอยู่ ยังต่อคิว/หลุดจองไหมครับ? ${product.igPermalink}`
+    : `สวัสดีครับ สนใจ [${product.code}] ${product.title} (${product.size}${
+        product.price ? ` · ฿${product.price.toLocaleString()}` : ""
+      }) ยังว่างอยู่ไหมครับ? ${product.igPermalink}`;
 
   const handleCopyMessage = async () => {
     try {
@@ -458,6 +472,17 @@ export function ProductModal({
                 </div>
               )}
 
+              {isReserved && (
+                <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-amber-950/15">
+                  <div className="rounded-2xl bg-amber-500/95 px-4 py-2 text-center text-white shadow-xl">
+                    <p className="text-sm font-extrabold">ติดจอง (มีคิวรอโอน)</p>
+                    <p className="mt-0.5 text-[11px] text-amber-50">
+                      ทักแอดมินเพื่อสอบถาม / ต่อคิว
+                    </p>
+                  </div>
+                </div>
+              )}
+
               <a
                 href={product.igPermalink}
                 target="_blank"
@@ -573,8 +598,22 @@ export function ProductModal({
                 </div>
               )}
 
+              {/* Reserved Queue Lock Banner */}
+              {isReserved && (
+                <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-950 dark:border-amber-700/70 dark:bg-amber-950/45 dark:text-amber-200">
+                  <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <div>
+                    <p className="font-extrabold">สินค้านี้ติดจองอยู่ (มีคิวรับ/รอโอน)</p>
+                    <p className="mt-0.5 text-[11px] leading-relaxed">
+                      ล็อกไม่ให้กดใส่ตะกร้าชั่วคราว สามารถกดปุ่มด้านล่างเพื่อ{" "}
+                      <strong>ทักแอดมินสอบถาม / ขอต่อคิว</strong> ได้ครับ
+                    </p>
+                  </div>
+                </div>
+              )}
+
               {/* Status Evidence */}
-              {product.statusEvidence && (
+              {effectiveEvidence && (
                 <div className="mt-2.5 flex items-start gap-2 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs text-stone-700 dark:border-[#2E2C28] dark:bg-[#1F1E1B] dark:text-stone-300">
                   {product.lockStatusFromIgSync ? (
                     <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600" />
@@ -583,9 +622,9 @@ export function ProductModal({
                   )}
                   <div>
                     <span className="font-semibold">
-                      {STATUS_SOURCE_LABELS[product.statusSource]}:
+                      {liveStatusEvidence ? "ดึงสดจากโพสต์/เม้นต์ IG" : STATUS_SOURCE_LABELS[product.statusSource]}:
                     </span>{" "}
-                    <span>{product.statusEvidence}</span>
+                    <span>{effectiveEvidence}</span>
                   </div>
                 </div>
               )}
@@ -722,7 +761,7 @@ export function ProductModal({
 
             {/* Desktop Action Buttons */}
             <div className="mt-4 hidden gap-2 border-t border-[#E6E0D5] pt-4 md:flex dark:border-[#2E2C28]">
-              {onToggleCart && effectiveStatus !== "sold" && (
+              {onToggleCart && effectiveStatus === "available" && (
                 <button
                   type="button"
                   onClick={() => onToggleCart(product)}
@@ -744,6 +783,8 @@ export function ProductModal({
                 className={`flex flex-1 items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-bold text-white shadow-sm transition ${
                   effectiveStatus === "sold"
                     ? "cursor-not-allowed bg-stone-500"
+                    : isReserved
+                    ? "bg-amber-500 hover:bg-amber-600"
                     : "bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] hover:brightness-105"
                 }`}
               >
@@ -751,6 +792,8 @@ export function ProductModal({
                 <span>
                   {effectiveStatus === "sold"
                     ? "สินค้านี้ขายแล้ว"
+                    : isReserved
+                    ? "ติดจอง · ทักแอดมินสอบถาม"
                     : copied
                     ? "คัดลอกแล้ว · เปิดแชท IG..."
                     : "สั่งซื้อทาง IG"}
@@ -783,7 +826,7 @@ export function ProductModal({
             <Instagram className="h-4 w-4 text-pink-500" />
           </a>
 
-          {onToggleCart && effectiveStatus !== "sold" && (
+          {onToggleCart && effectiveStatus === "available" && (
             <button
               type="button"
               onClick={() => onToggleCart(product)}
@@ -805,6 +848,8 @@ export function ProductModal({
             className={`flex h-11 flex-1 items-center justify-center gap-1.5 rounded-2xl px-3.5 text-xs font-bold text-white shadow-sm ${
               effectiveStatus === "sold"
                 ? "cursor-not-allowed bg-stone-500"
+                : isReserved
+                ? "bg-amber-500"
                 : "bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737]"
             }`}
           >
@@ -812,6 +857,8 @@ export function ProductModal({
             <span className="truncate">
               {effectiveStatus === "sold"
                 ? "ขายแล้ว (SOLD)"
+                : isReserved
+                ? "ติดจอง · ทักแอดมินสอบถาม"
                 : copied
                 ? "เปิดแชท IG..."
                 : "ทักแชทสั่งเลย"}

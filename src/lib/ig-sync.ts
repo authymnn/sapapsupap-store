@@ -5,6 +5,13 @@ import { DEFAULT_CONFIG, simpleHash } from "./seed-data";
 import { readStore, writeStore } from "./store";
 import type { IgComment, ProductRecord, RawIgPost, StoreDatabase, SyncLogEntry } from "./types";
 
+interface GraphIgCommentNode {
+  id: string;
+  text?: string;
+  username?: string;
+  timestamp?: string;
+}
+
 interface GraphIgMediaNode {
   id: string;
   caption?: string;
@@ -13,6 +20,7 @@ interface GraphIgMediaNode {
   thumbnail_url?: string;
   permalink?: string;
   timestamp?: string;
+  comments?: { data?: GraphIgCommentNode[] };
 }
 
 interface BeholdChildNode {
@@ -296,11 +304,16 @@ export async function fetchLiveInstagramFeed(): Promise<{
     // non-fatal
   }
 
-  // Lightweight fields for ultra-fast multi-page scanning; multi-slide carousel children load on-demand via /api/ig-media/[postId]!
-  const fields = "id,caption,media_type,media_url,thumbnail_url,permalink,timestamp";
+  // Fetch recent owner comments on Pages 1-3 so "⚠️1คิวDM⚠️" / "รับfครับ" immediately marks items as reserved!
+  const ownerHandle = (process.env.IG_USERNAME || "sapapsupap.store")
+    .replace(/^@/, "")
+    .toLowerCase();
+  const fieldsWithComments =
+    "id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,comments.limit(10){id,text,username,timestamp}";
+  const lightFields = "id,caption,media_type,media_url,thumbnail_url,permalink,timestamp";
   let nextUrl: string | null = `${baseHost}/${encodeURIComponent(
     userId
-  )}/media?fields=${encodeURIComponent(fields)}&limit=100&access_token=${encodeURIComponent(
+  )}/media?fields=${encodeURIComponent(fieldsWithComments)}&limit=100&access_token=${encodeURIComponent(
     token
   )}`;
 
@@ -377,6 +390,15 @@ export async function fetchLiveInstagramFeed(): Promise<{
         }
       }
 
+      const ownerComments: IgComment[] = (item.comments?.data ?? [])
+        .filter((c) => c.username?.replace(/^@/, "").toLowerCase() === ownerHandle && c.text)
+        .map((c) => ({
+          id: c.id,
+          username: c.username || ownerHandle,
+          text: c.text || "",
+          timestamp: c.timestamp || item.timestamp || new Date().toISOString(),
+        }));
+
       const shortcodeMatch = item.permalink?.match(/\/(?:p|reel)\/([^/]+)/);
       kept.push({
         id: item.id,
@@ -388,12 +410,23 @@ export async function fetchLiveInstagramFeed(): Promise<{
         mediaUrls: [primaryImage],
         caption: trimBoilerplateCaption(rawCap),
         timestamp: item.timestamp || new Date().toISOString(),
-        comments: [] as IgComment[],
+        comments: ownerComments,
         isSimulated: false,
       });
     }
 
-    nextUrl = json.paging?.next || null;
+    let rawNext = json.paging?.next || null;
+    // Strip heavy comments field after page 3 so older pages stay ultra-fast!
+    if (rawNext && page >= 3 && rawNext.includes("comments")) {
+      try {
+        const u = new URL(rawNext);
+        u.searchParams.set("fields", lightFields);
+        rawNext = u.toString();
+      } catch {
+        // keep as-is
+      }
+    }
+    nextUrl = rawNext;
   }
 
   // Expand available individual hats from multi-hat carousel posts (fetches children in fast parallel batches!)
@@ -705,7 +738,7 @@ export async function runInstagramSync(options?: {
         ? {}
         : { images: [post.mediaUrl] }),
       rawCaption: isCompactCacheMode ? post.caption.slice(0, 180) : post.caption,
-      igComments: post.comments,
+      igComments: isCompactCacheMode ? [] : post.comments,
       postedAt: post.timestamp,
       lastSyncedAt: isCompactCacheMode ? "" : nowIso,
       lastCaptionHash: isCompactCacheMode ? "" : payloadHash,
@@ -814,7 +847,7 @@ const getCachedLiveCatalog = unstable_cache(
     db.syncLogs = db.syncLogs.slice(0, 1);
     return db;
   },
-  ["sapapsupap-live-ig-multi-lot-v6"],
+  ["sapapsupap-live-ig-multi-lot-v7"],
   {
     revalidate: 1800,
     tags: ["ig-catalog"],

@@ -86,20 +86,21 @@ export function buildStorefrontBootstrap(
   const bags = visibleCatalog.filter((p) => p.group === "bag").length;
   const hats = visibleCatalog.filter((p) => p.group === "hat").length;
   const available = visibleCatalog.filter((p) => p.status === "available").length;
+  const reserved = visibleCatalog.filter((p) => p.status === "reserved").length;
   const loadedSold = visibleCatalog.filter((p) => p.status === "sold").length;
 
   const scannedSold = loadedSold + (db.config.igScannedSoldCount ?? 0);
   const allTimeMedia = db.config.igTotalMediaCount ?? 0;
   const displaySold =
-    allTimeMedia > available + scannedSold
-      ? Math.max(scannedSold, allTimeMedia - available)
+    allTimeMedia > available + reserved + scannedSold
+      ? Math.max(scannedSold, allTimeMedia - available - reserved)
       : scannedSold;
-  const displayTotal = displaySold + available;
+  const displayTotal = displaySold + available + reserved;
 
   const availableLots = Array.from(
     new Set(
       visibleCatalog
-        .filter((p) => p.status === "available")
+        .filter((p) => p.status === "available" || p.status === "reserved")
         .map((p) => p.lotCode || p.code.match(/^(L\d+)/i)?.[1]?.toUpperCase())
         .filter((x): x is string => Boolean(x))
     )

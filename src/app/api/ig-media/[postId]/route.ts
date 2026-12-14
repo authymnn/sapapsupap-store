@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { detectStatusFromIg } from "@/lib/ai-classifier";
+import type { IgComment } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,13 @@ interface GraphChild {
   thumbnail_url?: string;
 }
 
+interface GraphCommentNode {
+  id: string;
+  text?: string;
+  username?: string;
+  timestamp?: string;
+}
+
 interface GraphMediaDetail {
   id: string;
   caption?: string;
@@ -17,6 +25,7 @@ interface GraphMediaDetail {
   media_url?: string;
   thumbnail_url?: string;
   children?: { data?: GraphChild[] };
+  comments?: { data?: GraphCommentNode[] };
 }
 
 export interface IgMediaSlide {
@@ -41,7 +50,7 @@ export async function GET(
       ? "https://graph.facebook.com/v22.0"
       : "https://graph.instagram.com/v22.0";
     const fields =
-      "id,caption,media_type,media_url,thumbnail_url,children{id,media_type,media_url,thumbnail_url}";
+      "id,caption,media_type,media_url,thumbnail_url,children{id,media_type,media_url,thumbnail_url},comments.limit(10){id,text,username,timestamp}";
     const url = `${baseHost}/${encodeURIComponent(postId)}?fields=${encodeURIComponent(
       fields
     )}&access_token=${encodeURIComponent(token)}`;
@@ -99,12 +108,23 @@ export async function GET(
       .map((s) => (s.type === "VIDEO" ? s.posterUrl : s.url))
       .filter((u): u is string => Boolean(u && !/\.mp4(\?|$)/i.test(u)));
 
-    const liveStatus = data.caption
-      ? detectStatusFromIg(data.caption, [], process.env.IG_USERNAME || "sapapsupap.store", {
-          syncSoldFromCaption: true,
-          syncSoldFromOwnerComment: false,
-        })
-      : null;
+    const igUsername = process.env.IG_USERNAME || "sapapsupap.store";
+    const parsedComments: IgComment[] = (data.comments?.data ?? [])
+      .filter((c) => Boolean(c.text && c.username))
+      .map((c) => ({
+        id: c.id,
+        username: c.username || "",
+        text: c.text || "",
+        timestamp: c.timestamp || new Date().toISOString(),
+      }));
+
+    const liveStatus =
+      data.caption || parsedComments.length > 0
+        ? detectStatusFromIg(data.caption || "", parsedComments, igUsername, {
+            syncSoldFromCaption: true,
+            syncSoldFromOwnerComment: true,
+          })
+        : null;
 
     return NextResponse.json(
       {
