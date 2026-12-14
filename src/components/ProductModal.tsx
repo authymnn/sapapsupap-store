@@ -129,6 +129,7 @@ export function ProductModal({
   const [liveStatusOverride, setLiveStatusOverride] = useState<
     ProductRecord["status"] | null
   >(null);
+  const [singleOrderDmUrl, setSingleOrderDmUrl] = useState<string | null>(null);
   const carouselRef = useRef<HTMLDivElement | null>(null);
   const onLiveStatusRef = useRef(onLiveStatusDetected);
   onLiveStatusRef.current = onLiveStatusDetected;
@@ -197,6 +198,42 @@ export function ProductModal({
     };
   }, [product?.id, product?.igPostId, product?.status]);
 
+  // Pre-create 1-item ?ref=cart_xxx deep link so clicking "ทักแชทสั่งเลย" triggers IG Webhook auto-reply!
+  useEffect(() => {
+    setSingleOrderDmUrl(null);
+    if (!product || product.status === "sold") return;
+    let cancelled = false;
+
+    fetch("/api/cart-order", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        items: [
+          {
+            id: product.id,
+            code: product.code,
+            title: product.title,
+            size: product.size,
+            color: product.color,
+            price: product.price,
+            igPermalink: product.igPermalink,
+          },
+        ],
+      }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!cancelled && data?.ok && data?.dmUrl) {
+          setSingleOrderDmUrl(String(data.dmUrl));
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [product]);
+
   if (!product) return null;
 
   const slides: CachedMediaSlide[] =
@@ -210,7 +247,7 @@ export function ProductModal({
   const cachedGridThumb = getThumbUrl(product.imageUrl, 360);
 
   const statusMeta = STATUS_LABELS[effectiveStatus];
-  const dmUrl = `https://ig.me/m/${product.igUsername}`;
+  const dmUrl = singleOrderDmUrl || `https://ig.me/m/${product.igUsername}`;
   const orderMessage = `สวัสดีครับ สนใจ [${product.code}] ${product.title} (${product.size}${
     product.price ? ` · ฿${product.price.toLocaleString()}` : ""
   }) ยังว่างอยู่ไหมครับ? ${product.igPermalink}`;
@@ -226,9 +263,9 @@ export function ProductModal({
     }
   };
 
-  const handleOrderViaIg = async () => {
-    await handleCopyMessage();
+  const handleOrderViaIg = () => {
     window.open(dmUrl, "_blank", "noopener,noreferrer");
+    void handleCopyMessage();
   };
 
   const scrollToSlide = (idx: number) => {

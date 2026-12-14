@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Check,
   Copy,
@@ -68,6 +68,54 @@ export function CartDrawer({
   onNotify,
 }: CartDrawerProps) {
   const [copied, setCopied] = useState(false);
+  const [readyDmUrl, setReadyDmUrl] = useState<string | null>(null);
+  const [readyRef, setReadyRef] = useState<string | null>(null);
+
+  const itemsSignature = useMemo(
+    () => items.map((i) => `${i.id}:${i.price ?? ""}`).join("|"),
+    [items]
+  );
+
+  // Pre-create durable ?ref=cart_xxx order link the moment CartDrawer opens
+  // so clicking "ทักแชท IG" opens synchronously (never blocked by iOS Safari popup blocker!)
+  useEffect(() => {
+    if (!open || items.length === 0) {
+      setReadyDmUrl(null);
+      setReadyRef(null);
+      return;
+    }
+
+    let cancelled = false;
+    setReadyDmUrl(null);
+    setReadyRef(null);
+
+    fetch("/api/cart-order", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        items: items.map((it) => ({
+          id: it.id,
+          code: it.code,
+          title: it.title,
+          size: it.size,
+          color: it.color,
+          price: it.price,
+          igPermalink: it.igPermalink,
+        })),
+      }),
+    })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (cancelled || !data?.ok || !data?.dmUrl) return;
+        setReadyDmUrl(String(data.dmUrl));
+        setReadyRef(String(data.ref || ""));
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, itemsSignature, items]);
 
   const summary = useMemo(() => {
     let subtotal = 0;
@@ -87,7 +135,7 @@ export function CartDrawer({
 
   if (!open) return null;
 
-  const dmUrl = `https://ig.me/m/${igUsername}`;
+  const dmUrl = readyDmUrl || `https://ig.me/m/${igUsername}`;
 
   const copyMessage = async (): Promise<boolean> => {
     try {
@@ -125,14 +173,24 @@ export function CartDrawer({
     );
   };
 
-  const handleOrderAllOnIg = async () => {
-    const ok = await copyMessage();
-    onNotify(
-      ok
-        ? `คัดลอกรายการ ${items.length} ชิ้นพร้อมลิงก์แล้ว! กดวางในแชท @${igUsername} ได้เลย`
-        : `กำลังเปิดแชท @${igUsername}...`
-    );
+  const handleOrderAllOnIg = () => {
+    // Open IG DM synchronously inside click gesture so iOS Safari / IG WebView never blocks it!
     window.open(dmUrl, "_blank", "noopener,noreferrer");
+    void copyMessage().then((ok) => {
+      if (readyRef) {
+        onNotify(
+          ok
+            ? `กำลังเปิดแชท @${igUsername} พร้อมส่งรายการ ${items.length} ชิ้นอัตโนมัติ (คัดลอกสำรองไว้ให้แล้ว)`
+            : `กำลังเปิดแชท @${igUsername} พร้อมรหัสตะกร้า ${readyRef}...`
+        );
+      } else {
+        onNotify(
+          ok
+            ? `คัดลอกรายการ ${items.length} ชิ้นพร้อมลิงก์แล้ว! กดวางในแชท @${igUsername} ได้เลย`
+            : `กำลังเปิดแชท @${igUsername}...`
+        );
+      }
+    });
   };
 
   return (
@@ -317,9 +375,11 @@ export function CartDrawer({
 
               {/* Message Preview */}
               <div className="rounded-2xl border border-stone-200/80 bg-white p-3 dark:border-[#2E2C28] dark:bg-[#1F1E1B]">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-[10px] font-bold text-stone-500 dark:text-stone-400">
-                    ข้อความพร้อมลิงก์ทุกชิ้น (คัดลอกอัตโนมัติเมื่อกดไปแชท IG)
+                    {readyRef
+                      ? `พร้อมส่งเข้าแชท IG อัตโนมัติ (${readyRef}) + คัดลอกสำรอง`
+                      : "ข้อความพร้อมลิงก์ทุกชิ้น (คัดลอกอัตโนมัติเมื่อกดไปแชท IG)"}
                   </span>
                   <button
                     type="button"
@@ -369,7 +429,7 @@ export function CartDrawer({
               className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-4 py-3 text-xs font-extrabold text-white shadow-sm transition hover:brightness-105 sm:text-sm"
             >
               <MessageCircle className="h-4 w-4" />
-              <span>ก๊อปทั้งหมด + ทักแชท IG ({items.length} ชิ้น)</span>
+              <span>ส่งรายการเข้าแชท IG ({items.length} ชิ้น)</span>
             </button>
           </div>
         )}

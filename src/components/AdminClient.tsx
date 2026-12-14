@@ -171,6 +171,11 @@ export function AdminClient({
     text: string;
   } | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [settingIcebreaker, setSettingIcebreaker] = useState(false);
+  const [icebreakerResult, setIcebreakerResult] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
 
   // AI Tester state
   const [testCaption, setTestCaption] = useState(CAPTION_PRESETS[0].caption);
@@ -276,6 +281,31 @@ export function AdminClient({
     setAdminLot("all");
     setAdminSort("newest");
     setAdminVisibleCount(ADMIN_PAGE_STEP);
+  };
+
+  const handleSetupIcebreaker = async () => {
+    setSettingIcebreaker(true);
+    setIcebreakerResult(null);
+    try {
+      const res = await fetch("/api/admin/webhook-setup", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        setIcebreakerResult({
+          type: "error",
+          text: data.error || "ตั้งค่าปุ่ม Icebreaker ไม่สำเร็จ",
+        });
+        return;
+      }
+      setIcebreakerResult({
+        type: "success",
+        text: data.message || "ตั้งค่าปุ่ม Icebreaker บนแชท IG เรียบร้อยแล้ว!",
+      });
+      showToast("ตั้งค่าปุ่ม Icebreaker บนแชท IG สำเร็จ");
+    } catch {
+      setIcebreakerResult({ type: "error", text: "เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ" });
+    } finally {
+      setSettingIcebreaker(false);
+    }
   };
 
   const handleLogout = async () => {
@@ -1789,6 +1819,65 @@ GEMINI_API_KEY=AIzaSyxxxxxxxxxxxxxxxx`}
                   </p>
                 </div>
               </div>
+            </div>
+
+            {/* Meta IG Webhook Auto-Order Setup Card */}
+            <div className="rounded-3xl border border-[#E6E0D5] bg-white p-5 shadow-2xs sm:p-6 lg:col-span-12">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <Instagram className="h-5 w-5 text-pink-600" />
+                    <h3 className="text-base font-extrabold text-[#181715]">
+                      ตั้งค่า IG Webhook ส่งรายการตะกร้าเข้าแชทอัตโนมัติ (?ref=cart_xxx)
+                    </h3>
+                  </div>
+                  <p className="mt-1 text-xs text-stone-500">
+                    วาง Callback URL และ Verify Token ด้านล่างใน Meta Developers → Instagram → Webhooks แล้วติ๊ก{" "}
+                    <code>messages</code>, <code>messaging_postbacks</code>, และ <code>messaging_referral</code>
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleSetupIcebreaker}
+                  disabled={settingIcebreaker}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:brightness-105 disabled:opacity-50"
+                >
+                  <MessageSquare className="h-4 w-4" />
+                  <span>
+                    {settingIcebreaker
+                      ? "กำลังตั้งค่า Icebreaker..."
+                      : "ตั้งค่าปุ่ม Icebreaker บนแชท IG อัตโนมัติ"}
+                  </span>
+                </button>
+              </div>
+
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="rounded-2xl border border-[#E6E0D5] bg-[#FAF8F4] p-3 text-xs">
+                  <p className="font-bold text-stone-500">Callback URL (วางใน Meta Developers)</p>
+                  <code className="mt-1 block break-all font-mono text-xs font-bold text-[#181715]">
+                    https://sapapsupap-store.vercel.app/api/ig-webhook
+                  </code>
+                </div>
+                <div className="rounded-2xl border border-[#E6E0D5] bg-[#FAF8F4] p-3 text-xs">
+                  <p className="font-bold text-stone-500">Verify Token (วางใน Meta Developers)</p>
+                  <code className="mt-1 block break-all font-mono text-xs font-bold text-[#181715]">
+                    sapapsupap_ig_verify_2026
+                  </code>
+                </div>
+              </div>
+
+              {icebreakerResult && (
+                <div
+                  className={`mt-3 rounded-2xl border px-3.5 py-2.5 text-xs font-semibold ${
+                    icebreakerResult.type === "success"
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                      : "border-rose-200 bg-rose-50 text-rose-700"
+                  }`}
+                >
+                  {icebreakerResult.text}
+                </div>
+              )}
             </div>
           </section>
         )}
