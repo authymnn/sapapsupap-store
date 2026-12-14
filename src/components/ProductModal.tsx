@@ -39,6 +39,7 @@ export function ProductModal({ product, onClose, onLiveStatusDetected }: Product
   const [liveStatusOverride, setLiveStatusOverride] = useState<
     ProductRecord["status"] | null
   >(null);
+  const carouselRef = useRef<HTMLDivElement | null>(null);
   const onLiveStatusRef = useRef(onLiveStatusDetected);
   onLiveStatusRef.current = onLiveStatusDetected;
 
@@ -49,6 +50,9 @@ export function ProductModal({ product, onClose, onLiveStatusDetected }: Product
     setFetchedGallery(null);
     setFetchedCaption(null);
     setLiveStatusOverride(null);
+    if (carouselRef.current) {
+      carouselRef.current.scrollLeft = 0;
+    }
 
     if (!product?.igPostId || !/^\d+$/.test(product.igPostId)) return;
     const currentProductId = product.id;
@@ -95,7 +99,6 @@ export function ProductModal({ product, onClose, onLiveStatusDetected }: Product
       : product.images && product.images.length > 0
       ? product.images
       : [product.imageUrl];
-  const currentImg = gallery[Math.min(activeImageIdx, gallery.length - 1)] || product.imageUrl;
   const hasMultiImages = gallery.length > 1;
   const effectiveStatus = liveStatusOverride ?? product.status;
 
@@ -121,10 +124,29 @@ export function ProductModal({ product, onClose, onLiveStatusDetected }: Product
     window.open(dmUrl, "_blank", "noopener,noreferrer");
   };
 
+  const scrollToSlide = (idx: number) => {
+    const clamped = Math.max(0, Math.min(gallery.length - 1, idx));
+    setActiveImageIdx(clamped);
+    const el = carouselRef.current;
+    if (el && el.clientWidth > 0) {
+      el.scrollTo({ left: clamped * el.clientWidth, behavior: "smooth" });
+    }
+  };
+
+  const handleCarouselScroll = () => {
+    const el = carouselRef.current;
+    if (!el || el.clientWidth <= 0) return;
+    const nextIdx = Math.round(el.scrollLeft / el.clientWidth);
+    const clamped = Math.max(0, Math.min(gallery.length - 1, nextIdx));
+    if (clamped !== activeImageIdx) {
+      setActiveImageIdx(clamped);
+    }
+  };
+
   const goPrev = () =>
-    setActiveImageIdx((idx) => (idx === 0 ? gallery.length - 1 : idx - 1));
+    scrollToSlide(activeImageIdx === 0 ? gallery.length - 1 : activeImageIdx - 1);
   const goNext = () =>
-    setActiveImageIdx((idx) => (idx === gallery.length - 1 ? 0 : idx + 1));
+    scrollToSlide(activeImageIdx === gallery.length - 1 ? 0 : activeImageIdx + 1);
 
   return (
     <div
@@ -151,27 +173,42 @@ export function ProductModal({ product, onClose, onLiveStatusDetected }: Product
         </button>
 
         <div className="flex-1 overflow-y-auto md:contents">
-          {/* Left: Photo Gallery */}
+          {/* Left: Native Swipeable Photo Gallery (IG / Mobile Gallery style!) */}
           <div className="relative flex flex-col bg-[#E5E3DE] md:col-span-6 md:justify-between dark:bg-[#22201D]">
             <div className="relative mx-auto w-full max-w-[440px] md:max-w-none md:flex-1">
-              <img
-                key={currentImg}
-                src={getThumbUrl(currentImg, 720)}
-                alt={product.title}
-                decoding="async"
-                referrerPolicy="no-referrer"
-                onError={(e) => {
-                  const img = e.currentTarget;
-                  if (img.dataset.fallbackDone) return;
-                  img.dataset.fallbackDone = "1";
-                  img.src = currentImg;
-                }}
-                className={`aspect-[3/4] max-h-[52vh] w-full object-cover md:h-full md:max-h-none ${
-                  product.status === "sold" ? "opacity-75 grayscale-[25%]" : ""
-                }`}
-              />
+              <div
+                ref={carouselRef}
+                onScroll={handleCarouselScroll}
+                className="flex w-full snap-x snap-mandatory overflow-x-auto overscroll-x-contain no-scrollbar md:h-full"
+                style={{ WebkitOverflowScrolling: "touch" }}
+              >
+                {gallery.map((imgUrl, idx) => (
+                  <div
+                    key={`${imgUrl}-${idx}`}
+                    className="w-full shrink-0 snap-center snap-always"
+                  >
+                    <img
+                      src={getThumbUrl(imgUrl, 720)}
+                      alt={`${product.title} รูปที่ ${idx + 1}`}
+                      loading={idx <= activeImageIdx + 1 ? "eager" : "lazy"}
+                      decoding="async"
+                      draggable={false}
+                      referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        const img = e.currentTarget;
+                        if (img.dataset.fallbackDone) return;
+                        img.dataset.fallbackDone = "1";
+                        img.src = imgUrl;
+                      }}
+                      className={`aspect-[3/4] max-h-[52vh] w-full select-none object-cover md:h-full md:max-h-none ${
+                        effectiveStatus === "sold" ? "opacity-75 grayscale-[25%]" : ""
+                      }`}
+                    />
+                  </div>
+                ))}
+              </div>
 
-              <div className="absolute top-3 left-3 flex flex-wrap items-center gap-1.5">
+              <div className="pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-1.5">
                 <span
                   className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold shadow-xs ${statusMeta.badgeClass}`}
                 >
@@ -198,7 +235,7 @@ export function ProductModal({ product, onClose, onLiveStatusDetected }: Product
                     type="button"
                     onClick={goPrev}
                     aria-label="รูปก่อนหน้า"
-                    className="absolute top-1/2 left-2.5 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-full bg-white/90 text-[#181715] shadow-md transition hover:bg-white"
+                    className="absolute top-1/2 left-2.5 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full bg-white/85 text-[#181715] shadow-md transition hover:bg-white sm:h-8 sm:w-8 sm:bg-white/90"
                   >
                     <ChevronLeft className="h-4 w-4" />
                   </button>
@@ -206,10 +243,24 @@ export function ProductModal({ product, onClose, onLiveStatusDetected }: Product
                     type="button"
                     onClick={goNext}
                     aria-label="รูปถัดไป"
-                    className="absolute top-1/2 right-2.5 -translate-y-1/2 flex h-8 w-8 items-center justify-center rounded-full bg-white/90 text-[#181715] shadow-md transition hover:bg-white"
+                    className="absolute top-1/2 right-2.5 -translate-y-1/2 flex h-7 w-7 items-center justify-center rounded-full bg-white/85 text-[#181715] shadow-md transition hover:bg-white sm:h-8 sm:w-8 sm:bg-white/90"
                   >
                     <ChevronRight className="h-4 w-4" />
                   </button>
+
+                  {/* IG-style Swipe Dot Indicators */}
+                  <div className="pointer-events-none absolute right-0 bottom-14 left-0 flex items-center justify-center gap-1.5">
+                    {gallery.map((_, idx) => (
+                      <span
+                        key={idx}
+                        className={`h-1.5 rounded-full shadow-xs transition-all ${
+                          idx === activeImageIdx
+                            ? "w-4 bg-white"
+                            : "w-1.5 bg-white/55"
+                        }`}
+                      />
+                    ))}
+                  </div>
                 </>
               )}
 
@@ -248,7 +299,7 @@ export function ProductModal({ product, onClose, onLiveStatusDetected }: Product
                   <button
                     key={`${imgUrl}-${idx}`}
                     type="button"
-                    onClick={() => setActiveImageIdx(idx)}
+                    onClick={() => scrollToSlide(idx)}
                     className={`h-12 w-10 shrink-0 overflow-hidden rounded-lg border-2 transition ${
                       idx === activeImageIdx
                         ? "border-[#181715] opacity-100 dark:border-white"
