@@ -88,6 +88,59 @@ export interface WebStockLock {
 
 export type StorageBackendKind = "supabase" | "vercel-blob" | "local";
 
+interface SupabaseConfig {
+  url: string;
+  mode: "service_role" | "rpc_bridge";
+  serviceRoleKey?: string;
+  publishableKey?: string;
+  bridgeSecret?: string;
+}
+
+interface RawCustomerRow {
+  phone: string;
+  name: string;
+  address: string;
+  ig_handle?: string | null;
+  order_count?: number;
+  last_order_at?: string;
+  updated_at?: string;
+}
+
+interface RawOrderRow {
+  order_id: string;
+  status: WebOrderStatus;
+  payment_method?: "web_qr";
+  customer: WebOrderRecord["customer"];
+  items: WebOrderItem[];
+  subtotal: number;
+  shipping_fee: number;
+  grand_total: number;
+  qr_mode?: "dynamic" | "original";
+  slip?: WebOrderSlipInfo | null;
+  telegram_notified_at?: string | null;
+  telegram_error?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface RawUsedSlipRow {
+  slip_key: string;
+  sending_bank_code: string;
+  trans_ref: string;
+  order_id: string;
+  amount: number;
+  used_at: string;
+}
+
+interface RawStockLockRow {
+  product_id: string;
+  code: string;
+  status: "reserved" | "sold";
+  order_id: string;
+  reason: string;
+  locked_at: string;
+}
+
 const IS_SERVERLESS = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
 const LOCAL_ROOT = IS_SERVERLESS
   ? path.join(os.tmpdir(), "sapapsupap-store", "web-commerce")
@@ -99,11 +152,22 @@ const memOrders = new Map<string, WebOrderRecord>();
 const memUsedSlips = new Map<string, UsedSlipRecord>();
 let memStockLocks: Record<string, WebStockLock> | null = null;
 
-function getSupabaseConfig(): { url: string; key: string } | null {
+function getSupabaseConfig(): SupabaseConfig | null {
   const url = process.env.SUPABASE_URL?.trim().replace(/\/+$/, "");
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
-  if (!url || !key) return null;
-  return { url, key };
+  if (!url) return null;
+
+  const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (serviceRoleKey) {
+    return { url, mode: "service_role", serviceRoleKey };
+  }
+
+  const publishableKey = process.env.SUPABASE_PUBLISHABLE_KEY?.trim();
+  const bridgeSecret = process.env.SUPABASE_BRIDGE_SECRET?.trim();
+  if (publishableKey && bridgeSecret) {
+    return { url, mode: "rpc_bridge", publishableKey, bridgeSecret };
+  }
+
+  return null;
 }
 
 function hasBlobStorage(): boolean {
@@ -125,7 +189,7 @@ export function getStorageBackendInfo(): {
     : "local";
   const label =
     kind === "supabase"
-      ? "Supabase Postgres (เชื่อมต่อแล้ว)"
+      ? "Supabase Postgres (สิงคโปร์ · เชื่อมต่อแล้ว)"
       : kind === "vercel-blob"
       ? "Private Vercel Blob (เข้ารหัส · พร้อมใช้งาน)"
       : "Local Disk (โหมดทดสอบ)";
@@ -178,17 +242,52 @@ export function makeSlipKey(sendingBankCode: string, transRef: string): string {
   return `${cleanBank}_${cleanRef}`;
 }
 
+// ==================== ROW MAPPERS ====================
+
+function mapCustomerRow(row: RawCustomerRow): CustomerProfile {
+  return {
+    phone: row.phone,
+    name: row.name,
+    address: row.address,
+    igHandle: row.ig_handle || undefined,
+    orderCount: row.order_count ?? 0,
+    lastOrderAt: row.last_order_at || row.updated_at || new Date().toISOString(),
+    updatedAt: row.updated_at || new Date().toISOString(),
+  };
+}
+
+function mapOrderRow(row: RawOrderRow): WebOrderRecord {
+  return {
+    orderId: row.order_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    status: row.status,
+    paymentMethod: row.payment_method || "web_qr",
+    customer: row.customer,
+    items: row.items,
+    subtotal: row.subtotal,
+    shippingFee: row.shipping_fee,
+    grandTotal: row.grand_total,
+    qrMode: row.qr_mode || "dynamic",
+    slip: row.slip || undefined,
+    telegramNotifiedAt: row.telegram_notified_at || undefined,
+    telegramError: row.telegram_error || undefined,
+  };
+}
+
 // ==================== LOW-LEVEL STORAGE HELPERS ====================
 
-async function supaFetch(
+async function supaDirectFetch(
   subPath: string,
   init: RequestInit = {}
 ): Promise<Response | null> {
   const cfg = getSupabaseConfig();
-  if (!cfg) return null;
+  if (!cfg || cfg.mode !== "service_role" || !cfg.serviceRoleKey) return null;
   const headers = new Headers(init.headers);
-  headers.set("apikey", cfg.key);
-  headers.set("Authorization", `Bearer ${cfg.key}`);
+  headers.set("apikey", cfg.serviceRoleKey);
+  if (cfg.serviceRoleKey.startsWith("eyJ")) {
+    headers.set("Authorization", `Bearer ${cfg.serviceRoleKey}`);
+  }
   if (!headers.has("Content-Type") && init.body) {
     headers.set("Content-Type", "application/json");
   }
@@ -198,6 +297,49 @@ async function supaFetch(
     cache: "no-store",
     signal: AbortSignal.timeout(8000),
   });
+}
+
+async function supaRpcCall<T>(
+  action: string,
+  payload: Record<string, unknown> = {}
+): Promise<{ ok: true; data: T } | { ok: false }> {
+  const cfg = getSupabaseConfig();
+  if (!cfg || cfg.mode !== "rpc_bridge" || !cfg.publishableKey || !cfg.bridgeSecret) {
+    return { ok: false };
+  }
+  try {
+    const headers: Record<string, string> = {
+      apikey: cfg.publishableKey,
+      "Content-Type": "application/json",
+    };
+    if (cfg.publishableKey.startsWith("eyJ")) {
+      headers.Authorization = `Bearer ${cfg.publishableKey}`;
+    }
+
+    const res = await fetch(`${cfg.url}/rest/v1/rpc/sapap_store_rpc`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        p_secret: cfg.bridgeSecret,
+        p_action: action,
+        p_payload: payload,
+      }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (!res.ok) {
+      const txt = await res.text().catch(() => "");
+      console.warn(`[WebOrders] Supabase RPC (${action}) failed ${res.status}:`, txt.slice(0, 160));
+      return { ok: false };
+    }
+
+    const data = (await res.json()) as T;
+    return { ok: true, data };
+  } catch (err) {
+    console.warn(`[WebOrders] Supabase RPC (${action}) error:`, err);
+    return { ok: false };
+  }
 }
 
 async function readPrivateBlobJson<T>(pathname: string): Promise<T | null> {
@@ -259,50 +401,38 @@ export async function getCustomerByPhone(rawPhone: string): Promise<CustomerProf
   const phone = normalizeThaiPhone(rawPhone);
   if (!phone) return null;
 
-  // 1. Supabase Postgres (if configured)
-  if (getSupabaseConfig()) {
+  const supa = getSupabaseConfig();
+  if (supa?.mode === "rpc_bridge") {
+    const rpc = await supaRpcCall<RawCustomerRow | null>("get_customer", { phone });
+    if (rpc.ok) {
+      if (!rpc.data) return null;
+      const profile = mapCustomerRow(rpc.data);
+      memCustomers.set(phone, profile);
+      return profile;
+    }
+  } else if (supa?.mode === "service_role") {
     try {
-      const res = await supaFetch(
+      const res = await supaDirectFetch(
         `customers?phone=eq.${encodeURIComponent(phone)}&limit=1`
       );
       if (res?.ok) {
-        const rows = (await res.json()) as Array<{
-          phone: string;
-          name: string;
-          address: string;
-          ig_handle?: string | null;
-          order_count?: number;
-          last_order_at?: string;
-          updated_at?: string;
-        }>;
-        if (rows[0]) {
-          const profile: CustomerProfile = {
-            phone: rows[0].phone,
-            name: rows[0].name,
-            address: rows[0].address,
-            igHandle: rows[0].ig_handle || undefined,
-            orderCount: rows[0].order_count ?? 0,
-            lastOrderAt: rows[0].last_order_at || new Date().toISOString(),
-            updatedAt: rows[0].updated_at || new Date().toISOString(),
-          };
-          memCustomers.set(phone, profile);
-          return profile;
-        }
-        return null;
+        const rows = (await res.json()) as RawCustomerRow[];
+        if (!rows[0]) return null;
+        const profile = mapCustomerRow(rows[0]);
+        memCustomers.set(phone, profile);
+        return profile;
       }
     } catch (err) {
       console.warn("[WebOrders] Supabase getCustomerByPhone error:", err);
     }
   }
 
-  // 2. Private Vercel Blob
   const blobVal = await readPrivateBlobJson<CustomerProfile>(`customers/${phone}.json`);
   if (blobVal && blobVal.phone === phone) {
     memCustomers.set(phone, blobVal);
     return blobVal;
   }
 
-  // 3. Memory / local fallback
   const mem = memCustomers.get(phone);
   if (mem) return mem;
 
@@ -339,24 +469,28 @@ export async function upsertCustomerProfile(input: {
 
   memCustomers.set(phone, profile);
 
-  if (getSupabaseConfig()) {
+  const rowPayload = {
+    phone: profile.phone,
+    name: profile.name,
+    address: profile.address,
+    ig_handle: profile.igHandle ?? null,
+    order_count: profile.orderCount,
+    last_order_at: profile.lastOrderAt,
+    updated_at: profile.updatedAt,
+  };
+
+  const supa = getSupabaseConfig();
+  if (supa?.mode === "rpc_bridge") {
+    const rpc = await supaRpcCall<RawCustomerRow>("upsert_customer", rowPayload);
+    if (rpc.ok) return profile;
+  } else if (supa?.mode === "service_role") {
     try {
-      await supaFetch("customers?on_conflict=phone", {
+      const res = await supaDirectFetch("customers?on_conflict=phone", {
         method: "POST",
-        headers: {
-          Prefer: "resolution=merge-duplicates,return=minimal",
-        },
-        body: JSON.stringify({
-          phone: profile.phone,
-          name: profile.name,
-          address: profile.address,
-          ig_handle: profile.igHandle ?? null,
-          order_count: profile.orderCount,
-          last_order_at: profile.lastOrderAt,
-          updated_at: profile.updatedAt,
-        }),
+        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify(rowPayload),
       });
-      return profile;
+      if (res?.ok) return profile;
     } catch (err) {
       console.warn("[WebOrders] Supabase upsertCustomerProfile fallback:", err);
     }
@@ -370,30 +504,22 @@ export async function upsertCustomerProfile(input: {
 }
 
 export async function listCustomers(limit = 100): Promise<CustomerProfile[]> {
-  if (getSupabaseConfig()) {
+  const safeLimit = Math.min(limit, 200);
+  const supa = getSupabaseConfig();
+
+  if (supa?.mode === "rpc_bridge") {
+    const rpc = await supaRpcCall<RawCustomerRow[]>("list_customers", { limit: safeLimit });
+    if (rpc.ok && Array.isArray(rpc.data)) {
+      return rpc.data.map(mapCustomerRow);
+    }
+  } else if (supa?.mode === "service_role") {
     try {
-      const res = await supaFetch(
-        `customers?select=*&order=updated_at.desc&limit=${Math.min(limit, 200)}`
+      const res = await supaDirectFetch(
+        `customers?select=*&order=updated_at.desc&limit=${safeLimit}`
       );
       if (res?.ok) {
-        const rows = (await res.json()) as Array<{
-          phone: string;
-          name: string;
-          address: string;
-          ig_handle?: string | null;
-          order_count?: number;
-          last_order_at?: string;
-          updated_at?: string;
-        }>;
-        return rows.map((r) => ({
-          phone: r.phone,
-          name: r.name,
-          address: r.address,
-          igHandle: r.ig_handle || undefined,
-          orderCount: r.order_count ?? 0,
-          lastOrderAt: r.last_order_at || r.updated_at || new Date().toISOString(),
-          updatedAt: r.updated_at || new Date().toISOString(),
-        }));
+        const rows = (await res.json()) as RawCustomerRow[];
+        return rows.map(mapCustomerRow);
       }
     } catch (err) {
       console.warn("[WebOrders] Supabase listCustomers error:", err);
@@ -426,32 +552,36 @@ export async function listCustomers(limit = 100): Promise<CustomerProfile[]> {
 export async function saveWebOrder(order: WebOrderRecord): Promise<void> {
   memOrders.set(order.orderId, order);
 
-  if (getSupabaseConfig()) {
+  const rowPayload = {
+    order_id: order.orderId,
+    status: order.status,
+    payment_method: order.paymentMethod,
+    customer_phone: order.customer.phone,
+    customer: order.customer,
+    items: order.items,
+    subtotal: order.subtotal,
+    shipping_fee: order.shippingFee,
+    grand_total: order.grandTotal,
+    qr_mode: order.qrMode,
+    slip: order.slip ?? null,
+    telegram_notified_at: order.telegramNotifiedAt ?? null,
+    telegram_error: order.telegramError ?? null,
+    created_at: order.createdAt,
+    updated_at: order.updatedAt,
+  };
+
+  const supa = getSupabaseConfig();
+  if (supa?.mode === "rpc_bridge") {
+    const rpc = await supaRpcCall("save_order", rowPayload);
+    if (rpc.ok) return;
+  } else if (supa?.mode === "service_role") {
     try {
-      await supaFetch("web_orders?on_conflict=order_id", {
+      const res = await supaDirectFetch("web_orders?on_conflict=order_id", {
         method: "POST",
-        headers: {
-          Prefer: "resolution=merge-duplicates,return=minimal",
-        },
-        body: JSON.stringify({
-          order_id: order.orderId,
-          status: order.status,
-          payment_method: order.paymentMethod,
-          customer_phone: order.customer.phone,
-          customer: order.customer,
-          items: order.items,
-          subtotal: order.subtotal,
-          shipping_fee: order.shippingFee,
-          grand_total: order.grandTotal,
-          qr_mode: order.qrMode,
-          slip: order.slip ?? null,
-          telegram_notified_at: order.telegramNotifiedAt ?? null,
-          telegram_error: order.telegramError ?? null,
-          created_at: order.createdAt,
-          updated_at: order.updatedAt,
-        }),
+        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify(rowPayload),
       });
-      return;
+      if (res?.ok) return;
     } catch (err) {
       console.warn("[WebOrders] Supabase saveWebOrder fallback:", err);
     }
@@ -466,46 +596,24 @@ export async function saveWebOrder(order: WebOrderRecord): Promise<void> {
 export async function getWebOrder(orderId: string): Promise<WebOrderRecord | null> {
   if (!/^SP\d{6}-[A-F0-9]{4,8}$/i.test(orderId)) return null;
 
-  if (getSupabaseConfig()) {
+  const supa = getSupabaseConfig();
+  if (supa?.mode === "rpc_bridge") {
+    const rpc = await supaRpcCall<RawOrderRow | null>("get_order", { order_id: orderId });
+    if (rpc.ok) {
+      if (!rpc.data) return null;
+      const mapped = mapOrderRow(rpc.data);
+      memOrders.set(orderId, mapped);
+      return mapped;
+    }
+  } else if (supa?.mode === "service_role") {
     try {
-      const res = await supaFetch(
+      const res = await supaDirectFetch(
         `web_orders?order_id=eq.${encodeURIComponent(orderId)}&limit=1`
       );
       if (res?.ok) {
-        const rows = (await res.json()) as Array<{
-          order_id: string;
-          status: WebOrderStatus;
-          payment_method: "web_qr";
-          customer: WebOrderRecord["customer"];
-          items: WebOrderItem[];
-          subtotal: number;
-          shipping_fee: number;
-          grand_total: number;
-          qr_mode: "dynamic" | "original";
-          slip?: WebOrderSlipInfo | null;
-          telegram_notified_at?: string | null;
-          telegram_error?: string | null;
-          created_at: string;
-          updated_at: string;
-        }>;
-        const r = rows[0];
-        if (!r) return null;
-        const mapped: WebOrderRecord = {
-          orderId: r.order_id,
-          createdAt: r.created_at,
-          updatedAt: r.updated_at,
-          status: r.status,
-          paymentMethod: r.payment_method || "web_qr",
-          customer: r.customer,
-          items: r.items,
-          subtotal: r.subtotal,
-          shippingFee: r.shipping_fee,
-          grandTotal: r.grand_total,
-          qrMode: r.qr_mode || "dynamic",
-          slip: r.slip || undefined,
-          telegramNotifiedAt: r.telegram_notified_at || undefined,
-          telegramError: r.telegram_error || undefined,
-        };
+        const rows = (await res.json()) as RawOrderRow[];
+        if (!rows[0]) return null;
+        const mapped = mapOrderRow(rows[0]);
         memOrders.set(orderId, mapped);
         return mapped;
       }
@@ -532,44 +640,22 @@ export async function getWebOrder(orderId: string): Promise<WebOrderRecord | nul
 }
 
 export async function listWebOrders(limit = 80): Promise<WebOrderRecord[]> {
-  if (getSupabaseConfig()) {
+  const safeLimit = Math.min(limit, 200);
+  const supa = getSupabaseConfig();
+
+  if (supa?.mode === "rpc_bridge") {
+    const rpc = await supaRpcCall<RawOrderRow[]>("list_orders", { limit: safeLimit });
+    if (rpc.ok && Array.isArray(rpc.data)) {
+      return rpc.data.map(mapOrderRow);
+    }
+  } else if (supa?.mode === "service_role") {
     try {
-      const res = await supaFetch(
-        `web_orders?select=*&order=created_at.desc&limit=${Math.min(limit, 200)}`
+      const res = await supaDirectFetch(
+        `web_orders?select=*&order=created_at.desc&limit=${safeLimit}`
       );
       if (res?.ok) {
-        const rows = (await res.json()) as Array<{
-          order_id: string;
-          status: WebOrderStatus;
-          payment_method: "web_qr";
-          customer: WebOrderRecord["customer"];
-          items: WebOrderItem[];
-          subtotal: number;
-          shipping_fee: number;
-          grand_total: number;
-          qr_mode: "dynamic" | "original";
-          slip?: WebOrderSlipInfo | null;
-          telegram_notified_at?: string | null;
-          telegram_error?: string | null;
-          created_at: string;
-          updated_at: string;
-        }>;
-        return rows.map((r) => ({
-          orderId: r.order_id,
-          createdAt: r.created_at,
-          updatedAt: r.updated_at,
-          status: r.status,
-          paymentMethod: r.payment_method || "web_qr",
-          customer: r.customer,
-          items: r.items,
-          subtotal: r.subtotal,
-          shippingFee: r.shipping_fee,
-          grandTotal: r.grand_total,
-          qrMode: r.qr_mode || "dynamic",
-          slip: r.slip || undefined,
-          telegramNotifiedAt: r.telegram_notified_at || undefined,
-          telegramError: r.telegram_error || undefined,
-        }));
+        const rows = (await res.json()) as RawOrderRow[];
+        return rows.map(mapOrderRow);
       }
     } catch (err) {
       console.warn("[WebOrders] Supabase listWebOrders error:", err);
@@ -608,32 +694,37 @@ export async function getUsedSlip(
   transRef: string
 ): Promise<UsedSlipRecord | null> {
   const slipKey = makeSlipKey(sendingBankCode, transRef);
+  const supa = getSupabaseConfig();
 
-  if (getSupabaseConfig()) {
+  if (supa?.mode === "rpc_bridge") {
+    const rpc = await supaRpcCall<RawUsedSlipRow | null>("get_used_slip", { slip_key: slipKey });
+    if (rpc.ok) {
+      if (!rpc.data) return null;
+      return {
+        slipKey: rpc.data.slip_key,
+        sendingBankCode: rpc.data.sending_bank_code,
+        transRef: rpc.data.trans_ref,
+        orderId: rpc.data.order_id,
+        amount: rpc.data.amount,
+        usedAt: rpc.data.used_at,
+      };
+    }
+  } else if (supa?.mode === "service_role") {
     try {
-      const res = await supaFetch(
+      const res = await supaDirectFetch(
         `used_slips?slip_key=eq.${encodeURIComponent(slipKey)}&limit=1`
       );
       if (res?.ok) {
-        const rows = (await res.json()) as Array<{
-          slip_key: string;
-          sending_bank_code: string;
-          trans_ref: string;
-          order_id: string;
-          amount: number;
-          used_at: string;
-        }>;
-        if (rows[0]) {
-          return {
-            slipKey: rows[0].slip_key,
-            sendingBankCode: rows[0].sending_bank_code,
-            transRef: rows[0].trans_ref,
-            orderId: rows[0].order_id,
-            amount: rows[0].amount,
-            usedAt: rows[0].used_at,
-          };
-        }
-        return null;
+        const rows = (await res.json()) as RawUsedSlipRow[];
+        if (!rows[0]) return null;
+        return {
+          slipKey: rows[0].slip_key,
+          sendingBankCode: rows[0].sending_bank_code,
+          transRef: rows[0].trans_ref,
+          orderId: rows[0].order_id,
+          amount: rows[0].amount,
+          usedAt: rows[0].used_at,
+        };
       }
     } catch {
       // fall through
@@ -649,21 +740,27 @@ export async function getUsedSlip(
 export async function markSlipUsed(record: UsedSlipRecord): Promise<void> {
   memUsedSlips.set(record.slipKey, record);
 
-  if (getSupabaseConfig()) {
+  const rowPayload = {
+    slip_key: record.slipKey,
+    sending_bank_code: record.sendingBankCode,
+    trans_ref: record.transRef,
+    order_id: record.orderId,
+    amount: record.amount,
+    used_at: record.usedAt,
+  };
+
+  const supa = getSupabaseConfig();
+  if (supa?.mode === "rpc_bridge") {
+    const rpc = await supaRpcCall("mark_slip_used", rowPayload);
+    if (rpc.ok) return;
+  } else if (supa?.mode === "service_role") {
     try {
-      await supaFetch("used_slips?on_conflict=slip_key", {
+      const res = await supaDirectFetch("used_slips?on_conflict=slip_key", {
         method: "POST",
         headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-        body: JSON.stringify({
-          slip_key: record.slipKey,
-          sending_bank_code: record.sendingBankCode,
-          trans_ref: record.transRef,
-          order_id: record.orderId,
-          amount: record.amount,
-          used_at: record.usedAt,
-        }),
+        body: JSON.stringify(rowPayload),
       });
-      return;
+      if (res?.ok) return;
     } catch {
       // fallback
     }
@@ -678,18 +775,30 @@ export async function markSlipUsed(record: UsedSlipRecord): Promise<void> {
 // ==================== WEB STOCK LOCKS (PREVENT DOUBLE BUY) ====================
 
 export async function getWebStockLocksLive(): Promise<Record<string, WebStockLock>> {
-  if (getSupabaseConfig()) {
+  const supa = getSupabaseConfig();
+
+  if (supa?.mode === "rpc_bridge") {
+    const rpc = await supaRpcCall<RawStockLockRow[]>("get_stock_locks");
+    if (rpc.ok && Array.isArray(rpc.data)) {
+      const map: Record<string, WebStockLock> = {};
+      for (const r of rpc.data) {
+        map[r.product_id] = {
+          productId: r.product_id,
+          code: r.code,
+          status: r.status,
+          orderId: r.order_id,
+          reason: r.reason,
+          lockedAt: r.locked_at,
+        };
+      }
+      memStockLocks = map;
+      return map;
+    }
+  } else if (supa?.mode === "service_role") {
     try {
-      const res = await supaFetch("web_stock_locks?select=*");
+      const res = await supaDirectFetch("web_stock_locks?select=*");
       if (res?.ok) {
-        const rows = (await res.json()) as Array<{
-          product_id: string;
-          code: string;
-          status: "reserved" | "sold";
-          order_id: string;
-          reason: string;
-          locked_at: string;
-        }>;
+        const rows = (await res.json()) as RawStockLockRow[];
         const map: Record<string, WebStockLock> = {};
         for (const r of rows) {
           map[r.product_id] = {
@@ -752,25 +861,33 @@ export async function setWebStockLocksForOrder(
   reason: string
 ): Promise<void> {
   const nowIso = new Date().toISOString();
+  const lockRows = items.map((it) => ({
+    product_id: it.id,
+    code: it.code,
+    status,
+    order_id: orderId,
+    reason,
+    locked_at: nowIso,
+  }));
 
-  if (getSupabaseConfig()) {
-    try {
-      await supaFetch("web_stock_locks?on_conflict=product_id", {
-        method: "POST",
-        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-        body: JSON.stringify(
-          items.map((it) => ({
-            product_id: it.id,
-            code: it.code,
-            status,
-            order_id: orderId,
-            reason,
-            locked_at: nowIso,
-          }))
-        ),
-      });
+  const supa = getSupabaseConfig();
+  if (supa?.mode === "rpc_bridge") {
+    const rpc = await supaRpcCall("set_stock_locks", { items: lockRows });
+    if (rpc.ok) {
       revalidateCatalogLocks();
       return;
+    }
+  } else if (supa?.mode === "service_role") {
+    try {
+      const res = await supaDirectFetch("web_stock_locks?on_conflict=product_id", {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify(lockRows),
+      });
+      if (res?.ok) {
+        revalidateCatalogLocks();
+        return;
+      }
     } catch {
       // fallback to blob
     }
@@ -797,13 +914,23 @@ export async function setWebStockLocksForOrder(
 }
 
 export async function removeWebStockLocksForOrder(orderId: string): Promise<void> {
-  if (getSupabaseConfig()) {
-    try {
-      await supaFetch(`web_stock_locks?order_id=eq.${encodeURIComponent(orderId)}`, {
-        method: "DELETE",
-      });
+  const supa = getSupabaseConfig();
+  if (supa?.mode === "rpc_bridge") {
+    const rpc = await supaRpcCall("remove_stock_locks", { order_id: orderId });
+    if (rpc.ok) {
       revalidateCatalogLocks();
       return;
+    }
+  } else if (supa?.mode === "service_role") {
+    try {
+      const res = await supaDirectFetch(
+        `web_stock_locks?order_id=eq.${encodeURIComponent(orderId)}`,
+        { method: "DELETE" }
+      );
+      if (res?.ok) {
+        revalidateCatalogLocks();
+        return;
+      }
     } catch {
       // fallback
     }
