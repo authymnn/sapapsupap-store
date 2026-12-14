@@ -14,7 +14,7 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(req: Request) {
   const denied = await requireAdminAuth();
   if (denied) return denied;
 
@@ -25,7 +25,7 @@ export async function GET() {
     ]);
     return NextResponse.json({
       ok: true,
-      backend: getStorageBackendInfo(),
+      backend: getStorageBackendInfo(req.headers.get("x-vercel-oidc-token")),
       orders,
       customers,
     });

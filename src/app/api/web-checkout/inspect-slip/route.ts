@@ -99,10 +99,12 @@ export async function POST(req: Request) {
     }
 
     // 3. Vision AI audit (amount + timestamp + recipient + authenticity)
+    const oidcToken = req.headers.get("x-vercel-oidc-token");
     const aiAudit = await auditSlipWithAiVision(
       buffer,
       order.grandTotal,
-      order.createdAt
+      order.createdAt,
+      oidcToken
     );
 
     if (aiAudit.ran && !aiAudit.passed) {

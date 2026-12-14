@@ -136,10 +136,12 @@ export async function POST(req: Request) {
       transRef = qrCheck.parsed.transRef;
       bankApiProvider = qrCheck.bankApiProvider;
 
+      const oidcToken = req.headers.get("x-vercel-oidc-token");
       const aiAudit = await auditSlipWithAiVision(
         buffer,
         order.grandTotal,
-        order.createdAt
+        order.createdAt,
+        oidcToken
       );
 
       if (aiAudit.ran && !aiAudit.passed) {

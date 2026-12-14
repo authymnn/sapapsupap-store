@@ -180,7 +180,7 @@ function hasBlobStorage(): boolean {
   return Boolean(process.env.BLOB_READ_WRITE_TOKEN?.trim() || process.env.BLOB_STORE_ID?.trim());
 }
 
-export function getStorageBackendInfo(): {
+export function getStorageBackendInfo(oidcToken?: string | null): {
   kind: StorageBackendKind;
   label: string;
   hasTelegram: boolean;
@@ -210,7 +210,9 @@ export function getStorageBackendInfo(): {
 
   const hasGemini = Boolean(process.env.GEMINI_API_KEY?.trim());
   const hasGateway = Boolean(
-    process.env.AI_GATEWAY_API_KEY?.trim() || process.env.VERCEL_OIDC_TOKEN?.trim()
+    process.env.AI_GATEWAY_API_KEY?.trim() ||
+      oidcToken?.trim() ||
+      process.env.VERCEL_OIDC_TOKEN?.trim()
   );
   const hasAiVision = hasGemini || hasGateway;
   const aiVisionProvider = hasGemini

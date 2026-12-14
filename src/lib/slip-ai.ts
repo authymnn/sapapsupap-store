@@ -215,10 +215,13 @@ async function callGeminiDirect(
 
 async function callVercelAiGateway(
   base64Jpeg: string,
-  expectedAmount: number
+  expectedAmount: number,
+  oidcToken?: string | null
 ): Promise<{ extraction: AiSlipExtraction; model: string }> {
   const token =
-    process.env.AI_GATEWAY_API_KEY?.trim() || process.env.VERCEL_OIDC_TOKEN?.trim();
+    process.env.AI_GATEWAY_API_KEY?.trim() ||
+    oidcToken?.trim() ||
+    process.env.VERCEL_OIDC_TOKEN?.trim();
   if (!token) {
     throw new Error("NO_GATEWAY_AUTH");
   }
@@ -415,7 +418,8 @@ export function evaluateSlipExtraction(
 export async function auditSlipWithAiVision(
   imageBuffer: Buffer,
   expectedAmount: number,
-  orderCreatedAtIso: string
+  orderCreatedAtIso: string,
+  oidcToken?: string | null
 ): Promise<AiSlipAuditResult> {
   let base64Jpeg: string;
   try {
@@ -456,9 +460,13 @@ export async function auditSlipWithAiVision(
     }
   }
 
-  // 2. Use Vercel AI Gateway (works automatically via VERCEL_OIDC_TOKEN on Vercel or AI_GATEWAY_API_KEY)
+  // 2. Use Vercel AI Gateway (works automatically via x-vercel-oidc-token header on Vercel or AI_GATEWAY_API_KEY)
   try {
-    const { extraction, model } = await callVercelAiGateway(base64Jpeg, expectedAmount);
+    const { extraction, model } = await callVercelAiGateway(
+      base64Jpeg,
+      expectedAmount,
+      oidcToken
+    );
     const evalRes = evaluateSlipExtraction(extraction, expectedAmount, orderCreatedAtIso);
     return {
       ran: true,

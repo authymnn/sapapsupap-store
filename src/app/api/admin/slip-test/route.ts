@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireAdminAuth } from "@/lib/admin-auth";
+import { auditSlipWithAiVision } from "@/lib/slip-ai";
 import { decodeQrFromImageBuffer } from "@/lib/slip-verifier";
 import { parseThaiSlipMiniQr } from "@/lib/thai-qr";
 
@@ -13,6 +14,9 @@ export async function POST(req: Request) {
   try {
     const formData = await req.formData();
     const file = formData.get("slip");
+    const runAi = String(formData.get("runAi") || "") === "1";
+    const expectedAmount = Number(formData.get("expectedAmount") || 1);
+
     if (!(file instanceof File) || file.size === 0) {
       return NextResponse.json(
         { ok: false, error: "กรุณาเลือกรูปสลิปธนาคารก่อนกดทดสอบ" },
@@ -28,7 +32,32 @@ export async function POST(req: Request) {
 
     const buffer = Buffer.from(await file.arrayBuffer());
     const qrPayload = await decodeQrFromImageBuffer(buffer);
-    if (!qrPayload) {
+    const parsed = qrPayload ? parseThaiSlipMiniQr(qrPayload) : null;
+
+    if (runAi) {
+      const aiAudit = await auditSlipWithAiVision(
+        buffer,
+        Number.isFinite(expectedAmount) && expectedAmount > 0 ? expectedAmount : 1,
+        new Date().toISOString(),
+        req.headers.get("x-vercel-oidc-token")
+      );
+      return NextResponse.json({
+        ok: true,
+        slip: parsed
+          ? {
+              validMiniQr: parsed.validMiniQr,
+              sendingBankCode: parsed.sendingBankCode ?? null,
+              sendingBankName: parsed.sendingBankName ?? null,
+              transRef: parsed.transRef ?? null,
+              countryCode: parsed.countryCode ?? null,
+              payloadLength: parsed.rawPayload.length,
+            }
+          : null,
+        aiAudit,
+      });
+    }
+
+    if (!qrPayload || !parsed) {
       return NextResponse.json(
         {
           ok: false,
@@ -39,7 +68,6 @@ export async function POST(req: Request) {
       );
     }
 
-    const parsed = parseThaiSlipMiniQr(qrPayload);
     return NextResponse.json({
       ok: true,
       slip: {
