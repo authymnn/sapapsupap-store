@@ -413,7 +413,7 @@ export function AdminOrdersPanel({
     const q = query.trim().toLowerCase();
     if (!q) return customers;
     return customers.filter((c) => {
-      const hay = `${c.phone} ${c.name} ${c.address} ${c.postalCode || ""} ${c.igHandle || ""}`.toLowerCase();
+      const hay = `${c.phone} ${c.name} ${c.address} ${c.postalCode || ""} ${c.igHandle || ""} ${(c.igItemCodes || []).join(" ")}`.toLowerCase();
       return hay.includes(q);
     });
   }, [customers, query]);

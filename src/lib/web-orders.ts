@@ -5,6 +5,12 @@ import path from "node:path";
 import { get as blobGet, list as blobList, put as blobPut } from "@vercel/blob";
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 
+export interface CustomerIgOrderSession {
+  codes: string[];
+  confirmedAt: string;
+  snippet: string;
+}
+
 export interface CustomerProfile {
   phone: string;
   name: string;
@@ -15,6 +21,8 @@ export interface CustomerProfile {
   source?: "web" | "ig_dm";
   orderCount: number;
   itemCount: number;
+  igItemCodes?: string[];
+  igOrderHistory?: CustomerIgOrderSession[];
   lastOrderAt: string;
   updatedAt: string;
 }
@@ -123,6 +131,8 @@ interface RawCustomerRow {
   source?: "web" | "ig_dm" | null;
   order_count?: number;
   item_count?: number;
+  ig_item_codes?: string[] | null;
+  ig_order_history?: CustomerIgOrderSession[] | null;
   last_order_at?: string;
   updated_at?: string;
 }
@@ -343,6 +353,8 @@ function mapCustomerRow(row: RawCustomerRow): CustomerProfile {
     source: row.source === "ig_dm" ? "ig_dm" : "web",
     orderCount: row.order_count ?? 0,
     itemCount: row.item_count ?? row.order_count ?? 0,
+    igItemCodes: Array.isArray(row.ig_item_codes) ? row.ig_item_codes : [],
+    igOrderHistory: Array.isArray(row.ig_order_history) ? row.ig_order_history : [],
     lastOrderAt: row.last_order_at || row.updated_at || new Date().toISOString(),
     updatedAt: row.updated_at || new Date().toISOString(),
   };
@@ -546,6 +558,8 @@ export async function upsertCustomerProfile(input: {
   source?: "web" | "ig_dm";
   incrementOrderCount?: boolean;
   incrementItemCount?: number;
+  igItemCodes?: string[];
+  igOrderHistory?: CustomerIgOrderSession[];
 }): Promise<CustomerProfile> {
   const phone = normalizeThaiPhone(input.phone);
   if (!phone) {
@@ -559,6 +573,14 @@ export async function upsertCustomerProfile(input: {
     extracted.postalCode ||
     existing?.postalCode;
 
+  const mergedCodes = Array.from(
+    new Set([...(existing?.igItemCodes ?? []), ...(input.igItemCodes ?? [])])
+  );
+  const nextHistory =
+    input.igOrderHistory && input.igOrderHistory.length > 0
+      ? input.igOrderHistory
+      : existing?.igOrderHistory ?? [];
+
   const profile: CustomerProfile = {
     phone,
     name: input.name.trim().slice(0, 120),
@@ -569,6 +591,8 @@ export async function upsertCustomerProfile(input: {
     source: input.source || "web",
     orderCount: (existing?.orderCount ?? 0) + (input.incrementOrderCount ? 1 : 0),
     itemCount: (existing?.itemCount ?? 0) + (input.incrementItemCount ?? 0),
+    igItemCodes: mergedCodes,
+    igOrderHistory: nextHistory,
     lastOrderAt: input.incrementOrderCount ? nowIso : existing?.lastOrderAt || nowIso,
     updatedAt: nowIso,
   };
@@ -585,6 +609,8 @@ export async function upsertCustomerProfile(input: {
     source: profile.source ?? "web",
     order_count: profile.orderCount,
     item_count: profile.itemCount,
+    ig_item_codes: profile.igItemCodes ?? [],
+    ig_order_history: profile.igOrderHistory ?? [],
     last_order_at: profile.lastOrderAt,
     updated_at: profile.updatedAt,
   };
@@ -614,7 +640,7 @@ export async function upsertCustomerProfile(input: {
 }
 
 export async function listCustomers(limit = 500): Promise<CustomerProfile[]> {
-  const safeLimit = Math.min(limit, 2000);
+  const safeLimit = Math.min(limit, 3000);
   const supa = getSupabaseConfig();
 
   if (supa?.mode === "rpc_bridge") {
@@ -720,6 +746,8 @@ export async function bulkImportIgCustomers(
     igScopedId?: string;
     orderCount?: number;
     itemCount?: number;
+    igItemCodes?: string[];
+    igOrderHistory?: CustomerIgOrderSession[];
     lastOrderAt?: string;
   }>
 ): Promise<{ imported: number }> {
@@ -735,6 +763,8 @@ export async function bulkImportIgCustomers(
     ig_scoped_id: r.igScopedId ?? null,
     order_count: Math.max(1, r.orderCount ?? 1),
     item_count: Math.max(1, r.itemCount ?? r.orderCount ?? 1),
+    ig_item_codes: Array.isArray(r.igItemCodes) ? r.igItemCodes.slice(0, 120) : [],
+    ig_order_history: Array.isArray(r.igOrderHistory) ? r.igOrderHistory.slice(0, 25) : [],
     last_order_at: r.lastOrderAt || nowIso,
     updated_at: r.lastOrderAt || nowIso,
   }));

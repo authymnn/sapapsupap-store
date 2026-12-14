@@ -1,4 +1,9 @@
-import { bulkImportIgCustomers, normalizeThaiPhone, normalizeThaiPostalCode } from "./web-orders";
+import {
+  bulkImportIgCustomers,
+  normalizeThaiPhone,
+  normalizeThaiPostalCode,
+  type CustomerIgOrderSession,
+} from "./web-orders";
 
 export interface ParsedDmCustomer {
   phone: string;
@@ -9,6 +14,8 @@ export interface ParsedDmCustomer {
   igScopedId?: string;
   orderCount: number;
   itemCount: number;
+  igItemCodes: string[];
+  igOrderHistory: CustomerIgOrderSession[];
   lastOrderAt: string;
 }
 
@@ -343,13 +350,28 @@ export async function importCustomersFromIgDms(options?: {
         const igScopedId = customerParticipant?.id || undefined;
 
         const itemCodes = new Set<string>();
+        const sessions: CustomerIgOrderSession[] = [];
         let confirmCount = 0;
         for (const m of msgs) {
           const txt = m.message || "";
-          const matches = txt.matchAll(/\bL\d{2,4}\.\d{1,3}\b/gi);
-          for (const mt of matches) itemCodes.add(mt[0].toUpperCase());
+          if (!txt) continue;
+          const matched = Array.from(
+            txt.matchAll(/\b(L\d{2,4}\.\d{1,3}|HAT\s*#?\d+)\b/gi)
+          ).map((mt) => mt[1].toUpperCase().replace(/\s+/g, " "));
+          for (const c of matched) itemCodes.add(c);
+
           if (/รับยอดเรียบร้อย|ขอบคุณที่อุดหนุน|จัดส่งแล้วจะแจ้ง/.test(txt)) {
             confirmCount++;
+          }
+          const fromOwner =
+            m.from?.username?.replace(/^@/, "").toLowerCase() === ownerHandle ||
+            m.from?.id === igUserId;
+          if (fromOwner && matched.length > 0 && m.created_time) {
+            sessions.push({
+              codes: Array.from(new Set(matched)),
+              confirmedAt: m.created_time,
+              snippet: txt.split(/\r?\n/).slice(0, 2).join(" · ").slice(0, 110),
+            });
           }
         }
 
@@ -361,6 +383,13 @@ export async function importCustomersFromIgDms(options?: {
         const existing = byPhone.get(found.phone);
         const estOrders = Math.max(1, confirmCount);
         const estItems = Math.max(estOrders, itemCodes.size);
+        const mergedCodes = Array.from(
+          new Set([...(existing?.igItemCodes ?? []), ...Array.from(itemCodes)])
+        );
+        const mergedSessions =
+          sessions.length >= (existing?.igOrderHistory?.length ?? 0)
+            ? sessions.slice(0, 20)
+            : existing?.igOrderHistory ?? [];
         if (
           !existing ||
           new Date(foundAt).getTime() > new Date(existing.lastOrderAt).getTime()
@@ -374,6 +403,8 @@ export async function importCustomersFromIgDms(options?: {
             igScopedId: igScopedId || existing?.igScopedId,
             orderCount: Math.max(existing?.orderCount ?? 0, estOrders),
             itemCount: Math.max(existing?.itemCount ?? 0, estItems),
+            igItemCodes: mergedCodes,
+            igOrderHistory: mergedSessions,
             lastOrderAt: foundAt,
           });
         }

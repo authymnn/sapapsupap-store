@@ -20,6 +20,7 @@ export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const phone = normalizeThaiPhone(searchParams.get("phone") || "");
+    const liveIg = searchParams.get("liveIg") === "1";
     if (!phone) {
       return NextResponse.json({ ok: false, error: "เบอร์โทรศัพท์ไม่ถูกต้อง" }, { status: 400 });
     }
@@ -34,7 +35,39 @@ export async function GET(req: Request) {
     }
 
     const webOrders = allOrders.filter((o) => o.customer.phone === phone);
-    const igHistory = await fetchCustomerIgDmHistory(customer.igScopedId);
+
+    // Default: serve stored IG order history directly from Supabase (instant, zero IG API latency!)
+    let igHistory = {
+      itemCodes: customer.igItemCodes ?? [],
+      sessions: customer.igOrderHistory ?? [],
+      source: "supabase" as "supabase" | "live_ig",
+    };
+
+    // Only call live IG API when explicitly requested (?liveIg=1), then persist back to Supabase
+    if (liveIg && customer.igScopedId) {
+      const fresh = await fetchCustomerIgDmHistory(customer.igScopedId);
+      const mergedCodes = Array.from(new Set([...igHistory.itemCodes, ...fresh.itemCodes]));
+      const mergedSessions =
+        fresh.sessions.length > 0 ? fresh.sessions : igHistory.sessions;
+      igHistory = {
+        itemCodes: mergedCodes,
+        sessions: mergedSessions,
+        source: "live_ig",
+      };
+      if (mergedCodes.length > 0 || mergedSessions.length > 0) {
+        await upsertCustomerProfile({
+          phone: customer.phone,
+          name: customer.name,
+          address: customer.address,
+          postalCode: customer.postalCode,
+          igHandle: customer.igHandle,
+          igScopedId: customer.igScopedId,
+          source: customer.source,
+          igItemCodes: mergedCodes,
+          igOrderHistory: mergedSessions,
+        }).catch(() => {});
+      }
+    }
 
     return NextResponse.json({
       ok: true,

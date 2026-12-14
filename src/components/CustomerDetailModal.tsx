@@ -10,6 +10,7 @@ import {
   Loader2,
   Pencil,
   Phone,
+  RefreshCw,
   Save,
   Send,
   ShoppingBag,
@@ -54,10 +55,11 @@ export function CustomerDetailModal({
 }: CustomerDetailModalProps) {
   const [tab, setTab] = useState<"history" | "edit">("history");
   const [loading, setLoading] = useState(true);
+  const [syncingLiveIg, setSyncingLiveIg] = useState(false);
   const [webOrders, setWebOrders] = useState<WebOrderRecord[]>([]);
   const [igHistory, setIgHistory] = useState<CustomerIgHistory>({
-    itemCodes: [],
-    sessions: [],
+    itemCodes: customer.igItemCodes ?? [],
+    sessions: customer.igOrderHistory ?? [],
   });
 
   // Editable form state
@@ -100,6 +102,33 @@ export function CustomerDetailModal({
   const formattedAddressBlock = `${name.trim()}\n${address.trim()}${
     postalCode.trim() ? ` ${postalCode.trim()}.` : "."
   }  ${customer.phone}`;
+
+  const handleSyncLiveIgHistory = async () => {
+    setSyncingLiveIg(true);
+    setFeedback(null);
+    try {
+      const res = await fetch(
+        `/api/admin/customers?phone=${encodeURIComponent(customer.phone)}&liveIg=1`,
+        { cache: "no-store" }
+      );
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok) {
+        if (data.igHistory) {
+          setIgHistory(data.igHistory);
+          onUpdated({
+            ...customer,
+            igItemCodes: data.igHistory.itemCodes,
+            igOrderHistory: data.igHistory.sessions,
+          });
+        }
+        setFeedback({ type: "ok", text: "อัปเดตประวัติแชท IG ล่าสุดลง Supabase แล้ว" });
+      }
+    } catch {
+      setFeedback({ type: "err", text: "ดึงประวัติจากแชท IG ไม่สำเร็จ" });
+    } finally {
+      setSyncingLiveIg(false);
+    }
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -365,15 +394,28 @@ export function CustomerDetailModal({
                     )}
                   </div>
 
-                  {/* IG DM Order History */}
+                  {/* IG DM Order History (Instant from Supabase!) */}
                   <div>
-                    <p className="mb-1.5 flex items-center gap-1.5 text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
-                      <Instagram className="h-3.5 w-3.5 text-pink-600 dark:text-pink-400" />
-                      <span>รหัสสินค้าที่เคยสั่งในแชท IG ({igHistory.itemCodes.length} รหัส)</span>
-                    </p>
+                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                      <p className="flex items-center gap-1.5 text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                        <Instagram className="h-3.5 w-3.5 text-pink-600 dark:text-pink-400" />
+                        <span>ประวัติรหัสสินค้าจากแชท IG ({igHistory.itemCodes.length} รหัส)</span>
+                      </p>
+                      {customer.igScopedId && (
+                        <button
+                          type="button"
+                          onClick={handleSyncLiveIgHistory}
+                          disabled={syncingLiveIg}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#FAF8F4] px-2 py-0.5 text-[10.5px] font-bold text-stone-600 ring-1 ring-[#E2DCD1] hover:text-[#181715] disabled:opacity-50 dark:bg-[#24221F] dark:text-stone-300 dark:ring-[#34312D]"
+                        >
+                          <RefreshCw className={`h-2.5 w-2.5 ${syncingLiveIg ? "animate-spin" : ""}`} />
+                          <span>{syncingLiveIg ? "กำลังดึง..." : "อัปเดตจาก IG"}</span>
+                        </button>
+                      )}
+                    </div>
                     {igHistory.itemCodes.length === 0 ? (
                       <p className="rounded-xl bg-[#FAF8F4] px-3 py-3 text-xs text-stone-500 dark:bg-[#22201D] dark:text-stone-400">
-                        ไม่พบรหัสสินค้า (Lxxx.xx) ในแชท IG ล่าสุด 50 ข้อความ
+                        ยังไม่มีประวัติรหัสสินค้า (Lxxx.xx) บันทึกไว้ใน Supabase
                       </p>
                     ) : (
                       <div className="space-y-2">

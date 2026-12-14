@@ -5,6 +5,7 @@ import {
   bulkImportIgCustomers,
   normalizeThaiPhone,
   normalizeThaiPostalCode,
+  type CustomerIgOrderSession,
 } from "@/lib/web-orders";
 
 export const runtime = "nodejs";
@@ -25,6 +26,10 @@ interface DirectImportRecord {
   order_count?: number;
   itemCount?: number;
   item_count?: number;
+  igItemCodes?: string[];
+  ig_item_codes?: string[];
+  igOrderHistory?: CustomerIgOrderSession[];
+  ig_order_history?: CustomerIgOrderSession[];
   lastOrderAt?: string;
   last_order_at?: string;
 }
@@ -40,7 +45,6 @@ export async function POST(req: Request) {
       records?: DirectImportRecord[];
     };
 
-    // Optional direct bulk upsert of pre-parsed customer records (admin-authenticated)
     if (Array.isArray(body.records) && body.records.length > 0) {
       const cleaned = body.records
         .slice(0, 500)
@@ -49,6 +53,27 @@ export async function POST(req: Request) {
           const name = String(r.name || "").trim().slice(0, 80);
           const address = String(r.address || "").trim().slice(0, 420);
           if (!phone || name.length < 2 || address.length < 8) return null;
+
+          const rawCodes = r.igItemCodes ?? r.ig_item_codes ?? [];
+          const igItemCodes = Array.isArray(rawCodes)
+            ? rawCodes
+                .map((c) => String(c || "").trim().toUpperCase())
+                .filter((c) => c.length >= 3 && c.length <= 24)
+                .slice(0, 120)
+            : [];
+
+          const rawHist = r.igOrderHistory ?? r.ig_order_history ?? [];
+          const igOrderHistory: CustomerIgOrderSession[] = Array.isArray(rawHist)
+            ? rawHist
+                .filter((h) => h && Array.isArray(h.codes) && h.codes.length > 0)
+                .map((h) => ({
+                  codes: h.codes.map((c) => String(c).trim().toUpperCase()).slice(0, 20),
+                  confirmedAt: String(h.confirmedAt || ""),
+                  snippet: String(h.snippet || "").slice(0, 120),
+                }))
+                .slice(0, 25)
+            : [];
+
           return {
             phone,
             name,
@@ -59,6 +84,8 @@ export async function POST(req: Request) {
             igScopedId: (r.igScopedId || r.ig_scoped_id || "").trim() || undefined,
             orderCount: Math.max(1, Number(r.orderCount ?? r.order_count ?? 1)),
             itemCount: Math.max(1, Number(r.itemCount ?? r.item_count ?? 1)),
+            igItemCodes,
+            igOrderHistory,
             lastOrderAt: r.lastOrderAt || r.last_order_at || undefined,
           };
         })
