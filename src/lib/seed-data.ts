@@ -9,7 +9,7 @@ export const DEFAULT_CONFIG: StoreConfig = {
   tagline: "สินค้ามือสองคัดสรรจาก Instagram @sapapsupap.store · แยกสี ไซส์ และสถานะว่าง/SOLD อัตโนมัติ",
   storeLocation: "PRARAM9 Soi43 BKK TH",
   shippingNote: "ส่งเอกชน +40฿ (ไม่จำกัดชิ้น · ฝากถุงได้)",
-  autoSyncIntervalMinutes: 3,
+  autoSyncIntervalMinutes: 30,
   hideSoldByDefault: false,
   syncSoldFromCaption: true,
   syncSoldFromOwnerComment: true,

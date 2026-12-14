@@ -1,4 +1,4 @@
-import { revalidateTag, unstable_cache } from "next/cache";
+import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { classifyIgPostWithAI, detectStatusFromIg } from "./ai-classifier";
 import { detectDominantGarmentColor, getCachedGarmentColor } from "./color-vision";
 import { DEFAULT_CONFIG, simpleHash } from "./seed-data";
@@ -794,6 +794,7 @@ export async function runInstagramSync(options?: {
     writeStore(db);
     try {
       revalidateTag("ig-catalog");
+      revalidatePath("/");
     } catch {
       // safe outside request context
     }
@@ -802,7 +803,7 @@ export async function runInstagramSync(options?: {
   return { log, db };
 }
 
-// Global Vercel Data Cache (kept compact ~500KB UTF-8, guaranteed < Next.js 2MB cache limit!)
+// Global Vercel Data Cache (30-min revalidation; Admin manual sync can force refresh anytime!)
 const getCachedLiveCatalog = unstable_cache(
   async (): Promise<StoreDatabase> => {
     const { db } = await runInstagramSync({
@@ -815,7 +816,7 @@ const getCachedLiveCatalog = unstable_cache(
   },
   ["sapapsupap-live-ig-multi-lot-v5"],
   {
-    revalidate: 300,
+    revalidate: 1800,
     tags: ["ig-catalog"],
   }
 );

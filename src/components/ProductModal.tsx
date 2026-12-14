@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -26,9 +26,10 @@ import type { ProductRecord } from "@/lib/types";
 interface ProductModalProps {
   product: ProductRecord | null;
   onClose: () => void;
+  onLiveStatusDetected?: (productId: string, status: ProductRecord["status"]) => void;
 }
 
-export function ProductModal({ product, onClose }: ProductModalProps) {
+export function ProductModal({ product, onClose, onLiveStatusDetected }: ProductModalProps) {
   const [copied, setCopied] = useState(false);
   const [showRawCaption, setShowRawCaption] = useState(false);
   const [activeImageIdx, setActiveImageIdx] = useState(0);
@@ -38,6 +39,8 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
   const [liveStatusOverride, setLiveStatusOverride] = useState<
     ProductRecord["status"] | null
   >(null);
+  const onLiveStatusRef = useRef(onLiveStatusDetected);
+  onLiveStatusRef.current = onLiveStatusDetected;
 
   useEffect(() => {
     setActiveImageIdx(0);
@@ -48,6 +51,8 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
     setLiveStatusOverride(null);
 
     if (!product?.igPostId || !/^\d+$/.test(product.igPostId)) return;
+    const currentProductId = product.id;
+    const initialStatus = product.status;
     let cancelled = false;
     setLoadingGallery(true);
 
@@ -67,6 +72,9 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
           data.liveStatus === "sold"
         ) {
           setLiveStatusOverride(data.liveStatus);
+          if (data.liveStatus !== initialStatus && onLiveStatusRef.current) {
+            onLiveStatusRef.current(currentProductId, data.liveStatus);
+          }
         }
       })
       .catch(() => {})
@@ -77,7 +85,7 @@ export function ProductModal({ product, onClose }: ProductModalProps) {
     return () => {
       cancelled = true;
     };
-  }, [product?.id, product?.igPostId]);
+  }, [product?.id, product?.igPostId, product?.status]);
 
   if (!product) return null;
 

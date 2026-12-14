@@ -41,7 +41,7 @@ export async function GET(
     )}&access_token=${encodeURIComponent(token)}`;
 
     const res = await fetch(url, {
-      next: { revalidate: 180 },
+      next: { revalidate: 30 },
       signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) {
@@ -85,7 +85,7 @@ export async function GET(
       },
       {
         headers: {
-          "Cache-Control": "public, max-age=60, s-maxage=180, stale-while-revalidate=600",
+          "Cache-Control": "public, max-age=15, s-maxage=30, stale-while-revalidate=120",
         },
       }
     );

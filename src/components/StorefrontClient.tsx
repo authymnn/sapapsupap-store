@@ -1150,7 +1150,20 @@ export function StorefrontClient({
         </div>
       </main>
 
-      <ProductModal product={selectedProduct} onClose={() => setSelectedProduct(null)} />
+      <ProductModal
+        product={selectedProduct}
+        onClose={() => setSelectedProduct(null)}
+        onLiveStatusDetected={(productId, liveStatus) => {
+          setProducts((prev) =>
+            prev.map((item) =>
+              item.id === productId ? { ...item, status: liveStatus } : item
+            )
+          );
+          setSelectedProduct((prev) =>
+            prev && prev.id === productId ? { ...prev, status: liveStatus } : prev
+          );
+        }}
+      />
     </div>
   );
 }
