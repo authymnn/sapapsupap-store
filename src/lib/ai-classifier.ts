@@ -141,6 +141,18 @@ export function detectStatusFromIg(
             };
           }
         }
+      } else {
+        // Bot SOLD comments (e.g. "🤖 ❌SOLD❌ (#SP...)") trigger SOLD after admin confirms in /admin.
+        // Bot reserved comments ("🤖 ติดจองแล้ว ... ⏳") intentionally never match SOLD_PATTERNS.
+        for (const pattern of SOLD_PATTERNS) {
+          if (pattern.test(comment.text)) {
+            return {
+              status: "sold",
+              statusSource: "ig_owner_comment",
+              statusEvidence: `🤖 "${comment.text}"`,
+            };
+          }
+        }
       }
 
       for (const pattern of RESERVED_PATTERNS) {

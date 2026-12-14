@@ -46,6 +46,9 @@ export interface WebOrderSlipInfo {
   aiSummaryTh?: string | null;
   igBotComments?: Array<{ code: string; igPostId: string; commentId: string }>;
   igBotCommentErrors?: Array<{ code: string; error: string }>;
+  igBotSoldComments?: Array<{ code: string; igPostId: string; commentId: string }>;
+  igBotSoldCommentErrors?: Array<{ code: string; error: string }>;
+  igBotCommentsDeletedAt?: string;
 }
 
 export type WebOrderStatus =

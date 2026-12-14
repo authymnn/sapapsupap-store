@@ -1,8 +1,37 @@
 import type { WebOrderItem } from "./web-orders";
 
+export interface IgBotCommentRef {
+  code: string;
+  igPostId: string;
+  commentId: string;
+}
+
 export interface IgBotCommentOutcome {
-  posted: Array<{ code: string; igPostId: string; commentId: string }>;
+  posted: IgBotCommentRef[];
   errors: Array<{ code: string; error: string }>;
+}
+
+export interface IgBotDeleteOutcome {
+  deleted: Array<{ code: string; commentId: string }>;
+  alreadyGone: Array<{ code: string; commentId: string }>;
+  errors: Array<{ code: string; error: string }>;
+}
+
+function getIgGraphConfig(): { token: string; baseHost: string; ownerHandle: string } | null {
+  const token = process.env.IG_ACCESS_TOKEN?.trim();
+  if (!token) return null;
+  const baseHost = token.startsWith("EAA")
+    ? "https://graph.facebook.com/v22.0"
+    : "https://graph.instagram.com/v22.0";
+  const ownerHandle = (process.env.IG_USERNAME || "sapapsupap.store")
+    .replace(/^@/, "")
+    .toLowerCase();
+  return { token, baseHost, ownerHandle };
+}
+
+function isBotCommentText(text: string): boolean {
+  const trimmed = text.trim();
+  return /^🤖/u.test(trimmed) || trimmed.includes("[บอทเว็บ]");
 }
 
 /**
@@ -27,31 +56,20 @@ export function extractIgPostIdFromProductId(productId: string): {
   return { igPostId: null, hatNumber: null };
 }
 
-/**
- * Posts a clearly identifiable Bot Comment on each ordered item's Instagram post
- * using @sapapsupap.store's Graph API token (instagram_manage_comments).
- *
- * IMPORTANT: Intentionally NEVER includes "ยืนยัน" or "SOLD" so it only triggers "reserved"
- * until the human admin manually replies "ยืนยัน" / "SOLD" to mark the item sold.
- */
-export async function postIgBotReservedComments(
+async function postCommentsForItems(
   items: WebOrderItem[],
-  orderId: string
+  buildMessage: (hatNumber: string | null) => string
 ): Promise<IgBotCommentOutcome> {
-  const token = process.env.IG_ACCESS_TOKEN?.trim();
-  if (!token) {
+  const cfg = getIgGraphConfig();
+  if (!cfg) {
     return {
       posted: [],
       errors: [{ code: "SYSTEM", error: "IG_ACCESS_TOKEN ไม่พร้อมใช้งาน" }],
     };
   }
 
-  const baseHost = token.startsWith("EAA")
-    ? "https://graph.facebook.com/v22.0"
-    : "https://graph.instagram.com/v22.0";
-
-  const posted: IgBotCommentOutcome["posted"] = [];
-  const errors: IgBotCommentOutcome["errors"] = [];
+  const posted: IgBotCommentRef[] = [];
+  const errors: Array<{ code: string; error: string }> = [];
 
   await Promise.all(
     items.map(async (item) => {
@@ -61,16 +79,14 @@ export async function postIgBotReservedComments(
         return;
       }
 
-      const message = hatNumber
-        ? `🤖 หมวกใบที่ #${hatNumber} ติดจองแล้ว (#${orderId}) · รอแอดมินเช็กยอดครับ ⏳`
-        : `🤖 ติดจองแล้ว (#${orderId}) · รอแอดมินเช็กยอดครับ ⏳`;
+      const message = buildMessage(hatNumber);
 
       try {
         const params = new URLSearchParams({
           message,
-          access_token: token,
+          access_token: cfg.token,
         });
-        const res = await fetch(`${baseHost}/${encodeURIComponent(igPostId)}/comments`, {
+        const res = await fetch(`${cfg.baseHost}/${encodeURIComponent(igPostId)}/comments`, {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: params.toString(),
@@ -104,4 +120,159 @@ export async function postIgBotReservedComments(
   );
 
   return { posted, errors };
+}
+
+/**
+ * Posts a clearly identifiable Bot Comment on each ordered item's Instagram post
+ * using @sapapsupap.store's Graph API token (instagram_manage_comments).
+ *
+ * IMPORTANT: Intentionally NEVER includes "ยืนยัน" or "SOLD" so it only triggers "reserved"
+ * until the human admin confirms in /admin or replies "ยืนยัน" / "SOLD" on IG.
+ */
+export async function postIgBotReservedComments(
+  items: WebOrderItem[],
+  orderId: string
+): Promise<IgBotCommentOutcome> {
+  return postCommentsForItems(items, (hatNumber) =>
+    hatNumber
+      ? `🤖 หมวกใบที่ #${hatNumber} ติดจองแล้ว (#${orderId}) · รอแอดมินเช็กยอดครับ ⏳`
+      : `🤖 ติดจองแล้ว (#${orderId}) · รอแอดมินเช็กยอดครับ ⏳`
+  );
+}
+
+/**
+ * Posts a Bot SOLD Comment on each ordered item's Instagram post when admin confirms
+ * payment in /admin ("ยืนยันรับเงินแล้ว · ล็อก SOLD").
+ */
+export async function postIgBotSoldComments(
+  items: WebOrderItem[],
+  orderId: string
+): Promise<IgBotCommentOutcome> {
+  return postCommentsForItems(items, (hatNumber) =>
+    hatNumber
+      ? `🤖 หมวกใบที่ #${hatNumber} ❌SOLD❌ (#${orderId})`
+      : `🤖 ❌SOLD❌ (#${orderId})`
+  );
+}
+
+/**
+ * Deletes previously posted Bot Comments on Instagram via DELETE /{commentId}.
+ * If stored commentIds are missing for any item, scans recent comments on that IG post
+ * for bot comments matching `#${orderId}` so legacy/partial orders still clean up cleanly.
+ */
+export async function deleteIgBotComments(
+  storedComments: IgBotCommentRef[] | undefined,
+  fallbackItems?: WebOrderItem[],
+  orderId?: string
+): Promise<IgBotDeleteOutcome> {
+  const cfg = getIgGraphConfig();
+  if (!cfg) {
+    return {
+      deleted: [],
+      alreadyGone: [],
+      errors: [{ code: "SYSTEM", error: "IG_ACCESS_TOKEN ไม่พร้อมใช้งาน" }],
+    };
+  }
+
+  const targetsByCommentId = new Map<string, { code: string; commentId: string }>();
+  const coveredPostIds = new Set<string>();
+
+  for (const ref of storedComments ?? []) {
+    if (!ref?.commentId) continue;
+    targetsByCommentId.set(ref.commentId, {
+      code: ref.code,
+      commentId: ref.commentId,
+    });
+    if (ref.igPostId) {
+      coveredPostIds.add(ref.igPostId);
+    }
+  }
+
+  // Fallback scan: if an item wasn't covered by stored commentIds, inspect recent comments for #orderId
+  if (fallbackItems && fallbackItems.length > 0 && orderId) {
+    const orderTag = `#${orderId}`;
+    const postToCode = new Map<string, string>();
+    for (const item of fallbackItems) {
+      const { igPostId } = extractIgPostIdFromProductId(item.id);
+      if (igPostId && !coveredPostIds.has(igPostId) && !postToCode.has(igPostId)) {
+        postToCode.set(igPostId, item.code);
+      }
+    }
+
+    await Promise.all(
+      Array.from(postToCode.entries()).map(async ([igPostId, code]) => {
+        try {
+          const url = `${cfg.baseHost}/${encodeURIComponent(
+            igPostId
+          )}/comments?fields=id,text,username&limit=25&access_token=${encodeURIComponent(
+            cfg.token
+          )}`;
+          const res = await fetch(url, {
+            cache: "no-store",
+            signal: AbortSignal.timeout(8000),
+          });
+          if (!res.ok) return;
+          const json = (await res.json().catch(() => null)) as {
+            data?: Array<{ id?: string; text?: string; username?: string }>;
+          } | null;
+          for (const c of json?.data ?? []) {
+            if (!c.id || !c.text) continue;
+            const handle = c.username?.replace(/^@/, "").toLowerCase();
+            if (handle && handle !== cfg.ownerHandle) continue;
+            if (isBotCommentText(c.text) && c.text.includes(orderTag)) {
+              targetsByCommentId.set(c.id, { code, commentId: c.id });
+            }
+          }
+        } catch {
+          // non-fatal fallback scan error
+        }
+      })
+    );
+  }
+
+  const deleted: Array<{ code: string; commentId: string }> = [];
+  const alreadyGone: Array<{ code: string; commentId: string }> = [];
+  const errors: Array<{ code: string; error: string }> = [];
+
+  await Promise.all(
+    Array.from(targetsByCommentId.values()).map(async ({ code, commentId }) => {
+      try {
+        const url = `${cfg.baseHost}/${encodeURIComponent(
+          commentId
+        )}?access_token=${encodeURIComponent(cfg.token)}`;
+        const res = await fetch(url, {
+          method: "DELETE",
+          signal: AbortSignal.timeout(9000),
+        });
+        const data = (await res.json().catch(() => null)) as {
+          success?: boolean;
+          error?: { message?: string; code?: number; error_subcode?: number };
+        } | null;
+
+        if (res.ok || data?.success) {
+          deleted.push({ code, commentId });
+          return;
+        }
+
+        const errMsg = data?.error?.message || `IG DELETE ${res.status}`;
+        const isAlreadyDeleted =
+          res.status === 404 ||
+          data?.error?.code === 100 ||
+          /does not exist|not found|deleted/i.test(errMsg);
+        if (isAlreadyDeleted) {
+          alreadyGone.push({ code, commentId });
+          return;
+        }
+
+        errors.push({ code, error: errMsg });
+      } catch (err) {
+        errors.push({
+          code,
+          error: err instanceof Error ? err.message : "ลบคอมเมนต์ IG ไม่สำเร็จ",
+        });
+      }
+    })
+  );
+
+  return { deleted, alreadyGone, errors };
 }

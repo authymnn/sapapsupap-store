@@ -1,5 +1,7 @@
+import { revalidatePath, revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
 import { requireAdminAuth } from "@/lib/admin-auth";
+import { deleteIgBotComments, postIgBotSoldComments } from "@/lib/ig-comment-bot";
 import { sendWebOrderSummaryToCustomerIgDm } from "@/lib/ig-customer-dm";
 import { sendTelegramTestMessage } from "@/lib/telegram";
 import {
@@ -11,10 +13,23 @@ import {
   removeWebStockLocksForOrder,
   saveWebOrder,
   setWebStockLocksForOrder,
+  type WebOrderRecord,
 } from "@/lib/web-orders";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+export const maxDuration = 30;
+
+function revalidateStorefrontCatalog(): void {
+  try {
+    revalidateTag("ig-catalog");
+    revalidateTag("web-stock-locks");
+    revalidatePath("/");
+    revalidatePath("/api/catalog");
+  } catch {
+    // safe outside request context
+  }
+}
 
 export async function GET(req: Request) {
   const denied = await requireAdminAuth();
@@ -66,39 +81,105 @@ export async function PATCH(req: Request) {
     const nowIso = new Date().toISOString();
 
     if (action === "confirm_sold") {
-      const updated = {
+      const existingSold = order.slip?.igBotSoldComments ?? [];
+
+      // 1. Delete old "🤖 ติดจองแล้ว" comment(s) on IG first so post stays clean
+      const deleteRes = await deleteIgBotComments(
+        order.slip?.igBotComments,
+        existingSold.length === 0 ? order.items : undefined,
+        order.orderId
+      );
+
+      // 2. Post "🤖 ❌SOLD❌ (#orderId)" on each item's IG post (skip if already posted)
+      const alreadySoldCodes = new Set(existingSold.map((c) => c.code));
+      const itemsToPostSold = order.items.filter((it) => !alreadySoldCodes.has(it.code));
+      const soldRes =
+        itemsToPostSold.length > 0
+          ? await postIgBotSoldComments(itemsToPostSold, order.orderId)
+          : { posted: [], errors: [] };
+      const mergedSoldComments = [...existingSold, ...soldRes.posted];
+
+      const updated: WebOrderRecord = {
         ...order,
-        status: "confirmed" as const,
+        status: "confirmed",
         updatedAt: nowIso,
+        ...(order.slip
+          ? {
+              slip: {
+                ...order.slip,
+                igBotCommentsDeletedAt:
+                  deleteRes.deleted.length > 0 || deleteRes.alreadyGone.length > 0
+                    ? nowIso
+                    : order.slip.igBotCommentsDeletedAt,
+                igBotSoldComments: mergedSoldComments.length > 0 ? mergedSoldComments : undefined,
+                igBotSoldCommentErrors: soldRes.errors.length > 0 ? soldRes.errors : undefined,
+              },
+            }
+          : {}),
       };
+
       const [, , dmRes] = await Promise.all([
         saveWebOrder(updated),
         setWebStockLocksForOrder(
           order.items.map((it) => ({ id: it.id, code: it.code })),
           "sold",
           order.orderId,
-          `ยืนยันขายแล้วผ่านเว็บ (#${order.orderId})`
+          `🤖 ❌SOLD❌ (#${order.orderId})`
         ),
         sendWebOrderSummaryToCustomerIgDm(updated, "confirmed"),
       ]);
+      revalidateStorefrontCatalog();
+
       return NextResponse.json({
         ok: true,
         order: updated,
         igDmConfirmed: dmRes.sent,
+        igBotDeletedCount: deleteRes.deleted.length,
+        igBotSoldPostedCodes: soldRes.posted.map((p) => p.code),
+        igBotErrors: [...deleteRes.errors, ...soldRes.errors],
       });
     }
 
-    // cancel_release -> cancel order and release stock back to available on storefront
-    const updated = {
+    // cancel_release -> delete bot IG comment(s), cancel order, release web stock & refresh catalog
+    const allStoredBotComments = [
+      ...(order.slip?.igBotComments ?? []),
+      ...(order.slip?.igBotSoldComments ?? []),
+    ];
+    const deleteRes = await deleteIgBotComments(
+      allStoredBotComments,
+      order.items,
+      order.orderId
+    );
+
+    const updated: WebOrderRecord = {
       ...order,
-      status: "cancelled" as const,
+      status: "cancelled",
       updatedAt: nowIso,
+      ...(order.slip
+        ? {
+            slip: {
+              ...order.slip,
+              igBotCommentsDeletedAt:
+                deleteRes.errors.length === 0 ? nowIso : order.slip.igBotCommentsDeletedAt,
+              igBotSoldComments:
+                deleteRes.errors.length === 0 ? undefined : order.slip.igBotSoldComments,
+            },
+          }
+        : {}),
     };
     await Promise.all([
       saveWebOrder(updated),
       removeWebStockLocksForOrder(order.orderId),
     ]);
-    return NextResponse.json({ ok: true, order: updated });
+    revalidateStorefrontCatalog();
+
+    return NextResponse.json({
+      ok: true,
+      order: updated,
+      igBotDeletedCount: deleteRes.deleted.length,
+      igBotAlreadyGoneCount: deleteRes.alreadyGone.length,
+      igBotErrors: deleteRes.errors,
+    });
   } catch (err) {
     console.error("[Admin Orders PATCH] Error:", err);
     return NextResponse.json(

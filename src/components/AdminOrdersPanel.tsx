@@ -133,13 +133,30 @@ export function AdminOrdersPanel() {
         return;
       }
       setOrders((prev) => prev.map((o) => (o.orderId === orderId ? data.order : o)));
-      setFeedback({
-        type: "ok",
-        text:
-          action === "confirm_sold"
-            ? `ยืนยันออเดอร์ #${orderId} และล็อกสินค้าเป็น SOLD บนหน้าเว็บแล้ว`
-            : `ยกเลิกออเดอร์ #${orderId} และคืนสินค้ากลับเป็นพร้อมส่งแล้ว`,
-      });
+      const deletedCount = typeof data.igBotDeletedCount === "number" ? data.igBotDeletedCount : 0;
+      const soldCodes: string[] = Array.isArray(data.igBotSoldPostedCodes)
+        ? data.igBotSoldPostedCodes
+        : [];
+      const igErrors: Array<{ code: string; error: string }> = Array.isArray(data.igBotErrors)
+        ? data.igBotErrors
+        : [];
+
+      if (action === "confirm_sold") {
+        const parts = [`ยืนยันออเดอร์ #${orderId} ล็อกสินค้า SOLD บนหน้าเว็บแล้ว`];
+        if (deletedCount > 0) parts.push(`ลบเม้นต์ติดจองบน IG ${deletedCount} รายการ`);
+        if (soldCodes.length > 0) parts.push(`เม้นต์ 🤖 ❌SOLD❌ บน IG (${soldCodes.join(", ")}) แล้ว`);
+        if (igErrors.length > 0) parts.push(`(หมายเหตุ IG: ${igErrors[0].error})`);
+        setFeedback({ type: "ok", text: parts.join(" · ") });
+      } else {
+        const parts = [`ยกเลิกออเดอร์ #${orderId} และคืนสินค้ากลับเป็นพร้อมส่งแล้ว`];
+        if (deletedCount > 0) {
+          parts.push(`ลบเม้นต์ 🤖 บนโพสต์ IG ออกให้แล้ว (${deletedCount} รายการ)`);
+        } else if (typeof data.igBotAlreadyGoneCount === "number" && data.igBotAlreadyGoneCount > 0) {
+          parts.push("เม้นต์ 🤖 บน IG ถูกลบออกไปแล้วก่อนหน้านี้");
+        }
+        if (igErrors.length > 0) parts.push(`(หมายเหตุ IG: ${igErrors[0].error})`);
+        setFeedback({ type: "ok", text: parts.join(" · ") });
+      }
     } catch {
       setFeedback({ type: "err", text: "เกิดข้อผิดพลาดในการเชื่อมต่อ" });
     } finally {
@@ -451,6 +468,21 @@ export function AdminOrdersPanel() {
                             ส่ง Telegram แล้ว
                           </span>
                         )}
+                        {order.slip?.igBotSoldComments && order.slip.igBotSoldComments.length > 0 ? (
+                          <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
+                            🤖 เม้นต์ SOLD บน IG แล้ว
+                          </span>
+                        ) : order.slip?.igBotComments &&
+                          order.slip.igBotComments.length > 0 &&
+                          !order.slip.igBotCommentsDeletedAt ? (
+                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                            🤖 เม้นต์ติดจองบน IG แล้ว
+                          </span>
+                        ) : order.status === "cancelled" && order.slip?.igBotCommentsDeletedAt ? (
+                          <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-bold text-stone-600">
+                            ลบเม้นต์ 🤖 บน IG แล้ว
+                          </span>
+                        ) : null}
                       </div>
                       <p className="mt-1 text-[11px] text-stone-500">
                         สั่งเมื่อ {formatDateTime(order.createdAt)}
@@ -549,7 +581,7 @@ export function AdminOrdersPanel() {
                       )}
                     </button>
 
-                    {order.status !== "cancelled" && (
+                    {order.status !== "cancelled" ? (
                       <div className="flex flex-wrap items-center gap-2">
                         {order.status !== "confirmed" && (
                           <button
@@ -558,7 +590,11 @@ export function AdminOrdersPanel() {
                             onClick={() => handleOrderAction(order.orderId, "confirm_sold")}
                             className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-emerald-700 disabled:opacity-50"
                           >
-                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            {isBusy ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                            )}
                             <span>ยืนยันรับเงินแล้ว · ล็อก SOLD</span>
                           </button>
                         )}
@@ -568,11 +604,31 @@ export function AdminOrdersPanel() {
                           onClick={() => handleOrderAction(order.orderId, "cancel_release")}
                           className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-600 hover:text-white disabled:opacity-50"
                         >
-                          <XCircle className="h-3.5 w-3.5" />
+                          {isBusy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <XCircle className="h-3.5 w-3.5" />
+                          )}
                           <span>ยกเลิก & คืนสต็อกว่าง</span>
                         </button>
                       </div>
-                    )}
+                    ) : order.slip?.igBotComments &&
+                      order.slip.igBotComments.length > 0 &&
+                      !order.slip.igBotCommentsDeletedAt ? (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleOrderAction(order.orderId, "cancel_release")}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50"
+                      >
+                        {isBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <XCircle className="h-3.5 w-3.5" />
+                        )}
+                        <span>ลบเม้นต์ 🤖 ค้างบน IG</span>
+                      </button>
+                    ) : null}
                   </div>
                 </div>
               );
