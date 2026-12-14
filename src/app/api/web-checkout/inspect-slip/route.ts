@@ -9,7 +9,7 @@ import { getUsedSlip, getWebOrder } from "@/lib/web-orders";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 /**
  * Instant AI Slip Pre-Check API — called the moment the customer attaches a slip image!

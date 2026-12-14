@@ -185,8 +185,8 @@ async function callGeminiDirect(
 
   const preferred = process.env.GEMINI_SLIP_MODEL?.trim();
   const modelsToTry = preferred
-    ? [preferred, "gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
-    : ["gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
+    ? [preferred, "gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-3.1-flash-lite"]
+    : ["gemini-3.5-flash-lite", "gemini-4-hydrogen", "gemini-3.1-flash-lite"];
   const uniqueModels = Array.from(new Set(modelsToTry));
 
   const client = new GoogleGenAI({ apiKey });
