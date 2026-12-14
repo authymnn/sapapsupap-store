@@ -183,13 +183,31 @@ export async function importCustomersFromIgDms(options?: {
     ? "https://graph.facebook.com/v22.0"
     : "https://graph.instagram.com/v22.0";
 
-  const fields =
-    "id,updated_time,participants,messages.limit(20){id,message,from,created_time}";
+  const listFields = "id,updated_time,participants";
   let nextUrl: string | null =
     options?.startUrl ||
     `${baseHost}/${encodeURIComponent(igUserId)}/conversations?platform=instagram&fields=${encodeURIComponent(
-      fields
-    )}&limit=25&access_token=${encodeURIComponent(token)}`;
+      listFields
+    )}&limit=20&access_token=${encodeURIComponent(token)}`;
+
+  const fetchConvMessages = async (convId: string): Promise<GraphDmMessage[]> => {
+    const msgUrl = `${baseHost}/${encodeURIComponent(
+      convId
+    )}/messages?fields=id,message,from,created_time&limit=20&access_token=${encodeURIComponent(
+      token
+    )}`;
+    try {
+      const r = await fetch(msgUrl, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(9_000),
+      });
+      if (!r.ok) return [];
+      const j = (await r.json()) as { data?: GraphDmMessage[] };
+      return j.data ?? [];
+    } catch {
+      return [];
+    }
+  };
 
   const byPhone = new Map<string, ParsedDmCustomer>();
   let pagesScanned = 0;
@@ -220,60 +238,68 @@ export async function importCustomersFromIgDms(options?: {
     pagesScanned++;
     conversationsScanned += convs.length;
 
-    for (const conv of convs) {
-      const customerParticipant = (conv.participants?.data ?? []).find(
-        (p) => p.username?.replace(/^@/, "").toLowerCase() !== ownerHandle
-      );
-      const igHandle = customerParticipant?.username?.replace(/^@/, "") || undefined;
-      const igScopedId = customerParticipant?.id || undefined;
-      const msgs = conv.messages?.data ?? [];
+    // Fetch messages per thread in fast parallel batches of 8 (avoids Meta nested-query HTTP 500)
+    for (let i = 0; i < convs.length; i += 8) {
+      if (Date.now() - startedAt > timeBudgetMs) break;
+      const slice = convs.slice(i, i + 8);
+      const msgsBatch = await Promise.all(slice.map((c) => fetchConvMessages(c.id)));
 
-      // Count distinct item codes ordered & distinct store confirmation messages ("รับยอดเรียบร้อย")
-      const itemCodes = new Set<string>();
-      let confirmCount = 0;
-      for (const m of msgs) {
-        const txt = m.message || "";
-        const matches = txt.matchAll(/\bL\d{2,4}\.\d{1,3}\b/gi);
-        for (const mt of matches) itemCodes.add(mt[0].toUpperCase());
-        if (/รับยอดเรียบร้อย|ขอบคุณที่อุดหนุน|จัดส่งแล้วจะแจ้ง/.test(txt)) {
-          confirmCount++;
+      for (let k = 0; k < slice.length; k++) {
+        const conv = slice[k];
+        const msgs = msgsBatch[k];
+        const customerParticipant = (conv.participants?.data ?? []).find(
+          (p) => p.username?.replace(/^@/, "").toLowerCase() !== ownerHandle
+        );
+        const igHandle = customerParticipant?.username?.replace(/^@/, "") || undefined;
+        const igScopedId = customerParticipant?.id || undefined;
+
+        // Count distinct item codes ordered & distinct store confirmation messages ("รับยอดเรียบร้อย")
+        const itemCodes = new Set<string>();
+        let confirmCount = 0;
+        for (const m of msgs) {
+          const txt = m.message || "";
+          const matches = txt.matchAll(/\bL\d{2,4}\.\d{1,3}\b/gi);
+          for (const mt of matches) itemCodes.add(mt[0].toUpperCase());
+          if (/รับยอดเรียบร้อย|ขอบคุณที่อุดหนุน|จัดส่งแล้วจะแจ้ง/.test(txt)) {
+            confirmCount++;
+          }
         }
-      }
 
-      // Messages come newest-first; grab the most recent valid shipping block
-      let found: ReturnType<typeof parseThaiShippingFromDmText> = null;
-      let foundAt = conv.updated_time || new Date().toISOString();
+        // Messages come newest-first; grab the most recent valid shipping block
+        let found: ReturnType<typeof parseThaiShippingFromDmText> = null;
+        let foundAt = conv.updated_time || new Date().toISOString();
 
-      for (const m of msgs) {
-        if (!m.message) continue;
-        const parsed = parseThaiShippingFromDmText(m.message);
-        if (parsed) {
-          found = parsed;
-          foundAt = m.created_time || foundAt;
-          break;
+        for (const m of msgs) {
+          if (!m.message) continue;
+          const parsed = parseThaiShippingFromDmText(m.message);
+          if (parsed) {
+            found = parsed;
+            foundAt = m.created_time || foundAt;
+            break;
+          }
         }
-      }
 
-      if (!found) continue;
+        if (!found) continue;
 
-      const existing = byPhone.get(found.phone);
-      const estOrders = Math.max(1, confirmCount);
-      const estItems = Math.max(estOrders, itemCodes.size);
-      if (
-        !existing ||
-        new Date(foundAt).getTime() > new Date(existing.lastOrderAt).getTime()
-      ) {
-        byPhone.set(found.phone, {
-          phone: found.phone,
-          name: found.name,
-          address: found.address,
-          postalCode: found.postalCode,
-          igHandle: igHandle || existing?.igHandle,
-          igScopedId: igScopedId || existing?.igScopedId,
-          orderCount: Math.max(existing?.orderCount ?? 0, estOrders),
-          itemCount: Math.max(existing?.itemCount ?? 0, estItems),
-          lastOrderAt: foundAt,
-        });
+        const existing = byPhone.get(found.phone);
+        const estOrders = Math.max(1, confirmCount);
+        const estItems = Math.max(estOrders, itemCodes.size);
+        if (
+          !existing ||
+          new Date(foundAt).getTime() > new Date(existing.lastOrderAt).getTime()
+        ) {
+          byPhone.set(found.phone, {
+            phone: found.phone,
+            name: found.name,
+            address: found.address,
+            postalCode: found.postalCode,
+            igHandle: igHandle || existing?.igHandle,
+            igScopedId: igScopedId || existing?.igScopedId,
+            orderCount: Math.max(existing?.orderCount ?? 0, estOrders),
+            itemCount: Math.max(existing?.itemCount ?? 0, estItems),
+            lastOrderAt: foundAt,
+          });
+        }
       }
     }
 
