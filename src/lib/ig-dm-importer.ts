@@ -54,6 +54,9 @@ const ADDRESS_SIGNAL_RE =
 const SKIP_BOILERPLATE_RE =
   /(?:SAPAPSUPAP\.STORE|สภาพสุภาพ\.สโตร์|PRARAM9|พระราม\s*9\s*ซอย\s*43|รับยอดเรียบร้อย|เช็คเลขแทรค|ค่าส่งเหมา|CF NO CC|ธนาคารกรุงไทย|พร้อมเพย์|รหัสร้านค้า|1211010021010352505)/i;
 
+const BAD_NAME_RE =
+  /^(?:[\/\\.\-_=+*#]|สวัสดี|โอนแล้ว|ขอบคุณ|สนใจ|ราคา|บาท|แจ้งโอน|ส่งของ|ว่างไหม|รับตัว|สลิป|https?:)|หมวก\d|\bcf\b/i;
+
 const HOUSE_START_RE =
   /(?:บ้านเลขที่|เลขที่|หมู่บ้าน|คอนโด|หอพัก|อาคาร|ตึก|อพาร์ท|บ\.|บริษัท|ร้าน|ห้อง|รร\.|โรงเรียน|ม\.|มหาวิทยาลัย|\d+\/\d+|\b\d{1,4}\s+(?:ม\.|หมู่|ซ\.|ซอย|ถ\.|ถนน|ต\.|แขวง|ต\s|อ\s|หมู่บ้าน|คอนโด))/;
 
@@ -162,8 +165,9 @@ export function parseThaiShippingFromDmText(rawText: string): {
     .replace(/[.,\s]+$/, "")
     .trim();
 
-  if (name.length < 2 || name.length > 75) return null;
+  if (name.length < 2 || name.length > 65) return null;
   if (/^\d+$/.test(name) || /http|www\.|instagram/i.test(name)) return null;
+  if (BAD_NAME_RE.test(name) || (name.match(/\//g) || []).length > 1) return null;
   if (address.length < 8 || address.length > 420) return null;
   if (!ADDRESS_SIGNAL_RE.test(address)) return null;
 
@@ -268,10 +272,31 @@ export async function importCustomersFromIgDms(options?: {
       break;
     }
 
-    const res = await fetch(nextUrl, {
-      cache: "no-store",
-      signal: AbortSignal.timeout(12_000),
-    });
+    let res: Response | null = null;
+    let lastErr: unknown = null;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const r = await fetch(nextUrl, {
+          cache: "no-store",
+          signal: AbortSignal.timeout(18_000),
+        });
+        if (r.ok || attempt === 2) {
+          res = r;
+          break;
+        }
+      } catch (err) {
+        lastErr = err;
+        if (attempt === 2) break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 900));
+    }
+
+    if (!res) {
+      if (pagesScanned === 0) {
+        throw lastErr instanceof Error ? lastErr : new Error("หมดเวลาการเชื่อมต่อ Meta IG DM API");
+      }
+      break;
+    }
     if (!res.ok) {
       const errTxt = await res.text().catch(() => "");
       if (pagesScanned === 0) {
