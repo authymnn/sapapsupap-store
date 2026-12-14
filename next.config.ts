@@ -4,6 +4,7 @@ const nextConfig: NextConfig = {
   images: {
     unoptimized: true,
   },
+  serverExternalPackages: ["@vercel/blob", "sharp"],
 };
 
 export default nextConfig;

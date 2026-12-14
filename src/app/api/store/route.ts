@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireAdminAuth } from "@/lib/admin-auth";
 import { ensureLiveStoreFresh } from "@/lib/ig-sync";
 import {
   getRuntimeIntegrationStatus,
@@ -23,6 +24,8 @@ export async function GET() {
 }
 
 export async function PATCH(req: Request) {
+  const denied = await requireAdminAuth();
+  if (denied) return denied;
   const body = await req.json();
   const db = readStore();
 
@@ -47,6 +50,8 @@ export async function PATCH(req: Request) {
 }
 
 export async function DELETE() {
+  const denied = await requireAdminAuth();
+  if (denied) return denied;
   const db = resetStore();
   const runtime = getRuntimeIntegrationStatus();
   return NextResponse.json({

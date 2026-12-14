@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireAdminAuth } from "@/lib/admin-auth";
 import { classifyIgPostWithAI } from "@/lib/ai-classifier";
 import { simpleHash } from "@/lib/seed-data";
 import { readStore, writeStore } from "@/lib/store";
@@ -7,6 +8,8 @@ import type { IgComment, ProductRecord, RawIgPost } from "@/lib/types";
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
+  const denied = await requireAdminAuth();
+  if (denied) return denied;
   const body = await req.json();
   const caption = String(body.caption || "").trim();
   if (!caption) {

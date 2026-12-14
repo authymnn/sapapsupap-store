@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireAdminAuth } from "@/lib/admin-auth";
 import { COLOR_PALETTE } from "@/lib/constants";
 import { readStore, writeStore } from "@/lib/store";
 
@@ -8,6 +9,8 @@ export async function PATCH(
   req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  const denied = await requireAdminAuth();
+  if (denied) return denied;
   const { id } = await context.params;
   const body = await req.json();
   const db = readStore();
@@ -22,6 +25,7 @@ export async function PATCH(
     body.group === "shirt" ||
     body.group === "pants" ||
     body.group === "bag" ||
+    body.group === "hat" ||
     body.group === "other"
   ) {
     product.group = body.group;
@@ -86,6 +90,8 @@ export async function DELETE(
   _req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  const denied = await requireAdminAuth();
+  if (denied) return denied;
   const { id } = await context.params;
   const db = readStore();
   const idx = db.products.findIndex((p) => p.id === id);

@@ -1,5 +1,6 @@
 import { revalidateTag } from "next/cache";
 import { NextResponse } from "next/server";
+import { requireAdminAuth } from "@/lib/admin-auth";
 import { runInstagramSync } from "@/lib/ig-sync";
 import { getRuntimeIntegrationStatus } from "@/lib/store";
 
@@ -7,6 +8,8 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 export async function POST(req: Request) {
+  const denied = await requireAdminAuth();
+  if (denied) return denied;
   try {
     const body = await req.json().catch(() => ({}));
     try {
@@ -40,11 +43,11 @@ export async function POST(req: Request) {
 
 export async function GET(req: Request) {
   const secret = process.env.SYNC_SECRET?.trim();
-  if (secret) {
-    const auth = req.headers.get("authorization");
-    if (auth !== `Bearer ${secret}`) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+  const auth = req.headers.get("authorization");
+  const hasSecretMatch = Boolean(secret && auth === `Bearer ${secret}`);
+  if (!hasSecretMatch) {
+    const denied = await requireAdminAuth();
+    if (denied) return denied;
   }
   const { log } = await runInstagramSync();
   return NextResponse.json({ ok: true, log });

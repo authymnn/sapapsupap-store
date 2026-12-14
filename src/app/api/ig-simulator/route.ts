@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { requireAdminAuth } from "@/lib/admin-auth";
 import { runInstagramSync } from "@/lib/ig-sync";
 import { getRuntimeIntegrationStatus, readStore, writeStore } from "@/lib/store";
 
@@ -11,6 +12,8 @@ type SimAction =
   | "restore_available";
 
 export async function POST(req: Request) {
+  const denied = await requireAdminAuth();
+  if (denied) return denied;
   const body = await req.json();
   const igPostId = String(body.igPostId || "");
   const action = body.action as SimAction;

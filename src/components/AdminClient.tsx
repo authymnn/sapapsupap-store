@@ -1,7 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   AlertCircle,
   BookOpen,
@@ -13,28 +14,38 @@ import {
   Instagram,
   KeyRound,
   Lock,
+  LogOut,
   MessageSquare,
   Pencil,
   Plus,
   RefreshCw,
   RotateCcw,
   Save,
+  Search,
+  ShieldCheck,
   Shirt,
   ShoppingBag,
   Sparkles,
   Trash2,
   Unlock,
   Wand2,
+  X,
 } from "lucide-react";
+import type { AdminAuthMeta } from "@/lib/admin-auth";
 import {
   ALL_CATEGORIES,
+  ALL_SIZE_FILTER_OPTIONS,
   ALL_STYLES,
   COLOR_PALETTE,
+  MAIN_COLOR_FILTER_OPTIONS,
+  MAIN_COLOR_NAMES,
   STATUS_LABELS,
   STATUS_SOURCE_LABELS,
 } from "@/lib/constants";
+import { getThumbUrl } from "@/lib/image-url";
 import type {
   AiClassificationResult,
+  ProductGroup,
   ProductRecord,
   RawIgPost,
   StockStatus,
@@ -56,6 +67,7 @@ interface AdminClientProps {
   initialSyncLogs: SyncLogEntry[];
   initialPendingDrops: RawIgPost[];
   initialRuntime: RuntimeStatus;
+  initialAuthMeta: AdminAuthMeta;
 }
 
 const SAMPLE_IMAGES = [
@@ -110,7 +122,9 @@ const CAPTION_PRESETS = [
   },
 ];
 
-type AdminTab = "catalog" | "ai-tester" | "filtered-logs" | "ig-api-guide";
+type AdminTab = "catalog" | "ai-tester" | "filtered-logs" | "ig-api-guide" | "security";
+
+const ADMIN_PAGE_STEP = 24;
 
 export function AdminClient({
   initialProducts,
@@ -118,18 +132,45 @@ export function AdminClient({
   initialSyncLogs,
   initialPendingDrops,
   initialRuntime,
+  initialAuthMeta,
 }: AdminClientProps) {
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState<AdminTab>("catalog");
   const [products, setProducts] = useState<ProductRecord[]>(initialProducts);
   const [config, setConfig] = useState<StoreConfig>(initialConfig);
   const [syncLogs, setSyncLogs] = useState<SyncLogEntry[]>(initialSyncLogs);
   const [pendingDrops, setPendingDrops] = useState<RawIgPost[]>(initialPendingDrops);
   const [runtime, setRuntime] = useState<RuntimeStatus>(initialRuntime);
+  const [authMeta, setAuthMeta] = useState<AdminAuthMeta>(initialAuthMeta);
 
   const [isSyncing, setIsSyncing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editingProduct, setEditingProduct] = useState<ProductRecord | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+
+  // Admin Catalog Filters + Pagination
+  const [adminSearch, setAdminSearch] = useState("");
+  const [adminGroup, setAdminGroup] = useState<"all" | ProductGroup>("all");
+  const [adminStatus, setAdminStatus] = useState<
+    "all" | StockStatus | "hidden" | "locked"
+  >("all");
+  const [adminColor, setAdminColor] = useState<string>("all");
+  const [adminSize, setAdminSize] = useState<string>("all");
+  const [adminLot, setAdminLot] = useState<string>("all");
+  const [adminSort, setAdminSort] = useState<"newest" | "price_asc" | "price_desc">("newest");
+  const [adminVisibleCount, setAdminVisibleCount] = useState(ADMIN_PAGE_STEP);
+
+  // Security / Change Password state
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPasswords, setShowPasswords] = useState(false);
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [passwordFeedback, setPasswordFeedback] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
+  const [loggingOut, setLoggingOut] = useState(false);
 
   // AI Tester state
   const [testCaption, setTestCaption] = useState(CAPTION_PRESETS[0].caption);
@@ -149,8 +190,157 @@ export function AdminClient({
     setTimeout(() => setToast(null), 3500);
   };
 
-  const productItems = products.filter((p) => p.isProduct);
-  const filteredOutItems = products.filter((p) => !p.isProduct);
+  const productItems = useMemo(() => products.filter((p) => p.isProduct), [products]);
+  const filteredOutItems = useMemo(() => products.filter((p) => !p.isProduct), [products]);
+
+  const adminLots = useMemo(() => {
+    const lots = Array.from(
+      new Set(
+        productItems
+          .map((p) => p.lotCode || p.code.match(/^(L\d+)/i)?.[1]?.toUpperCase())
+          .filter((x): x is string => Boolean(x))
+      )
+    );
+    return lots.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+  }, [productItems]);
+
+  const filteredAdminProducts = useMemo(() => {
+    const q = adminSearch.trim().toLowerCase();
+    return productItems
+      .filter((p) => {
+        if (adminGroup !== "all" && p.group !== adminGroup) return false;
+        if (adminStatus === "hidden") {
+          if (!p.hiddenByAdmin) return false;
+        } else if (adminStatus === "locked") {
+          if (!p.lockStatusFromIgSync) return false;
+        } else if (adminStatus !== "all" && p.status !== adminStatus) {
+          return false;
+        }
+        if (adminColor !== "all") {
+          if (adminColor === "อื่นๆ") {
+            if (MAIN_COLOR_NAMES.has(p.color)) return false;
+          } else if (p.color !== adminColor) {
+            return false;
+          }
+        }
+        if (adminSize !== "all") {
+          const buckets = p.standardSizes ?? [];
+          if (!buckets.includes(adminSize) && p.size !== adminSize) return false;
+        }
+        if (adminLot !== "all") {
+          const itemLot = p.lotCode || p.code.match(/^(L\d+)/i)?.[1]?.toUpperCase();
+          if (itemLot !== adminLot) return false;
+        }
+        if (q) {
+          const hay = `${p.code} ${p.lotCode || ""} ${p.title} ${p.category} ${p.color} ${p.size} ${p.measurements} ${p.rawCaption}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        if (adminSort === "price_asc") return (a.price ?? 999999) - (b.price ?? 999999);
+        if (adminSort === "price_desc") return (b.price ?? 0) - (a.price ?? 0);
+        return new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime();
+      });
+  }, [
+    productItems,
+    adminSearch,
+    adminGroup,
+    adminStatus,
+    adminColor,
+    adminSize,
+    adminLot,
+    adminSort,
+  ]);
+
+  const displayedAdminProducts = useMemo(
+    () => filteredAdminProducts.slice(0, adminVisibleCount),
+    [filteredAdminProducts, adminVisibleCount]
+  );
+
+  const hasAdminFilters =
+    adminSearch.trim() !== "" ||
+    adminGroup !== "all" ||
+    adminStatus !== "all" ||
+    adminColor !== "all" ||
+    adminSize !== "all" ||
+    adminLot !== "all" ||
+    adminSort !== "newest";
+
+  const resetAdminFilters = () => {
+    setAdminSearch("");
+    setAdminGroup("all");
+    setAdminStatus("all");
+    setAdminColor("all");
+    setAdminSize("all");
+    setAdminLot("all");
+    setAdminSort("newest");
+    setAdminVisibleCount(ADMIN_PAGE_STEP);
+  };
+
+  const handleLogout = async () => {
+    setLoggingOut(true);
+    try {
+      await fetch("/api/admin/logout", { method: "POST" });
+      router.refresh();
+    } finally {
+      setLoggingOut(false);
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPasswordFeedback(null);
+    if (!currentPassword.trim() || !newPassword.trim()) {
+      setPasswordFeedback({ type: "error", text: "กรุณากรอกรหัสผ่านให้ครบทุกช่อง" });
+      return;
+    }
+    if (newPassword.trim().length < 6) {
+      setPasswordFeedback({ type: "error", text: "รหัสผ่านใหม่ต้องมีอย่างน้อย 6 ตัวอักษร" });
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordFeedback({ type: "error", text: "รหัสผ่านใหม่และยืนยันรหัสผ่านไม่ตรงกัน" });
+      return;
+    }
+
+    setSavingPassword(true);
+    try {
+      const res = await fetch("/api/admin/password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currentPassword,
+          newPassword,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.ok) {
+        setPasswordFeedback({
+          type: "error",
+          text: data.error || "ไม่สามารถเปลี่ยนรหัสผ่านได้",
+        });
+        return;
+      }
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+      setAuthMeta({
+        isDefault: false,
+        updatedAt: data.updatedAt || new Date().toISOString(),
+        storage: data.storage || authMeta.storage,
+      });
+      setPasswordFeedback({
+        type: "success",
+        text: "เปลี่ยนรหัสผ่านแอดมินเรียบร้อยแล้ว! (อุปกรณ์อื่นจะต้องล็อกอินใหม่ด้วยรหัสนี้)",
+      });
+      showToast("บันทึกรหัสผ่านแอดมินใหม่สำเร็จ");
+    } catch {
+      setPasswordFeedback({ type: "error", text: "เชื่อมต่อไม่สำเร็จ กรุณาลองใหม่อีกครั้ง" });
+    } finally {
+      setSavingPassword(false);
+    }
+  };
 
   const handleSync = async (
     pullNextPendingDrop = false,
@@ -390,6 +580,16 @@ export function AdminClient({
               <RotateCcw className="h-3.5 w-3.5" />
               <span>รีเซ็ตเดโม</span>
             </button>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              disabled={loggingOut}
+              className="inline-flex items-center gap-1.5 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-700 transition hover:bg-rose-600 hover:text-white disabled:opacity-50"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span>{loggingOut ? "กำลังออก..." : "ออกจากระบบ"}</span>
+            </button>
           </div>
         </div>
 
@@ -490,6 +690,19 @@ export function AdminClient({
             <BookOpen className="h-4 w-4" />
             <span>ดึง IG ฟรี (Behold.so / Apify / Meta API)</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("security")}
+            className={`inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold transition sm:text-sm ${
+              activeTab === "security"
+                ? "bg-[#181715] text-white shadow-xs"
+                : "bg-white text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-50"
+            }`}
+          >
+            <KeyRound className="h-4 w-4" />
+            <span>ตั้งค่ารหัสผ่าน</span>
+          </button>
         </div>
 
         {/* ==================== TAB 1: CATALOG & IG SOLD SIMULATOR ==================== */}
@@ -539,29 +752,195 @@ export function AdminClient({
               </div>
             </div>
 
-            {/* Product List */}
-            <div className="space-y-3">
-              {productItems.map((item) => {
-                const st = STATUS_LABELS[item.status];
-                const isBusy = busyId === item.id;
-                return (
-                  <div
-                    key={item.id}
-                    className={`rounded-3xl border bg-white p-4 shadow-2xs transition ${
-                      item.hiddenByAdmin
-                        ? "border-dashed border-stone-300 opacity-65"
-                        : "border-[#E6E0D5]"
-                    }`}
+            {/* Admin Filter & Search Toolbar */}
+            <div className="rounded-3xl border border-[#E6E0D5] bg-white p-4 shadow-2xs">
+              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-7">
+                <div className="relative sm:col-span-2">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-stone-400" />
+                  <input
+                    type="text"
+                    value={adminSearch}
+                    onChange={(e) => {
+                      setAdminSearch(e.target.value);
+                      setAdminVisibleCount(ADMIN_PAGE_STEP);
+                    }}
+                    placeholder="ค้นหารหัส L239, HAT #18, ชื่อ, ขนาด..."
+                    className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] py-2 pr-3 pl-9 text-xs font-medium text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none"
+                  />
+                </div>
+
+                <select
+                  aria-label="กรองหมวดสินค้า"
+                  value={adminGroup}
+                  onChange={(e) => {
+                    setAdminGroup(e.target.value as "all" | ProductGroup);
+                    setAdminVisibleCount(ADMIN_PAGE_STEP);
+                  }}
+                  className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2 text-xs font-semibold text-[#181715]"
+                >
+                  <option value="all">ทุกหมวด ({productItems.length})</option>
+                  <option value="shirt">
+                    เสื้อ ({productItems.filter((p) => p.group === "shirt").length})
+                  </option>
+                  <option value="pants">
+                    กางเกง ({productItems.filter((p) => p.group === "pants").length})
+                  </option>
+                  <option value="bag">
+                    กระเป๋า ({productItems.filter((p) => p.group === "bag").length})
+                  </option>
+                  <option value="hat">
+                    หมวก ({productItems.filter((p) => p.group === "hat").length})
+                  </option>
+                </select>
+
+                <select
+                  aria-label="กรองสถานะสินค้า"
+                  value={adminStatus}
+                  onChange={(e) => {
+                    setAdminStatus(
+                      e.target.value as "all" | StockStatus | "hidden" | "locked"
+                    );
+                    setAdminVisibleCount(ADMIN_PAGE_STEP);
+                  }}
+                  className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2 text-xs font-semibold text-[#181715]"
+                >
+                  <option value="all">ทุกสถานะ</option>
+                  <option value="available">พร้อมส่ง</option>
+                  <option value="reserved">ติดจอง</option>
+                  <option value="sold">ขายแล้ว (SOLD)</option>
+                  <option value="hidden">ซ่อนจากหน้าร้าน</option>
+                  <option value="locked">ล็อกสถานะไว้</option>
+                </select>
+
+                <select
+                  aria-label="กรองสี"
+                  value={adminColor}
+                  onChange={(e) => {
+                    setAdminColor(e.target.value);
+                    setAdminVisibleCount(ADMIN_PAGE_STEP);
+                  }}
+                  className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2 text-xs font-semibold text-[#181715]"
+                >
+                  <option value="all">ทุกสี</option>
+                  {MAIN_COLOR_FILTER_OPTIONS.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="กรองไซส์"
+                  value={adminSize}
+                  onChange={(e) => {
+                    setAdminSize(e.target.value);
+                    setAdminVisibleCount(ADMIN_PAGE_STEP);
+                  }}
+                  className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2 text-xs font-semibold text-[#181715]"
+                >
+                  <option value="all">ทุกไซส์</option>
+                  {ALL_SIZE_FILTER_OPTIONS.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      ไซส์ {s.label}
+                    </option>
+                  ))}
+                </select>
+
+                <div className="flex gap-1.5">
+                  <select
+                    aria-label="กรอง LOT"
+                    value={adminLot}
+                    onChange={(e) => {
+                      setAdminLot(e.target.value);
+                      setAdminVisibleCount(ADMIN_PAGE_STEP);
+                    }}
+                    className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-2 text-xs font-semibold text-[#181715]"
                   >
-                    <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                      {/* Left: Image & Info */}
-                      <div className="flex items-start gap-3.5">
-                        <img
-                          src={item.imageUrl}
-                          alt={item.title}
-                          referrerPolicy="no-referrer"
-                          className="h-20 w-20 shrink-0 rounded-2xl border border-[#EAE4D9] bg-[#F4F1EB] object-cover sm:h-24 sm:w-24"
-                        />
+                    <option value="all">ทุก LOT</option>
+                    {adminLots.map((lot) => (
+                      <option key={lot} value={lot}>
+                        {lot}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#F1EDE5] pt-2.5 text-xs">
+                <span className="font-semibold text-stone-600">
+                  พบ{" "}
+                  <strong className="text-[#181715]">{filteredAdminProducts.length}</strong> จาก{" "}
+                  {productItems.length} รายการ (แสดง {displayedAdminProducts.length} ชิ้น)
+                </span>
+                <div className="flex items-center gap-2">
+                  <select
+                    aria-label="เรียงลำดับ"
+                    value={adminSort}
+                    onChange={(e) => setAdminSort(e.target.value as typeof adminSort)}
+                    className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1 text-xs font-semibold text-stone-700"
+                  >
+                    <option value="newest">เรียง: ล่าสุด</option>
+                    <option value="price_asc">ราคา: น้อย → มาก</option>
+                    <option value="price_desc">ราคา: มาก → น้อย</option>
+                  </select>
+                  {hasAdminFilters && (
+                    <button
+                      type="button"
+                      onClick={resetAdminFilters}
+                      className="inline-flex items-center gap-1 rounded-xl bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-600 hover:text-white"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      ล้างตัวกรอง
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Product List */}
+            {filteredAdminProducts.length === 0 ? (
+              <div className="rounded-3xl border border-dashed border-[#D6CEC0] bg-white px-6 py-14 text-center">
+                <p className="text-sm font-bold text-[#181715]">ไม่พบสินค้าที่ตรงกับตัวกรอง</p>
+                <button
+                  type="button"
+                  onClick={resetAdminFilters}
+                  className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#181715] px-4 py-2 text-xs font-bold text-white"
+                >
+                  <RotateCcw className="h-3.5 w-3.5" />
+                  ล้างตัวกรองทั้งหมด
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {displayedAdminProducts.map((item) => {
+                  const st = STATUS_LABELS[item.status];
+                  const isBusy = busyId === item.id;
+                  return (
+                    <div
+                      key={item.id}
+                      className={`rounded-3xl border bg-white p-4 shadow-2xs transition ${
+                        item.hiddenByAdmin
+                          ? "border-dashed border-stone-300 opacity-65"
+                          : "border-[#E6E0D5]"
+                      }`}
+                    >
+                      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                        {/* Left: Image & Info */}
+                        <div className="flex items-start gap-3.5">
+                          <img
+                            src={getThumbUrl(item.imageUrl, 360)}
+                            alt={item.title}
+                            loading="lazy"
+                            decoding="async"
+                            referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              const img = e.currentTarget;
+                              if (img.dataset.fallbackDone) return;
+                              img.dataset.fallbackDone = "1";
+                              img.src = item.imageUrl;
+                            }}
+                            className="h-20 w-20 shrink-0 rounded-2xl border border-[#EAE4D9] bg-[#F4F1EB] object-cover sm:h-24 sm:w-24"
+                          />
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <span className="rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-bold text-stone-700">
@@ -752,6 +1131,26 @@ export function AdminClient({
                 );
               })}
             </div>
+            )}
+
+            {filteredAdminProducts.length > adminVisibleCount && (
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setAdminVisibleCount((c) => c + ADMIN_PAGE_STEP)}
+                  className="rounded-full bg-[#181715] px-5 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-stone-800"
+                >
+                  โหลดเพิ่มอีก {Math.min(ADMIN_PAGE_STEP, filteredAdminProducts.length - adminVisibleCount)} รายการ (เหลือ {filteredAdminProducts.length - adminVisibleCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAdminVisibleCount(filteredAdminProducts.length)}
+                  className="rounded-full border border-[#D8D0C3] bg-white px-4 py-2.5 text-xs font-semibold text-stone-700 hover:border-[#181715]"
+                >
+                  แสดงทั้งหมด ({filteredAdminProducts.length})
+                </button>
+              </div>
+            )}
           </section>
         )}
 
@@ -1235,6 +1634,161 @@ IG_USER_ID=me
 # แนะนำให้ใส่ด้วย เพื่อให้ Gemini AI ดูสีเสื้อ/กางเกง/กระเป๋าจากรูปจริงอัตโนมัติ
 GEMINI_API_KEY=AIzaSyxxxxxxxxxxxxxxxx`}
               </pre>
+            </div>
+          </section>
+        )}
+
+        {/* ==================== TAB 5: SECURITY & CHANGE PASSWORD ==================== */}
+        {activeTab === "security" && (
+          <section className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12">
+            <div className="rounded-3xl border border-[#E6E0D5] bg-white p-5 shadow-2xs sm:p-6 lg:col-span-7">
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-5 w-5 text-[#233754]" />
+                <h2 className="text-base font-extrabold text-[#181715] sm:text-lg">
+                  เปลี่ยนรหัสผ่านเข้าหน้าแอดมิน
+                </h2>
+              </div>
+              <p className="mt-1 text-xs text-stone-500">
+                รหัสผ่านจะถูกเข้ารหัสแบบ Salted Scrypt และบันทึกอย่างปลอดภัย เมื่อเปลี่ยนรหัสแล้วอุปกรณ์อื่นที่เคยล็อกอินไว้จะต้องกรอกรหัสใหม่ทันที
+              </p>
+
+              <form onSubmit={handleChangePassword} className="mt-5 space-y-4">
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-stone-700">
+                    รหัสผ่านปัจจุบัน
+                  </label>
+                  <input
+                    type={showPasswords ? "text" : "password"}
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    autoComplete="current-password"
+                    placeholder="กรอกรหัสผ่านปัจจุบัน..."
+                    className="w-full rounded-2xl border border-[#DFD8CC] bg-[#FAF8F4] px-3.5 py-2.5 text-sm font-medium focus:border-[#181715] focus:bg-white focus:outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-stone-700">
+                      รหัสผ่านใหม่ (อย่างน้อย 6 ตัวอักษร)
+                    </label>
+                    <input
+                      type={showPasswords ? "text" : "password"}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      autoComplete="new-password"
+                      placeholder="ตั้งรหัสผ่านใหม่..."
+                      className="w-full rounded-2xl border border-[#DFD8CC] bg-[#FAF8F4] px-3.5 py-2.5 text-sm font-medium focus:border-[#181715] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-stone-700">
+                      ยืนยันรหัสผ่านใหม่
+                    </label>
+                    <input
+                      type={showPasswords ? "text" : "password"}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      autoComplete="new-password"
+                      placeholder="กรอกรหัสผ่านใหม่อีกครั้ง..."
+                      className="w-full rounded-2xl border border-[#DFD8CC] bg-[#FAF8F4] px-3.5 py-2.5 text-sm font-medium focus:border-[#181715] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-stone-600">
+                  <input
+                    type="checkbox"
+                    checked={showPasswords}
+                    onChange={(e) => setShowPasswords(e.target.checked)}
+                    className="accent-[#181715]"
+                  />
+                  <span>แสดงรหัสผ่านที่พิมพ์</span>
+                </label>
+
+                {passwordFeedback && (
+                  <div
+                    className={`rounded-2xl border px-3.5 py-2.5 text-xs font-semibold ${
+                      passwordFeedback.type === "success"
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                        : "border-rose-200 bg-rose-50 text-rose-700"
+                    }`}
+                  >
+                    {passwordFeedback.text}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                  <button
+                    type="submit"
+                    disabled={savingPassword}
+                    className="inline-flex items-center gap-2 rounded-2xl bg-[#181715] px-5 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-stone-800 disabled:opacity-50 sm:text-sm"
+                  >
+                    <Save className="h-4 w-4" />
+                    <span>{savingPassword ? "กำลังบันทึก..." : "บันทึกรหัสผ่านใหม่"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleLogout}
+                    disabled={loggingOut}
+                    className="inline-flex items-center gap-1.5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700 transition hover:bg-rose-600 hover:text-white"
+                  >
+                    <LogOut className="h-4 w-4" />
+                    <span>ออกจากระบบทันที</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+
+            <div className="rounded-3xl border border-[#E6E0D5] bg-white p-5 shadow-2xs sm:p-6 lg:col-span-5">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="h-5 w-5 text-emerald-600" />
+                <h3 className="text-base font-extrabold text-[#181715]">
+                  สถานะความปลอดภัยหลังบ้าน
+                </h3>
+              </div>
+
+              <div className="mt-4 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between rounded-2xl bg-[#FAF8F4] px-3.5 py-2.5">
+                  <span className="text-stone-500">สถานะรหัสผ่าน</span>
+                  <span
+                    className={`rounded-full px-2.5 py-0.5 font-bold ${
+                      authMeta.isDefault
+                        ? "bg-amber-100 text-amber-900"
+                        : "bg-emerald-100 text-emerald-800"
+                    }`}
+                  >
+                    {authMeta.isDefault ? "กำลังใช้รหัสเริ่มต้น" : "เปลี่ยนรหัสส่วนตัวแล้ว"}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between rounded-2xl bg-[#FAF8F4] px-3.5 py-2.5">
+                  <span className="text-stone-500">พื้นที่เก็บรหัสผ่าน</span>
+                  <span className="font-bold text-[#181715]">
+                    {authMeta.storage === "vercel-blob"
+                      ? "Private Vercel Blob (ถาวร)"
+                      : "ไฟล์เครื่อง (Local)"}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between rounded-2xl bg-[#FAF8F4] px-3.5 py-2.5">
+                  <span className="text-stone-500">เปลี่ยนรหัสล่าสุด</span>
+                  <span className="font-bold text-[#181715]">
+                    {authMeta.updatedAt
+                      ? new Date(authMeta.updatedAt).toLocaleString("th-TH")
+                      : "ยังไม่เคยเปลี่ยน"}
+                  </span>
+                </div>
+
+                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3 text-emerald-900">
+                  <p className="font-bold">ล็อกครบทั้งหน้าเว็บและ API หลังบ้าน</p>
+                  <p className="mt-1 leading-relaxed">
+                    ทั้งหน้า <code>/admin</code> และคำสั่งแก้ไข/ซิงก์สินค้าทั้งหมดต้องผ่านคุกกี้เซสชันที่ลงลายเซ็นแบบ{" "}
+                    <code>HttpOnly</code> เท่านั้น (อายุ 7 วัน) ลูกค้าทั่วไปเข้าหน้าร้านได้ปกติโดยไม่ติดรหัส
+                  </p>
+                </div>
+              </div>
             </div>
           </section>
         )}
