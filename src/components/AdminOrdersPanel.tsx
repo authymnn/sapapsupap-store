@@ -32,29 +32,47 @@ interface BackendStatus {
   aiVisionProvider?: string | null;
 }
 
+interface AdminOrdersPanelProps {
+  onOrdersSummary?: (summary: {
+    totalOrders: number;
+    pendingOrders: number;
+    totalCustomers: number;
+  }) => void;
+  onOrderMutated?: (
+    orderId: string,
+    action: "confirm_sold" | "cancel_release",
+    itemIds: string[]
+  ) => void;
+}
+
 const ORDER_STATUS_META: Record<
   WebOrderRecord["status"],
   { label: string; className: string }
 > = {
   pending_payment: {
     label: "รอแนบสลิป",
-    className: "bg-stone-100 text-stone-700 border-stone-200",
+    className:
+      "bg-stone-100 text-stone-700 border-stone-200 dark:bg-[#262421] dark:text-stone-300 dark:border-[#3A3733]",
   },
   paid_pending_review: {
-    label: "แนบสลิปแล้ว · รอเช็กยอด",
-    className: "bg-amber-50 text-amber-900 border-amber-200",
+    label: "รอเช็กยอด",
+    className:
+      "bg-amber-50 text-amber-900 border-amber-200 dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-800/70",
   },
   paid_verified: {
-    label: "ตรวจสลิปตรงยอดแล้ว",
-    className: "bg-emerald-50 text-emerald-800 border-emerald-200",
+    label: "สลิปตรงยอดแล้ว",
+    className:
+      "bg-emerald-50 text-emerald-800 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/70",
   },
   confirmed: {
-    label: "ยืนยัน SOLD แล้ว",
-    className: "bg-emerald-600 text-white border-emerald-600",
+    label: "ยืนยัน SOLD",
+    className:
+      "bg-emerald-600 text-white border-emerald-600 dark:bg-emerald-600 dark:text-white",
   },
   cancelled: {
-    label: "ยกเลิก · คืนสต็อกแล้ว",
-    className: "bg-rose-50 text-rose-700 border-rose-200",
+    label: "ยกเลิกแล้ว",
+    className:
+      "bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/70",
   },
 };
 
@@ -73,7 +91,10 @@ function formatDateTime(iso: string): string {
   }
 }
 
-export function AdminOrdersPanel() {
+export function AdminOrdersPanel({
+  onOrdersSummary,
+  onOrderMutated,
+}: AdminOrdersPanelProps = {}) {
   const [loading, setLoading] = useState(true);
   const [subTab, setSubTab] = useState<"orders" | "customers">("orders");
   const [orders, setOrders] = useState<WebOrderRecord[]>([]);
@@ -88,19 +109,36 @@ export function AdminOrdersPanel() {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
+  const reportSummary = useCallback(
+    (orderList: WebOrderRecord[], custTotal: number) => {
+      if (!onOrdersSummary) return;
+      const pendingOrders = orderList.filter(
+        (o) => o.status === "paid_pending_review" || o.status === "paid_verified"
+      ).length;
+      onOrdersSummary({
+        totalOrders: orderList.length,
+        pendingOrders,
+        totalCustomers: custTotal,
+      });
+    },
+    [onOrdersSummary]
+  );
+
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
       const res = await fetch("/api/admin/orders", { cache: "no-store" });
       const data = await res.json().catch(() => null);
       if (res.ok && data?.ok) {
-        setOrders(Array.isArray(data.orders) ? data.orders : []);
-        const custList = Array.isArray(data.customers) ? data.customers : [];
+        const orderList: WebOrderRecord[] = Array.isArray(data.orders) ? data.orders : [];
+        const custList: CustomerProfile[] = Array.isArray(data.customers) ? data.customers : [];
+        const custTotal =
+          typeof data.totalCustomers === "number" ? data.totalCustomers : custList.length;
+        setOrders(orderList);
         setCustomers(custList);
-        setTotalCustomers(
-          typeof data.totalCustomers === "number" ? data.totalCustomers : custList.length
-        );
+        setTotalCustomers(custTotal);
         setBackend(data.backend ?? null);
+        reportSummary(orderList, custTotal);
       } else {
         setFeedback({ type: "err", text: data?.error || "โหลดรายการออเดอร์ไม่สำเร็จ" });
       }
@@ -109,16 +147,17 @@ export function AdminOrdersPanel() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [reportSummary]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
 
   const handleOrderAction = async (
-    orderId: string,
+    order: WebOrderRecord,
     action: "confirm_sold" | "cancel_release"
   ) => {
+    const orderId = order.orderId;
     setBusyOrderId(orderId);
     setFeedback(null);
     try {
@@ -132,7 +171,16 @@ export function AdminOrdersPanel() {
         setFeedback({ type: "err", text: data?.error || "อัปเดตสถานะไม่สำเร็จ" });
         return;
       }
-      setOrders((prev) => prev.map((o) => (o.orderId === orderId ? data.order : o)));
+
+      const nextOrders = orders.map((o) => (o.orderId === orderId ? data.order : o));
+      setOrders(nextOrders);
+      reportSummary(nextOrders, totalCustomers);
+      onOrderMutated?.(
+        orderId,
+        action,
+        order.items.map((it) => it.id)
+      );
+
       const deletedCount = typeof data.igBotDeletedCount === "number" ? data.igBotDeletedCount : 0;
       const soldCodes: string[] = Array.isArray(data.igBotSoldPostedCodes)
         ? data.igBotSoldPostedCodes
@@ -142,19 +190,19 @@ export function AdminOrdersPanel() {
         : [];
 
       if (action === "confirm_sold") {
-        const parts = [`ยืนยันออเดอร์ #${orderId} ล็อกสินค้า SOLD บนหน้าเว็บแล้ว`];
-        if (deletedCount > 0) parts.push(`ลบเม้นต์ติดจองบน IG ${deletedCount} รายการ`);
-        if (soldCodes.length > 0) parts.push(`เม้นต์ 🤖 ❌SOLD❌ บน IG (${soldCodes.join(", ")}) แล้ว`);
-        if (igErrors.length > 0) parts.push(`(หมายเหตุ IG: ${igErrors[0].error})`);
+        const parts = [`ยืนยัน #${orderId} ล็อก SOLD บนเว็บแล้ว`];
+        if (deletedCount > 0) parts.push(`ลบเม้นต์ติดจอง IG ${deletedCount}`);
+        if (soldCodes.length > 0) parts.push(`เม้นต์ 🤖 ❌SOLD❌ (${soldCodes.join(", ")})`);
+        if (igErrors.length > 0) parts.push(`(IG: ${igErrors[0].error})`);
         setFeedback({ type: "ok", text: parts.join(" · ") });
       } else {
-        const parts = [`ยกเลิกออเดอร์ #${orderId} และคืนสินค้ากลับเป็นพร้อมส่งแล้ว`];
+        const parts = [`ยกเลิก #${orderId} คืนสต็อกพร้อมส่งแล้ว`];
         if (deletedCount > 0) {
-          parts.push(`ลบเม้นต์ 🤖 บนโพสต์ IG ออกให้แล้ว (${deletedCount} รายการ)`);
+          parts.push(`ลบเม้นต์ 🤖 บน IG แล้ว (${deletedCount})`);
         } else if (typeof data.igBotAlreadyGoneCount === "number" && data.igBotAlreadyGoneCount > 0) {
-          parts.push("เม้นต์ 🤖 บน IG ถูกลบออกไปแล้วก่อนหน้านี้");
+          parts.push("เม้นต์ 🤖 บน IG ถูกลบไว้ก่อนแล้ว");
         }
-        if (igErrors.length > 0) parts.push(`(หมายเหตุ IG: ${igErrors[0].error})`);
+        if (igErrors.length > 0) parts.push(`(IG: ${igErrors[0].error})`);
         setFeedback({ type: "ok", text: parts.join(" · ") });
       }
     } catch {
@@ -188,8 +236,8 @@ export function AdminOrdersPanel() {
       setImportCursor(r.hasMore ? r.nextCursor : null);
       setFeedback({
         type: "ok",
-        text: `สแกนแชท IG ${r.conversationsScanned} ห้อง (${r.pagesScanned} หน้า) → พบและบันทึก/อัปเดตลูกค้า ${r.customersImported} รายลง Supabase แล้ว!${
-          r.hasMore ? " (กดปุ่ม 'ดึงแชทเก่าต่อ' เพื่อดึงชุดถัดไป)" : " (ดึงครบทั้งหมดแล้ว)"
+        text: `สแกนแชท IG ${r.conversationsScanned} ห้อง → บันทึกลูกค้า ${r.customersImported} รายแล้ว${
+          r.hasMore ? " (กด 'ดึงต่อ' ได้)" : " (ครบแล้ว)"
         }`,
       });
       setSubTab("customers");
@@ -235,7 +283,7 @@ export function AdminOrdersPanel() {
       } else {
         setFeedback({
           type: "ok",
-          text: data.message || "ส่งข้อความทดสอบเข้ากลุ่ม Telegram สำเร็จแล้ว!",
+          text: data.message || "ส่งข้อความทดสอบเข้ากลุ่ม Telegram แล้ว",
         });
       }
     } catch {
@@ -274,113 +322,94 @@ export function AdminOrdersPanel() {
   }, [customers, query]);
 
   return (
-    <section className="mt-5 space-y-4">
-      {/* System Status & Controls Card */}
-      <div className="rounded-3xl border border-[#E6E0D5] bg-white p-4 shadow-2xs sm:p-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h2 className="text-base font-extrabold text-[#181715]">
-              ออเดอร์จ่ายผ่านเว็บ (QR ถุงเงิน) & ฐานข้อมูลลูกค้า
-            </h2>
-            <p className="mt-0.5 text-xs text-stone-500">
-              ดูรายละเอียดคำสั่งซื้อ ยืนยัน SOLD หรือยกเลิกคืนสต็อก รวมถึงดูประวัติลูกค้าที่บันทึกด้วยเบอร์โทร
-            </p>
+    <section className="space-y-3.5">
+      {/* Compact System Bar & Quick Actions */}
+      <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 shadow-2xs sm:p-4 dark:border-[#2C2A26] dark:bg-[#191816]">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
+            {backend && (
+              <>
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300">
+                  <Database className="h-3 w-3" />
+                  <span>{backend.kind === "supabase" ? "Supabase" : backend.kind}</span>
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 ${
+                    backend.hasTelegram
+                      ? "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800/70 dark:bg-sky-950/40 dark:text-sky-300"
+                      : "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300"
+                  }`}
+                >
+                  <Send className="h-3 w-3" />
+                  <span>{backend.hasTelegram ? "Telegram พร้อม" : "ยังไม่ตั้งค่า TG"}</span>
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300">
+                  <ShieldCheck className="h-3 w-3" />
+                  <span>
+                    {backend.hasAiVision ? "ตรวจสลิปอัตโนมัติ + Mini-QR" : "Mini-QR กันซ้ำ"}
+                  </span>
+                </span>
+              </>
+            )}
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               onClick={() => void handleImportFromIg(false)}
               disabled={importingIg}
-              className="inline-flex items-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:brightness-105 disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-2.5 py-1.5 text-[11px] font-bold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"
             >
               {importingIg ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
                 <DownloadCloud className="h-3.5 w-3.5" />
               )}
-              <span>{importingIg ? "กำลังสแกนแชท IG..." : "ดึงลูกค้าจากแชท IG"}</span>
+              <span>{importingIg ? "กำลังดึง..." : "ดึงลูกค้า IG"}</span>
             </button>
             {importCursor && (
               <button
                 type="button"
                 onClick={() => void handleImportFromIg(true)}
                 disabled={importingIg}
-                className="inline-flex items-center gap-1.5 rounded-2xl border border-pink-300 bg-pink-50 px-3.5 py-2 text-xs font-bold text-pink-800 transition hover:bg-pink-100 disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-xl border border-pink-300 bg-pink-50 px-2.5 py-1.5 text-[11px] font-bold text-pink-800 dark:border-pink-800 dark:bg-pink-950/40 dark:text-pink-300"
               >
-                <Instagram className="h-3.5 w-3.5" />
-                <span>ดึงแชทเก่าต่อ</span>
+                <Instagram className="h-3 w-3" />
+                <span>ดึงต่อ</span>
               </button>
             )}
             <button
               type="button"
               onClick={handleTestTelegram}
               disabled={testingTg}
-              className="inline-flex items-center gap-1.5 rounded-2xl bg-sky-600 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-sky-700 disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-xl bg-sky-600 px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-sky-700 disabled:opacity-50"
             >
               {testingTg ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <Loader2 className="h-3 w-3 animate-spin" />
               ) : (
-                <Send className="h-3.5 w-3.5" />
+                <Send className="h-3 w-3" />
               )}
-              <span>ทดสอบแจ้งเตือน Telegram</span>
+              <span>เทส TG</span>
             </button>
             <button
               type="button"
               onClick={() => void loadData()}
               disabled={loading}
-              className="inline-flex items-center gap-1.5 rounded-2xl border border-[#DFD8CC] bg-[#FAF8F4] px-3.5 py-2 text-xs font-bold text-[#181715] transition hover:border-[#181715]"
+              aria-label="รีเฟรชออเดอร์"
+              className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-[11px] font-bold text-[#181715] transition hover:border-[#181715] dark:border-[#34312D] dark:bg-[#24221F] dark:text-stone-200 dark:hover:border-stone-500"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+              <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
               <span>รีเฟรช</span>
             </button>
           </div>
         </div>
 
-        {/* Status Chips */}
-        {backend && (
-          <div className="mt-3 flex flex-wrap gap-2 text-[11px] font-semibold">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-emerald-800">
-              <Database className="h-3.5 w-3.5" />
-              <span>ฐานข้อมูล: {backend.label}</span>
-            </span>
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 ${
-                backend.hasTelegram
-                  ? "border-sky-200 bg-sky-50 text-sky-800"
-                  : "border-rose-200 bg-rose-50 text-rose-700"
-              }`}
-            >
-              <Send className="h-3.5 w-3.5" />
-              <span>
-                Telegram: {backend.hasTelegram ? "เชื่อมต่อกลุ่ม สภาพสุภาพ สโตร์ แล้ว" : "ยังไม่ตั้งค่า"}
-              </span>
-            </span>
-            <span
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 ${
-                backend.hasBankSlipApi || backend.hasAiVision
-                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                  : "border-amber-200 bg-amber-50 text-amber-900"
-              }`}
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              <span>
-                ตรวจสลิป:{" "}
-                {backend.hasBankSlipApi
-                  ? `เช็กยอดผ่าน ${backend.bankSlipProvider?.toUpperCase()} + AI`
-                  : backend.hasAiVision
-                  ? `AI อ่านยอด+เวลา+ชื่อบัญชี (${backend.aiVisionProvider}) + Mini-QR กันซ้ำ`
-                  : "ตรวจ Mini-QR ธนาคาร + กันสลิปซ้ำ"}
-              </span>
-            </span>
-          </div>
-        )}
-
         {feedback && (
           <div
-            className={`mt-3 rounded-2xl border px-3.5 py-2.5 text-xs font-semibold ${
+            className={`mt-2.5 rounded-xl border px-3 py-2 text-xs font-semibold ${
               feedback.type === "ok"
-                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                : "border-rose-200 bg-rose-50 text-rose-700"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300"
+                : "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300"
             }`}
           >
             {feedback.text}
@@ -389,168 +418,179 @@ export function AdminOrdersPanel() {
       </div>
 
       {/* Sub-tabs & Search */}
-      <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-2">
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <div className="grid grid-cols-2 gap-1.5 sm:flex sm:items-center">
           <button
             type="button"
             onClick={() => setSubTab("orders")}
-            className={`inline-flex items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-bold transition ${
+            className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
               subTab === "orders"
-                ? "bg-[#181715] text-white"
-                : "bg-white text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-50"
+                ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                : "bg-white text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-50 dark:bg-[#191816] dark:text-stone-300 dark:ring-[#2C2A26] dark:hover:bg-[#24221F]"
             }`}
           >
-            <PackageCheck className="h-4 w-4" />
-            <span>ออเดอร์เว็บ ({orders.length})</span>
+            <PackageCheck className="h-3.5 w-3.5" />
+            <span>ออเดอร์ ({orders.length})</span>
           </button>
           <button
             type="button"
             onClick={() => setSubTab("customers")}
-            className={`inline-flex items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-bold transition ${
+            className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
               subTab === "customers"
-                ? "bg-[#181715] text-white"
-                : "bg-white text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-50"
+                ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                : "bg-white text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-50 dark:bg-[#191816] dark:text-stone-300 dark:ring-[#2C2A26] dark:hover:bg-[#24221F]"
             }`}
           >
-            <Users className="h-4 w-4" />
-            <span>ฐานข้อมูลลูกค้า ({totalCustomers || customers.length})</span>
+            <Users className="h-3.5 w-3.5" />
+            <span>ลูกค้า ({totalCustomers || customers.length})</span>
           </button>
         </div>
 
-        <div className="relative w-full sm:w-72">
+        <div className="relative w-full sm:w-64">
           <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="ค้นหาเบอร์โทร, ชื่อ, รหัสออเดอร์, L239..."
-            className="w-full rounded-2xl border border-[#DFD8CC] bg-white py-2 pr-3 pl-8 text-xs text-[#181715] focus:border-[#181715] focus:outline-none"
+            placeholder="ค้นหาเบอร์, ชื่อ, รหัส, L239..."
+            className="w-full rounded-xl border border-[#DFD8CC] bg-white py-2 pr-3 pl-8 text-xs text-[#181715] placeholder:text-stone-400 focus:border-[#181715] focus:outline-none dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-100 dark:focus:border-[#F3EFE8]"
           />
         </div>
       </div>
 
       {loading ? (
-        <div className="flex items-center justify-center rounded-3xl border border-[#E6E0D5] bg-white py-14 text-xs font-semibold text-stone-500">
+        <div className="flex items-center justify-center rounded-2xl border border-[#E6E0D5] bg-white py-12 text-xs font-semibold text-stone-500 dark:border-[#2C2A26] dark:bg-[#191816] dark:text-stone-400">
           <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-          กำลังโหลดข้อมูลออเดอร์และลูกค้า...
+          กำลังโหลดข้อมูล...
         </div>
       ) : subTab === "orders" ? (
         filteredOrders.length === 0 ? (
-          <div className="rounded-3xl border border-[#E6E0D5] bg-white py-14 text-center">
-            <p className="text-sm font-bold text-stone-700">ยังไม่มีออเดอร์จ่ายผ่านเว็บ</p>
-            <p className="mt-1 text-xs text-stone-500">
-              เมื่อลูกค้ากด &quot;จ่ายเลยผ่านเว็บ&quot; จากตะกร้าสินค้า รายการจะเข้ามาแสดงที่นี่และแจ้งเข้ากลุ่ม Telegram ทันที
+          <div className="rounded-2xl border border-[#E6E0D5] bg-white py-12 text-center dark:border-[#2C2A26] dark:bg-[#191816]">
+            <p className="text-sm font-bold text-stone-700 dark:text-stone-200">
+              ยังไม่มีออเดอร์ผ่านเว็บ
+            </p>
+            <p className="mt-1 px-4 text-xs text-stone-500 dark:text-stone-400">
+              เมื่อลูกค้าสแกนจ่ายผ่านเว็บ รายการจะเข้ามาแสดงที่นี่และแจ้งเข้า Telegram ทันที
             </p>
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             {filteredOrders.map((order) => {
               const statusMeta = ORDER_STATUS_META[order.status];
               const isBusy = busyOrderId === order.orderId;
               return (
                 <div
                   key={order.orderId}
-                  className="rounded-3xl border border-[#E6E0D5] bg-white p-4 shadow-2xs"
+                  className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 shadow-2xs sm:p-4 dark:border-[#2C2A26] dark:bg-[#191816]"
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#F2EDE4] pb-3">
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-display text-sm font-black text-[#181715]">
+                  {/* Header */}
+                  <div className="flex items-start justify-between gap-2 border-b border-[#F2EDE4] pb-2.5 dark:border-[#282623]">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-display text-sm font-black text-[#181715] dark:text-[#F5F2EB]">
                           #{order.orderId}
                         </span>
                         <span
-                          className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${statusMeta.className}`}
+                          className={`rounded-full border px-2 py-0.5 text-[10.5px] font-bold ${statusMeta.className}`}
                         >
                           {statusMeta.label}
                         </span>
                         {order.telegramNotifiedAt && (
-                          <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-700">
-                            ส่ง Telegram แล้ว
+                          <span className="rounded-full bg-sky-50 px-2 py-0.5 text-[10px] font-bold text-sky-700 dark:bg-sky-950/50 dark:text-sky-300">
+                            TG แล้ว
                           </span>
                         )}
                         {order.slip?.igBotSoldComments && order.slip.igBotSoldComments.length > 0 ? (
-                          <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
-                            🤖 เม้นต์ SOLD บน IG แล้ว
+                          <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
+                            🤖 SOLD บน IG
                           </span>
                         ) : order.slip?.igBotComments &&
                           order.slip.igBotComments.length > 0 &&
                           !order.slip.igBotCommentsDeletedAt ? (
-                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                            🤖 เม้นต์ติดจองบน IG แล้ว
+                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
+                            🤖 ติดจองบน IG
                           </span>
                         ) : order.status === "cancelled" && order.slip?.igBotCommentsDeletedAt ? (
-                          <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-bold text-stone-600">
-                            ลบเม้นต์ 🤖 บน IG แล้ว
+                          <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-bold text-stone-600 dark:bg-[#262421] dark:text-stone-400">
+                            ลบเม้นต์ IG แล้ว
                           </span>
                         ) : null}
                       </div>
-                      <p className="mt-1 text-[11px] text-stone-500">
-                        สั่งเมื่อ {formatDateTime(order.createdAt)}
-                        {order.slip
-                          ? ` · สลิป ${order.slip.sendingBankName} (Ref: ${order.slip.transRef})`
-                          : ""}
+                      <p className="mt-1 truncate text-[11px] text-stone-500 dark:text-stone-400">
+                        {formatDateTime(order.createdAt)}
+                        {order.slip ? ` · ${order.slip.sendingBankName}` : ""}
                       </p>
                     </div>
-                    <div className="text-right">
-                      <p className="font-display text-lg font-black text-emerald-700">
+                    <div className="shrink-0 text-right">
+                      <p className="font-display text-base font-black text-emerald-700 sm:text-lg dark:text-emerald-400">
                         ฿{order.grandTotal.toLocaleString()}
                       </p>
-                      <p className="text-[10.5px] text-stone-500">
-                        สินค้า ฿{order.subtotal.toLocaleString()} + ส่ง ฿{order.shippingFee}
+                      <p className="text-[10px] text-stone-500 dark:text-stone-400">
+                        ฿{order.subtotal.toLocaleString()} + ส่ง ฿{order.shippingFee}
                       </p>
                     </div>
                   </div>
 
-                  <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
-                    {/* Customer Block */}
-                    <div className="rounded-2xl bg-[#FAF8F4] p-3 text-xs">
-                      <p className="font-extrabold text-[#181715]">
-                        👤 {order.customer.name}
+                  {/* Customer & Items */}
+                  <div className="mt-2.5 grid grid-cols-1 gap-2.5 md:grid-cols-2">
+                    <div className="rounded-xl bg-[#FAF8F4] p-2.5 text-xs dark:bg-[#22201D]">
+                      <p className="font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                        {order.customer.name}
                       </p>
-                      <p className="mt-1 flex items-center gap-1.5 font-mono text-[11.5px] font-bold text-emerald-800">
-                        <Phone className="h-3.5 w-3.5" />
-                        {order.customer.phone}
-                        {order.customer.igHandle ? ` · @${order.customer.igHandle}` : ""}
+                      <p className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                        <Phone className="h-3 w-3 shrink-0" />
+                        <span>{order.customer.phone}</span>
+                        {order.customer.igHandle && (
+                          <span className="font-sans text-stone-600 dark:text-stone-300">
+                            · @{order.customer.igHandle}
+                          </span>
+                        )}
                       </p>
-                      <p className="mt-1 flex items-start gap-1.5 text-[11.5px] leading-relaxed text-stone-600">
-                        <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-stone-400" />
-                        <span>{order.customer.address}</span>
+                      <p className="mt-1 flex items-start gap-1 text-[11px] leading-snug text-stone-600 dark:text-stone-300">
+                        <MapPin className="mt-0.5 h-3 w-3 shrink-0 text-stone-400" />
+                        <span>
+                          {order.customer.address}
+                          {order.customer.postalCode &&
+                          !order.customer.address.includes(order.customer.postalCode)
+                            ? ` ${order.customer.postalCode}`
+                            : ""}
+                        </span>
                       </p>
                       {order.customer.note && (
-                        <p className="mt-1.5 rounded-lg bg-amber-50 px-2 py-1 text-[11px] font-semibold text-amber-900">
+                        <p className="mt-1.5 rounded-lg bg-amber-50 px-2 py-1 text-[10.5px] font-semibold text-amber-900 dark:bg-amber-950/50 dark:text-amber-200">
                           หมายเหตุ: {order.customer.note}
                         </p>
                       )}
                     </div>
 
-                    {/* Items Block */}
-                    <div className="rounded-2xl bg-[#FAF8F4] p-3 text-xs">
-                      <p className="font-extrabold text-[#181715]">
-                        🛍️ สินค้าที่สั่ง ({order.items.length} ชิ้น)
+                    <div className="rounded-xl bg-[#FAF8F4] p-2.5 text-xs dark:bg-[#22201D]">
+                      <p className="text-[11px] font-extrabold text-stone-600 dark:text-stone-300">
+                        สินค้า ({order.items.length} ชิ้น)
                       </p>
-                      <ul className="mt-1.5 space-y-1.5">
+                      <ul className="mt-1 space-y-1">
                         {order.items.map((it) => (
                           <li
                             key={it.id}
                             className="flex items-center justify-between gap-2 text-[11.5px]"
                           >
-                            <div className="min-w-0 flex-1">
-                              <span className="font-bold text-[#233754]">[{it.code}]</span>{" "}
-                              <span className="text-stone-700">{it.title}</span>
-                              <span className="ml-1 text-stone-500">({it.size})</span>
+                            <div className="min-w-0 flex-1 truncate">
+                              <span className="font-bold text-[#233754] dark:text-[#D5C5B2]">
+                                [{it.code}]
+                              </span>{" "}
+                              <span className="text-stone-700 dark:text-stone-200">{it.title}</span>
                             </div>
                             <div className="flex shrink-0 items-center gap-1.5">
-                              <span className="font-display font-bold text-[#181715]">
+                              <span className="font-display font-bold text-[#181715] dark:text-[#F5F2EB]">
                                 ฿{it.price.toLocaleString()}
                               </span>
                               <a
                                 href={it.igPermalink}
                                 target="_blank"
                                 rel="noopener noreferrer"
-                                className="text-pink-600 hover:underline"
+                                className="text-pink-600 hover:underline dark:text-pink-400"
                                 title="เปิดโพสต์ IG"
                               >
-                                <ExternalLink className="h-3.5 w-3.5" />
+                                <ExternalLink className="h-3 w-3" />
                               </a>
                             </div>
                           </li>
@@ -559,57 +599,57 @@ export function AdminOrdersPanel() {
                     </div>
                   </div>
 
-                  {/* Admin Order Actions */}
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                  {/* Actions */}
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={() =>
                         void handleCopyText(`lbl_${order.orderId}`, buildOrderPackingText(order))
                       }
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2 text-xs font-bold text-[#181715] transition hover:border-[#181715]"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-1.5 text-[11.5px] font-bold text-[#181715] transition hover:border-[#181715] dark:border-[#34312D] dark:bg-[#24221F] dark:text-stone-200 dark:hover:border-stone-500"
                     >
                       {copiedId === `lbl_${order.orderId}` ? (
                         <>
-                          <Check className="h-3.5 w-3.5 text-emerald-600" />
-                          <span className="text-emerald-700">ก๊อปป้ายจ่าหน้าแล้ว!</span>
+                          <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                          <span className="text-emerald-700 dark:text-emerald-300">ก๊อปแล้ว</span>
                         </>
                       ) : (
                         <>
                           <Copy className="h-3.5 w-3.5" />
-                          <span>ก๊อปป้ายจ่าหน้า (แบบร้าน)</span>
+                          <span>ก๊อปป้ายจ่าหน้า</span>
                         </>
                       )}
                     </button>
 
                     {order.status !== "cancelled" ? (
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         {order.status !== "confirmed" && (
                           <button
                             type="button"
                             disabled={isBusy}
-                            onClick={() => handleOrderAction(order.orderId, "confirm_sold")}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                            onClick={() => handleOrderAction(order, "confirm_sold")}
+                            className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-[11.5px] font-bold text-white transition hover:bg-emerald-700 disabled:opacity-50"
                           >
                             {isBusy ? (
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
                             ) : (
                               <CheckCircle2 className="h-3.5 w-3.5" />
                             )}
-                            <span>ยืนยันรับเงินแล้ว · ล็อก SOLD</span>
+                            <span>ยืนยัน SOLD</span>
                           </button>
                         )}
                         <button
                           type="button"
                           disabled={isBusy}
-                          onClick={() => handleOrderAction(order.orderId, "cancel_release")}
-                          className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-600 hover:text-white disabled:opacity-50"
+                          onClick={() => handleOrderAction(order, "cancel_release")}
+                          className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-[11.5px] font-bold text-rose-700 transition hover:bg-rose-600 hover:text-white disabled:opacity-50 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white"
                         >
                           {isBusy ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
                           ) : (
                             <XCircle className="h-3.5 w-3.5" />
                           )}
-                          <span>ยกเลิก & คืนสต็อกว่าง</span>
+                          <span>ยกเลิก & คืนสต็อก</span>
                         </button>
                       </div>
                     ) : order.slip?.igBotComments &&
@@ -618,8 +658,8 @@ export function AdminOrdersPanel() {
                       <button
                         type="button"
                         disabled={isBusy}
-                        onClick={() => handleOrderAction(order.orderId, "cancel_release")}
-                        className="inline-flex items-center gap-1.5 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-bold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50"
+                        onClick={() => handleOrderAction(order, "cancel_release")}
+                        className="inline-flex items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11.5px] font-bold text-amber-900 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200"
                       >
                         {isBusy ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -636,61 +676,65 @@ export function AdminOrdersPanel() {
           </div>
         )
       ) : filteredCustomers.length === 0 ? (
-        <div className="rounded-3xl border border-[#E6E0D5] bg-white py-14 text-center">
-          <p className="text-sm font-bold text-stone-700">ยังไม่มีข้อมูลลูกค้าที่บันทึกไว้</p>
-          <p className="mt-1 text-xs text-stone-500">
-            กดปุ่ม &quot;ดึงลูกค้าจากแชท IG&quot; ด้านบนเพื่อนำเข้าลูกค้าเก่าจากแชท หรือบันทึกอัตโนมัติเมื่อลูกค้าสั่งผ่านเว็บ
+        <div className="rounded-2xl border border-[#E6E0D5] bg-white py-12 text-center dark:border-[#2C2A26] dark:bg-[#191816]">
+          <p className="text-sm font-bold text-stone-700 dark:text-stone-200">
+            ยังไม่มีข้อมูลลูกค้า
+          </p>
+          <p className="mt-1 px-4 text-xs text-stone-500 dark:text-stone-400">
+            กด &quot;ดึงลูกค้า IG&quot; ด้านบนเพื่อนำเข้าลูกค้าจากแชท หรือบันทึกอัตโนมัติเมื่อสั่งผ่านเว็บ
           </p>
         </div>
       ) : (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
           {filteredCustomers.map((c) => {
             const addrFull = `${c.address}${c.postalCode ? ` ${c.postalCode}.` : ""}`;
             const copyAddr = `${c.name}\n${addrFull}  ${c.phone}`;
             return (
               <div
                 key={c.phone}
-                className="rounded-2xl border border-[#E6E0D5] bg-white p-4 text-xs shadow-2xs"
+                className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 text-xs shadow-2xs dark:border-[#2C2A26] dark:bg-[#191816]"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <p className="text-sm font-extrabold text-[#181715]">{c.name}</p>
+                      <p className="truncate text-sm font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                        {c.name}
+                      </p>
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                           c.source === "ig_dm"
-                            ? "bg-pink-50 text-pink-700"
-                            : "bg-emerald-50 text-emerald-700"
+                            ? "bg-pink-50 text-pink-700 dark:bg-pink-950/50 dark:text-pink-300"
+                            : "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
                         }`}
                       >
                         {c.source === "ig_dm" ? "แชท IG" : "หน้าเว็บ"}
                       </span>
                     </div>
-                    <p className="mt-0.5 font-mono text-xs font-bold text-emerald-700">
+                    <p className="mt-0.5 font-mono text-[11.5px] font-bold text-emerald-700 dark:text-emerald-400">
                       {c.phone}
                       {c.igHandle ? ` · @${c.igHandle}` : ""}
                     </p>
                   </div>
-                  <div className="shrink-0 text-right">
-                    <span className="inline-block rounded-full bg-[#FAF8F4] px-2.5 py-1 text-[11px] font-extrabold text-[#181715] ring-1 ring-[#E6E0D5]">
-                      {c.orderCount} ครั้ง · {c.itemCount ?? c.orderCount} ตัว
-                    </span>
-                  </div>
+                  <span className="shrink-0 rounded-full bg-[#FAF8F4] px-2.5 py-0.5 text-[10.5px] font-extrabold text-[#181715] ring-1 ring-[#E6E0D5] dark:bg-[#24221F] dark:text-stone-200 dark:ring-[#34312D]">
+                    {c.orderCount} ครั้ง · {c.itemCount ?? c.orderCount} ตัว
+                  </span>
                 </div>
-                <p className="mt-2 leading-relaxed text-stone-600">{addrFull}</p>
-                <div className="mt-2.5 flex items-center justify-between gap-2">
-                  <span className="text-[10.5px] text-stone-400">
-                    อัปเดตล่าสุด {formatDateTime(c.updatedAt)}
+                <p className="mt-1.5 leading-snug text-stone-600 dark:text-stone-300">
+                  {addrFull}
+                </p>
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <span className="text-[10px] text-stone-400">
+                    {formatDateTime(c.updatedAt)}
                   </span>
                   <button
                     type="button"
                     onClick={() => void handleCopyText(`cust_${c.phone}`, copyAddr)}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#FAF8F4] px-2.5 py-1 text-[11px] font-bold text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-100"
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#FAF8F4] px-2.5 py-1 text-[11px] font-bold text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-100 dark:bg-[#24221F] dark:text-stone-200 dark:ring-[#34312D] dark:hover:bg-[#2D2A26]"
                   >
                     {copiedId === `cust_${c.phone}` ? (
                       <>
-                        <Check className="h-3 w-3 text-emerald-600" />
-                        <span className="text-emerald-700">คัดลอกแล้ว</span>
+                        <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                        <span className="text-emerald-700 dark:text-emerald-300">ก๊อปแล้ว</span>
                       </>
                     ) : (
                       <>

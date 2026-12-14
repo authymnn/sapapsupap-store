@@ -18,6 +18,8 @@ interface NavbarProps {
   pendingDropsCount?: number;
   isSyncing?: boolean;
   onQuickSync?: () => void;
+  previewMode?: boolean;
+  onLogoClick?: () => void;
 }
 
 function formatRelativeThai(iso: string | null): string {
@@ -37,9 +39,11 @@ export function Navbar({
   pendingDropsCount = 0,
   isSyncing = false,
   onQuickSync,
+  previewMode = false,
+  onLogoClick,
 }: NavbarProps) {
   const pathname = usePathname();
-  const isAdmin = pathname?.startsWith("/admin");
+  const isAdmin = !previewMode && pathname?.startsWith("/admin");
   const [isDark, setIsDark] = useState(false);
 
   useEffect(() => {
@@ -57,33 +61,53 @@ export function Navbar({
     }
   };
 
+  const brandInner = (
+    <>
+      <img
+        src="/logo.jpg"
+        alt="สภาพสุภาพ สโตร์"
+        className="h-9 w-9 shrink-0 rounded-xl border border-[#D8C7B8] object-cover shadow-2xs transition-transform group-hover:scale-105 sm:h-11 sm:w-11 dark:border-[#3A3631]"
+      />
+      <div className="min-w-0">
+        <div className="flex items-center gap-1.5">
+          <span className="truncate font-display text-sm font-extrabold tracking-tight text-[#181715] sm:text-lg dark:text-[#F5F2EB]">
+            สภาพสุภาพ สโตร์
+          </span>
+          <span className="hidden rounded-full bg-[#EFE7DC] px-2 py-0.5 font-display text-[10px] font-bold tracking-wide text-[#233754] sm:inline-flex dark:bg-[#262421] dark:text-[#D5C5B2]">
+            SAPAPSUPAP.STORE
+          </span>
+        </div>
+        <p className="flex items-center gap-1 truncate text-[10px] text-stone-500 sm:text-[11px] dark:text-stone-400">
+          <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
+          <span className="truncate">
+            @{igUsername} · อัปเดต {formatRelativeThai(lastSyncAt)}
+          </span>
+        </p>
+      </div>
+    </>
+  );
+
   return (
-    <header className="sticky top-0 z-40 border-b border-[#E6E0D5] bg-[#FAF8F4]/95 backdrop-blur-md dark:border-[#2B2926] dark:bg-[#111110]/95">
+    <header
+      className={`${
+        previewMode ? "relative z-20" : "sticky top-0 z-40"
+      } border-b border-[#E6E0D5] bg-[#FAF8F4]/95 backdrop-blur-md dark:border-[#2B2926] dark:bg-[#111110]/95`}
+    >
       <div className="mx-auto flex h-[54px] max-w-7xl items-center justify-between gap-2 px-3 sm:h-16 sm:px-6 lg:px-8">
         {/* Brand */}
-        <Link href="/" className="group flex min-w-0 items-center gap-2.5">
-          <img
-            src="/logo.jpg"
-            alt="สภาพสุภาพ สโตร์"
-            className="h-9 w-9 shrink-0 rounded-xl border border-[#D8C7B8] object-cover shadow-2xs transition-transform group-hover:scale-105 sm:h-11 sm:w-11 dark:border-[#3A3631]"
-          />
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <span className="truncate font-display text-sm font-extrabold tracking-tight text-[#181715] sm:text-lg dark:text-[#F5F2EB]">
-                สภาพสุภาพ สโตร์
-              </span>
-              <span className="hidden rounded-full bg-[#EFE7DC] px-2 py-0.5 font-display text-[10px] font-bold tracking-wide text-[#233754] sm:inline-flex dark:bg-[#262421] dark:text-[#D5C5B2]">
-                SAPAPSUPAP.STORE
-              </span>
-            </div>
-            <p className="flex items-center gap-1 truncate text-[10px] text-stone-500 sm:text-[11px] dark:text-stone-400">
-              <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
-              <span className="truncate">
-                @{igUsername} · อัปเดต {formatRelativeThai(lastSyncAt)}
-              </span>
-            </p>
-          </div>
-        </Link>
+        {previewMode ? (
+          <button
+            type="button"
+            onClick={onLogoClick}
+            className="group flex min-w-0 items-center gap-2.5 text-left"
+          >
+            {brandInner}
+          </button>
+        ) : (
+          <Link href="/" className="group flex min-w-0 items-center gap-2.5">
+            {brandInner}
+          </Link>
+        )}
 
         {/* Actions */}
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">

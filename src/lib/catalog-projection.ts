@@ -15,11 +15,69 @@ export interface StorefrontBootstrapStats {
   bags: number;
   hats: number;
   available: number;
+  reserved: number;
   sold: number;
   availableLots: string[];
   availableCategories: string[];
   availableStyles: string[];
   locksVersion: string;
+}
+
+export interface StorefrontCounts {
+  loadedTotal: number;
+  displayTotal: number;
+  displaySold: number;
+  shirts: number;
+  pants: number;
+  bags: number;
+  hats: number;
+  available: number;
+  reserved: number;
+  loadedSold: number;
+  hiddenCount: number;
+}
+
+/**
+ * Single source of truth for storefront & admin stock counts so both screens
+ * always show the exact same numbers for รายการทั้งหมด / ตัวว่าง / ติดจอง / ขายแล้ว.
+ */
+export function computeStorefrontCounts(
+  products: ProductRecord[],
+  config: Pick<StoreConfig, "igTotalMediaCount" | "igScannedSoldCount">
+): StorefrontCounts {
+  const allProducts = products.filter((p) => p.isProduct);
+  const visibleCatalog = allProducts.filter((p) => !p.hiddenByAdmin);
+  const hiddenCount = allProducts.length - visibleCatalog.length;
+
+  const shirts = visibleCatalog.filter((p) => p.group === "shirt").length;
+  const pants = visibleCatalog.filter((p) => p.group === "pants").length;
+  const bags = visibleCatalog.filter((p) => p.group === "bag").length;
+  const hats = visibleCatalog.filter((p) => p.group === "hat").length;
+  const available = visibleCatalog.filter((p) => p.status === "available").length;
+  const reserved = visibleCatalog.filter((p) => p.status === "reserved").length;
+  const loadedSold = visibleCatalog.filter((p) => p.status === "sold").length;
+
+  const scannedSold = loadedSold + (config.igScannedSoldCount ?? 0);
+  const allTimeMedia = config.igTotalMediaCount ?? 0;
+  const displaySold =
+    allTimeMedia > available + reserved + scannedSold
+      ? Math.max(scannedSold, allTimeMedia - available - reserved)
+      : scannedSold;
+  const displayTotal = displaySold + available + reserved;
+
+  return {
+    loadedTotal: visibleCatalog.length,
+    displayTotal,
+    displaySold,
+    shirts,
+    pants,
+    bags,
+    hats,
+    available,
+    reserved,
+    loadedSold,
+    hiddenCount,
+  };
 }
 
 /**
@@ -82,21 +140,7 @@ export function buildStorefrontBootstrap(
     .filter((p) => p.isProduct && !p.hiddenByAdmin)
     .sort((a, b) => new Date(b.postedAt).getTime() - new Date(a.postedAt).getTime());
 
-  const shirts = visibleCatalog.filter((p) => p.group === "shirt").length;
-  const pants = visibleCatalog.filter((p) => p.group === "pants").length;
-  const bags = visibleCatalog.filter((p) => p.group === "bag").length;
-  const hats = visibleCatalog.filter((p) => p.group === "hat").length;
-  const available = visibleCatalog.filter((p) => p.status === "available").length;
-  const reserved = visibleCatalog.filter((p) => p.status === "reserved").length;
-  const loadedSold = visibleCatalog.filter((p) => p.status === "sold").length;
-
-  const scannedSold = loadedSold + (db.config.igScannedSoldCount ?? 0);
-  const allTimeMedia = db.config.igTotalMediaCount ?? 0;
-  const displaySold =
-    allTimeMedia > available + reserved + scannedSold
-      ? Math.max(scannedSold, allTimeMedia - available - reserved)
-      : scannedSold;
-  const displayTotal = displaySold + available + reserved;
+  const counts = computeStorefrontCounts(db.products, db.config);
 
   const availableLots = Array.from(
     new Set(
@@ -134,15 +178,16 @@ export function buildStorefrontBootstrap(
     initialProducts,
     initialConfig: db.config,
     initialStats: {
-      total: visibleCatalog.length,
-      displayTotal,
-      displaySold,
-      shirts,
-      pants,
-      bags,
-      hats,
-      available,
-      sold: loadedSold,
+      total: counts.loadedTotal,
+      displayTotal: counts.displayTotal,
+      displaySold: counts.displaySold,
+      shirts: counts.shirts,
+      pants: counts.pants,
+      bags: counts.bags,
+      hats: counts.hats,
+      available: counts.available,
+      reserved: counts.reserved,
+      sold: counts.loadedSold,
       availableLots,
       availableCategories,
       availableStyles: Array.from(styleSet),

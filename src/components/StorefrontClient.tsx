@@ -30,7 +30,10 @@ import {
   SHIRT_CATEGORIES,
   STATUS_LABELS,
 } from "@/lib/constants";
-import type { StorefrontBootstrapStats } from "@/lib/catalog-projection";
+import {
+  computeStorefrontCounts,
+  type StorefrontBootstrapStats,
+} from "@/lib/catalog-projection";
 import { getThumbUrl } from "@/lib/image-url";
 import { prefetchIgMedia } from "@/lib/media-cache";
 import type { ProductGroup, ProductRecord, StockStatus, StoreConfig } from "@/lib/types";
@@ -45,12 +48,14 @@ interface StorefrontClientProps {
   initialProducts: ProductRecord[];
   initialConfig: StoreConfig;
   initialStats?: StorefrontBootstrapStats;
+  previewMode?: boolean;
 }
 
 export function StorefrontClient({
   initialProducts,
   initialConfig,
   initialStats,
+  previewMode = false,
 }: StorefrontClientProps) {
   const [products, setProducts] = useState<ProductRecord[]>(initialProducts);
   const [config, setConfig] = useState<StoreConfig>(initialConfig);
@@ -63,10 +68,18 @@ export function StorefrontClient({
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(PAGE_STEP);
   const [fullCatalogLoaded, setFullCatalogLoaded] = useState(
-    !initialStats || initialStats.total <= initialProducts.length
+    previewMode || !initialStats || initialStats.total <= initialProducts.length
   );
   const [loadingFullCatalog, setLoadingFullCatalog] = useState(false);
   const catalogFetchStartedRef = useRef(false);
+
+  // When embedded in Admin Preview Mode, stay live-synced with admin state edits
+  useEffect(() => {
+    if (previewMode) {
+      setProducts(initialProducts);
+      setConfig(initialConfig);
+    }
+  }, [previewMode, initialProducts, initialConfig]);
 
   // Filter states (Clean S/M/L/XL/XXL/Freesize + Bag sizes powered by AI measurement mapping!)
   const [groupFilter, setGroupFilter] = useState<"all" | ProductGroup>("all");
@@ -356,36 +369,20 @@ export function StorefrontClient({
     if (!fullCatalogLoaded && initialStats) {
       return initialStats;
     }
-    const shirts = visibleCatalog.filter((p) => p.group === "shirt").length;
-    const pants = visibleCatalog.filter((p) => p.group === "pants").length;
-    const bags = visibleCatalog.filter((p) => p.group === "bag").length;
-    const hats = visibleCatalog.filter((p) => p.group === "hat").length;
-    const available = visibleCatalog.filter((p) => p.status === "available").length;
-    const reserved = visibleCatalog.filter((p) => p.status === "reserved").length;
-    const loadedSold = visibleCatalog.filter((p) => p.status === "sold").length;
-
-    // Reflect @sapapsupap.store's real all-time sold history from Meta IG media_count
-    // while keeping "ตัวว่าง" 100% exact to real available inventory
-    const scannedSold = loadedSold + (config.igScannedSoldCount ?? 0);
-    const allTimeMedia = config.igTotalMediaCount ?? 0;
-    const displaySold =
-      allTimeMedia > available + reserved + scannedSold
-        ? Math.max(scannedSold, allTimeMedia - available - reserved)
-        : scannedSold;
-    const displayTotal = displaySold + available + reserved;
-
+    const counts = computeStorefrontCounts(products, config);
     return {
-      total: visibleCatalog.length,
-      displayTotal,
-      displaySold,
-      shirts,
-      pants,
-      bags,
-      hats,
-      available,
-      sold: loadedSold,
+      total: counts.loadedTotal,
+      displayTotal: counts.displayTotal,
+      displaySold: counts.displaySold,
+      shirts: counts.shirts,
+      pants: counts.pants,
+      bags: counts.bags,
+      hats: counts.hats,
+      available: counts.available,
+      reserved: counts.reserved,
+      sold: counts.loadedSold,
     };
-  }, [visibleCatalog, config.igTotalMediaCount, config.igScannedSoldCount, fullCatalogLoaded, initialStats]);
+  }, [products, config, fullCatalogLoaded, initialStats]);
 
   const activeAdvancedFilterCount = [
     lotFilter !== "all",
@@ -446,7 +443,12 @@ export function StorefrontClient({
 
   return (
     <div className="min-h-screen bg-[#FAF8F4] text-[#181715] dark:bg-[#111110] dark:text-[#F3EFE8]">
-      <Navbar igUsername={config.igUsername} lastSyncAt={config.lastSyncAt} />
+      <Navbar
+        igUsername={config.igUsername}
+        lastSyncAt={config.lastSyncAt}
+        previewMode={previewMode}
+        onLogoClick={resetFilters}
+      />
 
       {toast && (
         <div
@@ -541,7 +543,11 @@ export function StorefrontClient({
       </section>
 
       {/* ==================== MOBILE / TABLET STICKY TOP FILTER DOCK ==================== */}
-      <div className="sticky top-[54px] z-30 border-b border-[#E6E0D5] bg-[#FAF8F4]/96 shadow-2xs backdrop-blur-md sm:top-16 lg:hidden dark:border-[#2B2926] dark:bg-[#111110]/96">
+      <div
+        className={`sticky ${
+          previewMode ? "top-12" : "top-[54px] sm:top-16"
+        } z-30 border-b border-[#E6E0D5] bg-[#FAF8F4]/96 shadow-2xs backdrop-blur-md lg:hidden dark:border-[#2B2926] dark:bg-[#111110]/96`}
+      >
         {/* Sticky Row 1: Filter Drawer + Available + Group Tabs */}
         <div className="flex items-center gap-1.5 overflow-x-auto px-3 py-2 no-scrollbar">
           <button

@@ -1,11 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import Link from "next/link";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
-  BookOpen,
   Check,
   CheckCircle2,
   Eye,
@@ -15,7 +13,9 @@ import {
   KeyRound,
   Lock,
   LogOut,
+  Menu,
   MessageSquare,
+  Moon,
   PackageCheck,
   Pencil,
   Plus,
@@ -27,13 +27,16 @@ import {
   ShieldCheck,
   Shirt,
   ShoppingBag,
+  Smartphone,
   Sparkles,
+  Sun,
   Trash2,
   Unlock,
   Wand2,
   X,
 } from "lucide-react";
 import type { AdminAuthMeta } from "@/lib/admin-auth";
+import { computeStorefrontCounts } from "@/lib/catalog-projection";
 import {
   ALL_CATEGORIES,
   ALL_SIZE_FILTER_OPTIONS,
@@ -56,7 +59,7 @@ import type {
 } from "@/lib/types";
 import { AdminOrdersPanel } from "./AdminOrdersPanel";
 import { AdminQrTestPanel } from "./AdminQrTestPanel";
-import { Navbar } from "./Navbar";
+import { AdminStorePreview } from "./AdminStorePreview";
 
 interface RuntimeStatus {
   hasGemini: boolean;
@@ -75,20 +78,20 @@ interface AdminClientProps {
 }
 
 const SAMPLE_IMAGES = [
-  { label: "L238.46 กระเป๋าหูรูดลายทาง (รูปจริง)", url: "/products/real/L238-46.jpg" },
-  { label: "L238.45 กระเป๋าย่ามชมพู-แดง (รูปจริง)", url: "/products/real/L238-45.jpg" },
-  { label: "L238.44 กระเป๋าโท้ทหนังดำ (รูปจริง)", url: "/products/real/L238-44.jpg" },
-  { label: "L238.43 กระเป๋าสะพายดำ (รูปจริง)", url: "/products/real/L238-43.jpg" },
-  { label: "L238.39 กางเกงทรงกระบอกเบจ (รูปจริง)", url: "/products/real/L238-39.jpg" },
-  { label: "L238.36 กางเกงขาบานพลีทน้ำตาล (รูปจริง)", url: "/products/real/L238-36.jpg" },
-  { label: "L238.35 กางเกงลายสก๊อต (รูปจริง)", url: "/products/real/L238-35.jpg" },
+  { label: "L238.46 กระเป๋าหูรูดลายทาง", url: "/products/real/L238-46.jpg" },
+  { label: "L238.45 กระเป๋าย่ามชมพู-แดง", url: "/products/real/L238-45.jpg" },
+  { label: "L238.44 กระเป๋าโท้ทหนังดำ", url: "/products/real/L238-44.jpg" },
+  { label: "L238.43 กระเป๋าสะพายดำ", url: "/products/real/L238-43.jpg" },
+  { label: "L238.39 กางเกงทรงกระบอกเบจ", url: "/products/real/L238-39.jpg" },
+  { label: "L238.36 กางเกงขาบานพลีทน้ำตาล", url: "/products/real/L238-36.jpg" },
+  { label: "L238.35 กางเกงลายสก๊อต", url: "/products/real/L238-35.jpg" },
   { label: "ตัวอย่างเสื้อเชิ้ตฟ้า", url: "/products/oxford-blue-shirt.jpg" },
   { label: "ตัวอย่างแจ็คเก็ตน้ำตาล", url: "/products/brown-work-jacket.jpg" },
 ];
 
 const CAPTION_PRESETS = [
   {
-    label: "ตัวอย่างเสื้อ (ฟอร์แมตร้านจริง)",
+    label: "ตัวอย่างเสื้อ",
     imageUrl: "/products/oxford-blue-shirt.jpg",
     ownerComment: "",
     caption: `L239.01 Oxford เสื้อเชิ้ตแขนยาวสีฟ้าอ่อน ผ้านุ่มทรงสวย
@@ -98,7 +101,7 @@ const CAPTION_PRESETS = [
 🌐 ค่าส่งเหมา 40฿`,
   },
   {
-    label: "ตัวอย่างกระเป๋า (ฟอร์แมตร้านจริง)",
+    label: "ตัวอย่างกระเป๋า",
     imageUrl: "/products/real/L238-44.jpg",
     ownerComment: "",
     caption: `L238.44 DEODORANT NAME กระเป๋าทรงโท้ทสะพายไหล่ สีดำ
@@ -108,7 +111,7 @@ const CAPTION_PRESETS = [
 ▪️ราคา: 250฿`,
   },
   {
-    label: "ตัวอย่างขายแล้ว (▪️ราคา❌SOLD❌)",
+    label: "ตัวอย่างขายแล้ว",
     imageUrl: "/products/real/L238-40.jpg",
     ownerComment: "",
     caption: `L238.40 hama กระเป๋าสะพานทรงสวย สายปรับได้ สีเขียว
@@ -117,7 +120,7 @@ const CAPTION_PRESETS = [
 ▪️ราคา❌SOLD❌`,
   },
   {
-    label: "โพสต์แจ้งจัดส่งจริง (AI คัดออก)",
+    label: "โพสต์แจ้งจัดส่ง",
     imageUrl: "/logo.jpg",
     ownerComment: "",
     caption: `จัดส่งให้แล้วครับ📮
@@ -127,32 +130,62 @@ const CAPTION_PRESETS = [
 ];
 
 type AdminTab =
-  | "catalog"
   | "web-orders"
-  | "ai-tester"
+  | "catalog"
   | "filtered-logs"
+  | "ai-tester"
+  | "qr-test"
   | "ig-api-guide"
-  | "security"
-  | "qr-test";
+  | "security";
+
+const TAB_TITLES: Record<AdminTab, { title: string; short: string }> = {
+  "web-orders": { title: "ออเดอร์ & ลูกค้า", short: "ออเดอร์" },
+  catalog: { title: "จัดการสินค้า", short: "สินค้า" },
+  "filtered-logs": { title: "โพสต์ประกาศ & ประวัติซิงก์", short: "โพสต์ซ่อน" },
+  "ai-tester": { title: "ทดสอบแคปชัน IG", short: "ทดสอบแคปชัน" },
+  "qr-test": { title: "เทสโอน QR ถุงเงิน", short: "เทส QR" },
+  "ig-api-guide": { title: "เชื่อมต่อ IG API", short: "เชื่อมต่อ IG" },
+  security: { title: "รหัสผ่าน & แชท IG", short: "ตั้งค่า" },
+};
 
 const ADMIN_PAGE_STEP = 24;
+
+function formatRelativeThai(iso: string | null): string {
+  if (!iso) return "เพิ่งอัปเดต";
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (diffSec < 60) return "เมื่อสักครู่";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} นาทีที่แล้ว`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr} ชม. ที่แล้ว`;
+  return new Date(iso).toLocaleDateString("th-TH", { day: "numeric", month: "short" });
+}
 
 export function AdminClient({
   initialProducts,
   initialConfig,
   initialSyncLogs,
-  initialPendingDrops,
   initialRuntime,
   initialAuthMeta,
 }: AdminClientProps) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<AdminTab>("catalog");
+  const [activeTab, setActiveTab] = useState<AdminTab>("web-orders");
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [previewMode, setPreviewMode] = useState(false);
+  const [qrPanelMounted, setQrPanelMounted] = useState(false);
+  const [isDark, setIsDark] = useState(false);
+
   const [products, setProducts] = useState<ProductRecord[]>(initialProducts);
   const [config, setConfig] = useState<StoreConfig>(initialConfig);
   const [syncLogs, setSyncLogs] = useState<SyncLogEntry[]>(initialSyncLogs);
-  const [pendingDrops, setPendingDrops] = useState<RawIgPost[]>(initialPendingDrops);
   const [runtime, setRuntime] = useState<RuntimeStatus>(initialRuntime);
   const [authMeta, setAuthMeta] = useState<AdminAuthMeta>(initialAuthMeta);
+
+  const [ordersSummary, setOrdersSummary] = useState({
+    totalOrders: 0,
+    pendingOrders: 0,
+    totalCustomers: 0,
+  });
 
   const [isSyncing, setIsSyncing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -188,23 +221,107 @@ export function AdminClient({
     text: string;
   } | null>(null);
 
-  // AI Tester state
+  // Caption Tester state
   const [testCaption, setTestCaption] = useState(CAPTION_PRESETS[0].caption);
   const [testOwnerComment, setTestOwnerComment] = useState("");
   const [testImageUrl, setTestImageUrl] = useState(CAPTION_PRESETS[0].imageUrl);
   const [aiPreview, setAiPreview] = useState<AiClassificationResult | null>(null);
   const [isTestingAi, setIsTestingAi] = useState(false);
 
-  // Free Third-Party Feed Connector state (Behold.so & Apify)
+  // Third-Party Feed Connector state (Behold.so & Apify)
   const [beholdUrl, setBeholdUrl] = useState(initialConfig.beholdFeedUrl || "");
   const [apifyToken, setApifyToken] = useState("");
   const [apifyLimit, setApifyLimit] = useState<number>(60);
   const [replaceOnImport, setReplaceOnImport] = useState<boolean>(false);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(null), 3500);
+  // Sync theme state on mount
+  useEffect(() => {
+    setIsDark(document.documentElement.classList.contains("dark"));
+  }, []);
+
+  // Lock background scroll & allow ESC to close mobile slide drawer
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDrawerOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [drawerOpen]);
+
+  const toggleTheme = () => {
+    const next = !isDark;
+    setIsDark(next);
+    document.documentElement.classList.toggle("dark", next);
+    try {
+      localStorage.setItem("sapap_theme", next ? "dark" : "light");
+    } catch {
+      // ignore storage errors
+    }
   };
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    setTimeout(() => setToast(null), 3200);
+  }, []);
+
+  const navigateTab = useCallback((tab: AdminTab) => {
+    setActiveTab(tab);
+    setPreviewMode(false);
+    setDrawerOpen(false);
+    if (tab === "qr-test") setQrPanelMounted(true);
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
+  }, []);
+
+  const openStorePreview = useCallback(() => {
+    setDrawerOpen(false);
+    setPreviewMode(true);
+    if (typeof window !== "undefined") {
+      window.scrollTo({ top: 0, behavior: "instant" });
+    }
+  }, []);
+
+  // Keep local products immediately in sync when admin confirms SOLD or cancels in Orders panel
+  const handleOrderMutated = useCallback(
+    (orderId: string, action: "confirm_sold" | "cancel_release", itemIds: string[]) => {
+      const idSet = new Set(itemIds);
+      setProducts((prev) =>
+        prev.map((p) => {
+          if (!idSet.has(p.id)) return p;
+          if (action === "confirm_sold") {
+            return {
+              ...p,
+              status: "sold",
+              statusSource: "admin_override",
+              statusEvidence: `🤖 ❌SOLD❌ (#${orderId})`,
+              lockStatusFromIgSync: true,
+            };
+          }
+          return {
+            ...p,
+            status: "available",
+            statusSource: "ig_caption",
+            statusEvidence: undefined,
+            lockStatusFromIgSync: false,
+          };
+        })
+      );
+    },
+    []
+  );
+
+  // EXACT same storefront counts as customer page (/)
+  const counts = useMemo(
+    () => computeStorefrontCounts(products, config),
+    [products, config]
+  );
 
   const productItems = useMemo(() => products.filter((p) => p.isProduct), [products]);
   const filteredOutItems = useMemo(() => products.filter((p) => !p.isProduct), [products]);
@@ -294,6 +411,12 @@ export function AdminClient({
     setAdminVisibleCount(ADMIN_PAGE_STEP);
   };
 
+  const jumpToStatusFilter = (status: "all" | StockStatus) => {
+    setAdminStatus(status);
+    setAdminVisibleCount(ADMIN_PAGE_STEP);
+    navigateTab("catalog");
+  };
+
   const handleSetupIcebreaker = async () => {
     setSettingIcebreaker(true);
     setIcebreakerResult(null);
@@ -309,7 +432,7 @@ export function AdminClient({
       }
       setIcebreakerResult({
         type: "success",
-        text: data.message || "ตั้งค่าปุ่ม Icebreaker บนแชท IG เรียบร้อยแล้ว!",
+        text: data.message || "ตั้งค่าปุ่ม Icebreaker บนแชท IG เรียบร้อยแล้ว",
       });
       showToast("ตั้งค่าปุ่ม Icebreaker บนแชท IG สำเร็จ");
     } catch {
@@ -373,11 +496,11 @@ export function AdminClient({
       });
       setPasswordFeedback({
         type: "success",
-        text: "เปลี่ยนรหัสผ่านแอดมินเรียบร้อยแล้ว! (อุปกรณ์อื่นจะต้องล็อกอินใหม่ด้วยรหัสนี้)",
+        text: "เปลี่ยนรหัสผ่านเรียบร้อยแล้ว (อุปกรณ์อื่นจะต้องล็อกอินใหม่)",
       });
-      showToast("บันทึกรหัสผ่านแอดมินใหม่สำเร็จ");
+      showToast("บันทึกรหัสผ่านใหม่สำเร็จ");
     } catch {
-      setPasswordFeedback({ type: "error", text: "เชื่อมต่อไม่สำเร็จ กรุณาลองใหม่อีกครั้ง" });
+      setPasswordFeedback({ type: "error", text: "เชื่อมต่อไม่สำเร็จ กรุณาลองใหม่" });
     } finally {
       setSavingPassword(false);
     }
@@ -401,15 +524,14 @@ export function AdminClient({
       });
       const data = await res.json();
       if (!res.ok) {
-        showToast(`เกิดข้อผิดพลาด: ${data.error || "ซิงก์ไม่สำเร็จ"}`);
+        showToast(`ซิงก์ไม่สำเร็จ: ${data.error || "ลองใหม่อีกครั้ง"}`);
         return;
       }
       setProducts(data.products);
       setConfig(data.config);
       setSyncLogs(data.syncLogs);
-      setPendingDrops(data.pendingIgDrops);
       setRuntime(data.runtime);
-      showToast(data.log?.summary || "ซิงก์ข้อมูลสำเร็จ");
+      showToast(data.log?.summary || "ซิงก์ข้อมูล IG สำเร็จ");
     } finally {
       setIsSyncing(false);
     }
@@ -434,8 +556,7 @@ export function AdminClient({
       setProducts(data.products);
       setConfig(data.config);
       setSyncLogs(data.syncLogs);
-      setPendingDrops(data.pendingIgDrops);
-      showToast(data.log?.summary || "จำลองอัปเดต IG และซิงก์สำเร็จ");
+      showToast(data.log?.summary || "อัปเดตสำเร็จ");
     } finally {
       setBusyId(null);
     }
@@ -453,7 +574,7 @@ export function AdminClient({
       if (res.ok && data.product) {
         setProducts((prev) => prev.map((p) => (p.id === id ? data.product : p)));
         if (editingProduct?.id === id) setEditingProduct(null);
-        showToast(`บันทึกการแก้ไข [${data.product.code}] เรียบร้อย`);
+        showToast(`บันทึก [${data.product.code}] เรียบร้อย`);
       }
     } finally {
       setBusyId(null);
@@ -484,24 +605,7 @@ export function AdminClient({
     const data = await res.json();
     if (res.ok && data.config) {
       setConfig(data.config);
-      showToast("บันทึกการตั้งค่าการซิงก์แล้ว");
-    }
-  };
-
-  const handleResetDemo = async () => {
-    setIsSyncing(true);
-    try {
-      const res = await fetch("/api/store", { method: "DELETE" });
-      const data = await res.json();
-      if (res.ok) {
-        setProducts(data.products);
-        setConfig(data.config);
-        setSyncLogs(data.syncLogs);
-        setPendingDrops(data.pendingIgDrops);
-        showToast("รีเซ็ตข้อมูลเดโมกลับเป็นค่าเริ่มต้นแล้ว");
-      }
-    } finally {
-      setIsSyncing(false);
+      showToast("บันทึกการตั้งค่าแล้ว");
     }
   };
 
@@ -529,8 +633,8 @@ export function AdminClient({
         setProducts((prev) => [data.product, ...prev]);
         showToast(
           data.classification.isProduct
-            ? `เพิ่ม [${data.product.code}] ${data.product.title} ขึ้นหน้าร้านแล้ว!`
-            : `AI คัดกรองโพสต์นี้ออก (ไม่ใช่สินค้า) และเก็บไว้ในแท็บโพสต์ที่คัดออก`
+            ? `เพิ่ม [${data.product.code}] ขึ้นหน้าร้านแล้ว`
+            : "โพสต์นี้ไม่ใช่สินค้า ระบบเก็บไว้ในรายการโพสต์ประกาศแล้ว"
         );
       }
     } finally {
@@ -538,1393 +642,1457 @@ export function AdminClient({
     }
   };
 
-  return (
-    <div className="min-h-screen bg-[#FAF8F4] text-[#181715] dark:bg-[#111110] dark:text-[#F3EFE8]">
-      <Navbar
-        igUsername={config.igUsername}
-        lastSyncAt={config.lastSyncAt}
-        pendingDropsCount={pendingDrops.length}
+  // ==================== IN-APP STOREFRONT PREVIEW MODE ====================
+  if (previewMode) {
+    return (
+      <AdminStorePreview
+        products={products}
+        config={config}
+        onExit={() => setPreviewMode(false)}
+        onRefreshData={() => void handleSync(false)}
         isSyncing={isSyncing}
-        onQuickSync={() => handleSync(false)}
       />
+    );
+  }
 
-      {toast && (
-        <div className="fixed right-4 bottom-5 z-50 flex max-w-md items-center gap-2.5 rounded-2xl bg-[#181715] px-4 py-3 text-xs font-medium text-white shadow-xl sm:text-sm">
-          <Check className="h-4 w-4 shrink-0 text-emerald-400" />
-          <span>{toast}</span>
-        </div>
-      )}
+  // ==================== SIDEBAR NAVIGATION ITEMS ====================
+  const mainNavItems: Array<{
+    id: AdminTab;
+    label: string;
+    icon: typeof PackageCheck;
+    badge?: number;
+    badgeTone?: "amber" | "neutral";
+  }> = [
+    {
+      id: "web-orders",
+      label: "ออเดอร์ & ลูกค้า",
+      icon: PackageCheck,
+      badge: ordersSummary.pendingOrders > 0 ? ordersSummary.pendingOrders : ordersSummary.totalOrders || undefined,
+      badgeTone: ordersSummary.pendingOrders > 0 ? "amber" : "neutral",
+    },
+    {
+      id: "catalog",
+      label: "จัดการสินค้า",
+      icon: ShoppingBag,
+      badge: counts.loadedTotal,
+      badgeTone: "neutral",
+    },
+  ];
 
-      <main className="mx-auto max-w-7xl px-4 pt-6 pb-20 sm:px-6 lg:px-8">
-        {/* Header Bar */}
-        <div className="flex flex-col justify-between gap-4 rounded-3xl border border-[#E6E0D5] bg-white p-5 shadow-2xs lg:flex-row lg:items-center">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-xl font-extrabold text-[#181715] sm:text-2xl">
-                หลังบ้านแอดมิน & ระบบซิงก์ IG อัตโนมัติ
-              </h1>
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                  runtime.hasLiveIg
-                    ? "bg-emerald-100 text-emerald-800"
-                    : "bg-amber-100 text-amber-900"
-                }`}
-              >
-                {runtime.igMode}
+  const toolNavItems: Array<{
+    id: AdminTab;
+    label: string;
+    icon: typeof Filter;
+    badge?: number;
+  }> = [
+    {
+      id: "filtered-logs",
+      label: "โพสต์ประกาศ & ประวัติซิงก์",
+      icon: Filter,
+      badge: filteredOutItems.length > 0 ? filteredOutItems.length : undefined,
+    },
+    { id: "ai-tester", label: "ทดสอบแคปชัน IG", icon: Wand2 },
+    { id: "qr-test", label: "เทสโอน QR ถุงเงิน", icon: QrCode },
+    { id: "ig-api-guide", label: "เชื่อมต่อ IG API", icon: Instagram },
+    { id: "security", label: "รหัสผ่าน & แชท IG", icon: KeyRound },
+  ];
+
+  const sidebarContent = (
+    <div className="flex h-full flex-col bg-white text-[#181715] dark:bg-[#161513] dark:text-[#F3EFE8]">
+      {/* Brand Header */}
+      <div className="flex items-center justify-between border-b border-[#ECE6DC] px-4 py-3.5 dark:border-[#282623]">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <img
+            src="/logo.jpg"
+            alt="สภาพสุภาพ สโตร์"
+            className="h-9 w-9 shrink-0 rounded-xl border border-[#D8C7B8] object-cover dark:border-[#3A3631]"
+          />
+          <div className="min-w-0">
+            <p className="truncate font-display text-sm font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+              สภาพสุภาพ สโตร์
+            </p>
+            <p className="flex items-center gap-1 text-[10.5px] text-stone-500 dark:text-stone-400">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              <span className="truncate">
+                {runtime.hasLiveIg ? "IG Live" : "โหมดทดสอบ"} · {formatRelativeThai(config.lastSyncAt)}
               </span>
-              <span
-                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                  runtime.hasGemini
-                    ? "bg-indigo-100 text-indigo-800"
-                    : "bg-stone-100 text-stone-700"
-                }`}
-              >
-                AI: {runtime.aiModel}
-              </span>
-            </div>
-            <p className="mt-1 text-xs text-stone-500 sm:text-sm">
-              จัดการข้อมูลเสื้อและกระเป๋าที่ AI คัดกรอง · จำลองการแก้สถานะ SOLD บน IG · ทดสอบวางแคปชันจริง
             </p>
           </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => setDrawerOpen(false)}
+          aria-label="ปิดเมนู"
+          className="rounded-lg p-1.5 text-stone-500 hover:bg-stone-100 lg:hidden dark:text-stone-400 dark:hover:bg-[#24221F]"
+        >
+          <X className="h-4 w-4" />
+        </button>
+      </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {pendingDrops.length > 0 && (
+      {/* Nav Groups */}
+      <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+        <div>
+          <p className="mb-1.5 px-2.5 text-[10.5px] font-bold tracking-wider text-stone-400 uppercase dark:text-stone-500">
+            จัดการร้าน
+          </p>
+          <div className="space-y-1">
+            {mainNavItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigateTab(item.id)}
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-bold transition ${
+                    isActive
+                      ? "bg-[#181715] text-white shadow-2xs dark:bg-[#F3EFE8] dark:text-[#111110]"
+                      : "text-stone-700 hover:bg-[#F5F1E9] dark:text-stone-300 dark:hover:bg-[#22201D]"
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {item.badge !== undefined && (
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                        item.badgeTone === "amber"
+                          ? "bg-amber-500 text-white"
+                          : isActive
+                          ? "bg-white/20 text-white dark:bg-black/15 dark:text-[#111110]"
+                          : "bg-stone-100 text-stone-600 dark:bg-[#262421] dark:text-stone-300"
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+
+            {/* In-App Storefront Preview Action */}
+            <button
+              type="button"
+              onClick={openStorePreview}
+              className="flex w-full items-center justify-between gap-2 rounded-xl border border-emerald-200/80 bg-emerald-50/70 px-3 py-2.5 text-left text-xs font-bold text-emerald-900 transition hover:bg-emerald-100 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/70"
+            >
+              <span className="flex items-center gap-2.5">
+                <Smartphone className="h-4 w-4 shrink-0" />
+                <span>จำลองหน้าร้าน</span>
+              </span>
+              <span className="rounded-full bg-emerald-600 px-1.5 py-0.5 text-[9.5px] font-extrabold text-white">
+                พรีวิว
+              </span>
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <p className="mb-1.5 px-2.5 text-[10.5px] font-bold tracking-wider text-stone-400 uppercase dark:text-stone-500">
+            เครื่องมือ & ตั้งค่า
+          </p>
+          <div className="space-y-1">
+            {toolNavItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigateTab(item.id)}
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-bold transition ${
+                    isActive
+                      ? "bg-[#181715] text-white shadow-2xs dark:bg-[#F3EFE8] dark:text-[#111110]"
+                      : "text-stone-700 hover:bg-[#F5F1E9] dark:text-stone-300 dark:hover:bg-[#22201D]"
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-2.5">
+                    <Icon className="h-4 w-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </span>
+                  {item.badge !== undefined && (
+                    <span
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                        isActive
+                          ? "bg-white/20 text-white dark:bg-black/15 dark:text-[#111110]"
+                          : "bg-stone-100 text-stone-600 dark:bg-[#262421] dark:text-stone-300"
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </nav>
+
+      {/* Sidebar Footer Actions */}
+      <div className="space-y-2 border-t border-[#ECE6DC] p-3 dark:border-[#282623]">
+        <button
+          type="button"
+          onClick={() => {
+            setDrawerOpen(false);
+            void handleSync(false);
+          }}
+          disabled={isSyncing}
+          className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#181715] px-3 py-2 text-xs font-bold text-white transition hover:bg-stone-800 disabled:opacity-50 dark:bg-[#F3EFE8] dark:text-[#111110] dark:hover:bg-white"
+        >
+          <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`} />
+          <span>{isSyncing ? "กำลังซิงก์ IG..." : "ซิงก์ IG ตอนนี้"}</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleLogout}
+          disabled={loggingOut}
+          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-600 hover:text-white disabled:opacity-50 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white"
+        >
+          <LogOut className="h-3.5 w-3.5" />
+          <span>{loggingOut ? "กำลังออก..." : "ออกจากระบบ"}</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="flex min-h-screen overflow-x-hidden bg-[#FAF8F4] text-[#181715] dark:bg-[#111110] dark:text-[#F3EFE8]">
+      {/* Desktop Fixed Left Sidebar */}
+      <aside className="hidden w-64 shrink-0 border-r border-[#E6E0D5] lg:sticky lg:top-0 lg:block lg:h-screen dark:border-[#282623]">
+        {sidebarContent}
+      </aside>
+
+      {/* Mobile Slide-Out Sidebar Drawer */}
+      <div
+        className={`fixed inset-0 z-50 lg:hidden ${
+          drawerOpen ? "pointer-events-auto" : "pointer-events-none"
+        }`}
+        aria-hidden={!drawerOpen}
+      >
+        <div
+          onClick={() => setDrawerOpen(false)}
+          className={`absolute inset-0 bg-black/50 backdrop-blur-[2px] transition-opacity duration-200 ${
+            drawerOpen ? "opacity-100" : "opacity-0"
+          }`}
+        />
+        <aside
+          className={`absolute inset-y-0 left-0 w-[276px] max-w-[84vw] shadow-2xl transition-transform duration-200 ease-out ${
+            drawerOpen ? "translate-x-0" : "-translate-x-full"
+          }`}
+        >
+          {sidebarContent}
+        </aside>
+      </div>
+
+      {/* Main Column */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Compact Sticky Top Bar */}
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-[#E6E0D5] bg-[#FAF8F4]/95 px-3 backdrop-blur-md sm:px-5 dark:border-[#282623] dark:bg-[#111110]/95">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              aria-label="เปิดเมนูหลังบ้าน"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#DFD8CC] bg-white text-[#181715] transition hover:border-[#181715] lg:hidden dark:border-[#302D29] dark:bg-[#191816] dark:text-stone-100"
+            >
+              <Menu className="h-4.5 w-4.5" />
+            </button>
+            <img
+              src="/logo.jpg"
+              alt="สภาพสุภาพ สโตร์"
+              className="h-8 w-8 shrink-0 rounded-lg border border-[#D8C7B8] object-cover lg:hidden dark:border-[#3A3631]"
+            />
+            <div className="min-w-0">
+              <h1 className="truncate text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+                {TAB_TITLES[activeTab].title}
+              </h1>
+              <p className="hidden text-[11px] text-stone-500 sm:block dark:text-stone-400">
+                @{config.igUsername} · อัปเดต {formatRelativeThai(config.lastSyncAt)}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={openStorePreview}
+              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-950/80"
+            >
+              <Eye className="h-3.5 w-3.5" />
+              <span>ดูหน้าร้าน</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleSync(false)}
+              disabled={isSyncing}
+              title="ซิงก์ข้อมูลล่าสุดจาก IG"
+              aria-label="ซิงก์ IG"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#DFD8CC] bg-white text-[#181715] transition hover:border-[#181715] disabled:opacity-50 dark:border-[#302D29] dark:bg-[#191816] dark:text-stone-200"
+            >
+              <RefreshCw className={`h-4 w-4 ${isSyncing ? "animate-spin" : ""}`} />
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={isDark ? "โหมดสว่าง" : "โหมดมืด"}
+              title={isDark ? "โหมดสว่าง" : "โหมดมืด"}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-[#DFD8CC] bg-white text-[#181715] transition hover:border-[#181715] dark:border-[#302D29] dark:bg-[#191816] dark:text-amber-300"
+            >
+              {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            </button>
+          </div>
+        </header>
+
+        {/* Toast */}
+        {toast && (
+          <div className="fixed right-3 bottom-20 left-3 z-50 mx-auto flex max-w-md items-center gap-2 rounded-2xl bg-[#181715] px-4 py-2.5 text-xs font-semibold text-white shadow-xl lg:right-5 lg:bottom-5 lg:left-auto dark:bg-[#F3EFE8] dark:text-[#111110]">
+            <Check className="h-4 w-4 shrink-0 text-emerald-400 dark:text-emerald-600" />
+            <span>{toast}</span>
+          </div>
+        )}
+
+        {/* Main Content */}
+        <main className="mx-auto w-full max-w-6xl flex-1 px-3 pt-4 pb-24 sm:px-5 lg:px-6 lg:pb-12">
+          {/* Compact Synced KPI Strip (100% matched with customer storefront counts!) */}
+          {(activeTab === "web-orders" || activeTab === "catalog") && (
+            <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
               <button
                 type="button"
-                onClick={() => handleSync(true)}
-                disabled={isSyncing}
-                className="inline-flex items-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:brightness-105 disabled:opacity-50"
+                onClick={() => jumpToStatusFilter("all")}
+                className="rounded-2xl border border-[#E6E0D5] bg-white p-3 text-left transition hover:border-[#181715] dark:border-[#2C2A26] dark:bg-[#191816] dark:hover:border-stone-500"
               >
-                <Plus className="h-4 w-4" />
-                <span>
-                  จำลองโพสต์ใหม่ลง IG แล้วซิงก์ ({pendingDrops.length} คิว)
-                </span>
+                <p className="text-[11px] font-semibold text-stone-500 dark:text-stone-400">
+                  รายการทั้งหมด
+                </p>
+                <p className="mt-0.5 font-display text-xl font-extrabold text-[#181715] sm:text-2xl dark:text-[#F5F2EB]">
+                  {counts.displayTotal.toLocaleString()}
+                </p>
+                <p className="truncate text-[10px] text-stone-400 dark:text-stone-500">
+                  เสื้อ {counts.shirts} · กางเกง {counts.pants} · กระเป๋า {counts.bags} · หมวก {counts.hats}
+                </p>
               </button>
-            )}
 
-            <button
-              type="button"
-              onClick={() => handleSync(false)}
-              disabled={isSyncing}
-              className="inline-flex items-center gap-1.5 rounded-2xl bg-[#181715] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-stone-800 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`} />
-              <span>{isSyncing ? "กำลังซิงก์..." : "ซิงก์ IG ตอนนี้"}</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => jumpToStatusFilter("available")}
+                className="rounded-2xl border border-emerald-200 bg-emerald-50/80 p-3 text-left transition hover:border-emerald-500 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:hover:border-emerald-600"
+              >
+                <p className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+                  ตัวว่าง (พร้อมส่ง)
+                </p>
+                <p className="mt-0.5 font-display text-xl font-extrabold text-emerald-900 sm:text-2xl dark:text-emerald-200">
+                  {counts.available.toLocaleString()}
+                </p>
+                <p className="truncate text-[10px] text-emerald-700/80 dark:text-emerald-400/80">
+                  พร้อมสั่งซื้อทันที
+                </p>
+              </button>
 
-            <button
-              type="button"
-              onClick={handleResetDemo}
-              disabled={isSyncing}
-              className="inline-flex items-center gap-1.5 rounded-2xl border border-[#DFD8CC] bg-white px-3.5 py-2.5 text-xs font-semibold text-stone-700 transition hover:border-[#181715]"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>รีเซ็ตเดโม</span>
-            </button>
+              <button
+                type="button"
+                onClick={() => jumpToStatusFilter("reserved")}
+                className="rounded-2xl border border-amber-200 bg-amber-50/80 p-3 text-left transition hover:border-amber-500 dark:border-amber-800/70 dark:bg-amber-950/40 dark:hover:border-amber-600"
+              >
+                <p className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
+                  ติดจอง
+                </p>
+                <p className="mt-0.5 font-display text-xl font-extrabold text-amber-900 sm:text-2xl dark:text-amber-200">
+                  {counts.reserved.toLocaleString()}
+                </p>
+                <p className="truncate text-[10px] text-amber-700/80 dark:text-amber-400/80">
+                  รอโอน / ติดคิว
+                </p>
+              </button>
 
-            <button
-              type="button"
-              onClick={handleLogout}
-              disabled={loggingOut}
-              className="inline-flex items-center gap-1.5 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-bold text-rose-700 transition hover:bg-rose-600 hover:text-white disabled:opacity-50"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>{loggingOut ? "กำลังออก..." : "ออกจากระบบ"}</span>
-            </button>
-          </div>
-        </div>
-
-        {/* KPI Cards */}
-        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
-          <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4">
-            <p className="text-xs font-medium text-stone-500">สินค้าทั้งหมด</p>
-            <p className="mt-1 font-display text-2xl font-extrabold text-[#181715]">
-              {productItems.length}
-            </p>
-            <p className="text-[11px] text-stone-500">
-              เสื้อ {productItems.filter((p) => p.group === "shirt").length} · กางเกง{" "}
-              {productItems.filter((p) => p.group === "pants").length} · กระเป๋า{" "}
-              {productItems.filter((p) => p.group === "bag").length} · หมวก{" "}
-              {productItems.filter((p) => p.group === "hat").length}
-            </p>
-          </div>
-          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/50 p-4">
-            <p className="text-xs font-medium text-emerald-800">พร้อมส่ง</p>
-            <p className="mt-1 font-display text-2xl font-extrabold text-emerald-900">
-              {productItems.filter((p) => p.status === "available").length}
-            </p>
-            <p className="text-[11px] text-emerald-700">แสดงพร้อมสั่งซื้อ</p>
-          </div>
-          <div className="rounded-2xl border border-amber-200 bg-amber-50/50 p-4">
-            <p className="text-xs font-medium text-amber-800">ติดจอง</p>
-            <p className="mt-1 font-display text-2xl font-extrabold text-amber-900">
-              {productItems.filter((p) => p.status === "reserved").length}
-            </p>
-            <p className="text-[11px] text-amber-700">รอโอน / ติด CF</p>
-          </div>
-          <div className="rounded-2xl border border-stone-300 bg-stone-100/70 p-4">
-            <p className="text-xs font-medium text-stone-600">ขายแล้ว (SOLD)</p>
-            <p className="mt-1 font-display text-2xl font-extrabold text-[#181715]">
-              {productItems.filter((p) => p.status === "sold").length}
-            </p>
-            <p className="text-[11px] text-stone-500">ซิงก์จาก IG / แอดมิน</p>
-          </div>
-          <div className="col-span-2 rounded-2xl border border-[#E6E0D5] bg-white p-4 sm:col-span-1">
-            <p className="text-xs font-medium text-stone-500">AI คัดกรองออก</p>
-            <p className="mt-1 font-display text-2xl font-extrabold text-rose-700">
-              {filteredOutItems.length}
-            </p>
-            <p className="text-[11px] text-stone-500">ประกาศ / รีวิว</p>
-          </div>
-        </div>
-
-        {/* Tabs */}
-        <div className="mt-6 flex flex-wrap gap-2 border-b border-[#E6E0D5] pb-3">
-          <button
-            type="button"
-            onClick={() => setActiveTab("catalog")}
-            className={`inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold transition sm:text-sm ${
-              activeTab === "catalog"
-                ? "bg-[#181715] text-white shadow-xs"
-                : "bg-white text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-50"
-            }`}
-          >
-            <ShoppingBag className="h-4 w-4" />
-            <span>จัดการสินค้า & ซิงก์ SOLD จาก IG ({productItems.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("web-orders")}
-            className={`inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold transition sm:text-sm ${
-              activeTab === "web-orders"
-                ? "bg-emerald-700 text-white shadow-xs"
-                : "bg-emerald-50 text-emerald-900 ring-1 ring-emerald-200 hover:bg-emerald-100"
-            }`}
-          >
-            <PackageCheck className="h-4 w-4" />
-            <span>ออเดอร์เว็บ & ลูกค้า</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("ai-tester")}
-            className={`inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold transition sm:text-sm ${
-              activeTab === "ai-tester"
-                ? "bg-[#181715] text-white shadow-xs"
-                : "bg-white text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-50"
-            }`}
-          >
-            <Wand2 className="h-4 w-4" />
-            <span>ทดสอบวางแคปชัน IG ให้ AI คัดกรอง</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("filtered-logs")}
-            className={`inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold transition sm:text-sm ${
-              activeTab === "filtered-logs"
-                ? "bg-[#181715] text-white shadow-xs"
-                : "bg-white text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-50"
-            }`}
-          >
-            <Filter className="h-4 w-4" />
-            <span>โพสต์ที่ AI คัดออก ({filteredOutItems.length}) & ประวัติซิงก์</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("ig-api-guide")}
-            className={`inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold transition sm:text-sm ${
-              activeTab === "ig-api-guide"
-                ? "bg-[#181715] text-white shadow-xs"
-                : "bg-white text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-50"
-            }`}
-          >
-            <BookOpen className="h-4 w-4" />
-            <span>ดึง IG ฟรี (Behold.so / Apify / Meta API)</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("security")}
-            className={`inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold transition sm:text-sm ${
-              activeTab === "security"
-                ? "bg-[#181715] text-white shadow-xs"
-                : "bg-white text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-50"
-            }`}
-          >
-            <KeyRound className="h-4 w-4" />
-            <span>ตั้งค่ารหัสผ่าน</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("qr-test")}
-            className={`inline-flex items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-bold transition sm:text-sm ${
-              activeTab === "qr-test"
-                ? "bg-[#0082B8] text-white shadow-xs"
-                : "bg-sky-50 text-sky-900 ring-1 ring-sky-200 hover:bg-sky-100"
-            }`}
-          >
-            <QrCode className="h-4 w-4" />
-            <span>เทสโอน QR ถุงเงิน</span>
-          </button>
-        </div>
-
-        {/* ==================== TAB 1: CATALOG & IG SOLD SIMULATOR ==================== */}
-        {activeTab === "catalog" && (
-          <section className="mt-5 space-y-4">
-            {/* Explanation Callout */}
-            <div className="flex flex-col gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-start gap-2.5">
-                <Instagram className="mt-0.5 h-5 w-5 shrink-0 text-pink-600" />
-                <div className="text-xs leading-relaxed text-amber-950 sm:text-sm">
-                  <p className="font-bold">
-                    ดึงสถานะ &ldquo;ขายแล้ว (SOLD)&rdquo; จากไอจีอัตโนมัติได้ 2 วิธี:
-                  </p>
-                  <p className="mt-0.5 text-amber-900">
-                    1) ร้านแก้แคปชันเพิ่ม <code>❌ SOLD</code> / <code>ขายแล้ว</code> หรือ 2)
-                    ร้านคอมเมนต์ใต้โพสต์ตัวเองว่า <code>ปิดการขาย</code> — ลองกดปุ่มจำลองด้านล่างแล้วสลับไปดูหน้า{" "}
-                    <Link href="/" className="font-bold underline">
-                      หน้าร้าน
-                    </Link>{" "}
-                    ได้เลย!
-                  </p>
-                </div>
-              </div>
-              <div className="flex shrink-0 flex-wrap gap-2">
-                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 ring-1 ring-amber-200">
-                  <input
-                    type="checkbox"
-                    checked={config.syncSoldFromCaption}
-                    onChange={(e) =>
-                      handleUpdateConfig({ syncSoldFromCaption: e.target.checked })
-                    }
-                    className="accent-[#181715]"
-                  />
-                  อ่านจากแคปชัน IG
-                </label>
-                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-white px-3 py-1.5 text-xs font-semibold text-stone-700 ring-1 ring-amber-200">
-                  <input
-                    type="checkbox"
-                    checked={config.syncSoldFromOwnerComment}
-                    onChange={(e) =>
-                      handleUpdateConfig({ syncSoldFromOwnerComment: e.target.checked })
-                    }
-                    className="accent-[#181715]"
-                  />
-                  อ่านจากเม้นต์ร้านบน IG
-                </label>
-              </div>
+              <button
+                type="button"
+                onClick={() => jumpToStatusFilter("sold")}
+                className="rounded-2xl border border-[#DFD8CC] bg-stone-100/90 p-3 text-left transition hover:border-stone-500 dark:border-[#322F2B] dark:bg-[#22201D] dark:hover:border-stone-500"
+              >
+                <p className="text-[11px] font-semibold text-stone-600 dark:text-stone-400">
+                  ขายแล้ว (SOLD)
+                </p>
+                <p className="mt-0.5 font-display text-xl font-extrabold text-[#181715] sm:text-2xl dark:text-[#F5F2EB]">
+                  {counts.displaySold.toLocaleString()}
+                </p>
+                <p className="truncate text-[10px] text-stone-500 dark:text-stone-400">
+                  ล็อตล่าสุด {counts.loadedSold} ชิ้น
+                </p>
+              </button>
             </div>
+          )}
 
-            {/* Admin Filter & Search Toolbar */}
-            <div className="rounded-3xl border border-[#E6E0D5] bg-white p-4 shadow-2xs">
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-7">
-                <div className="relative sm:col-span-2">
-                  <Search className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-stone-400" />
-                  <input
-                    type="text"
-                    value={adminSearch}
-                    onChange={(e) => {
-                      setAdminSearch(e.target.value);
-                      setAdminVisibleCount(ADMIN_PAGE_STEP);
-                    }}
-                    placeholder="ค้นหารหัส L239, HAT #18, ชื่อ, ขนาด..."
-                    className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] py-2 pr-3 pl-9 text-xs font-medium text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none"
-                  />
-                </div>
+          {/* ==================== TAB: WEB ORDERS & CUSTOMERS (Persistent Mount = Zero Flicker!) ==================== */}
+          <div className={activeTab === "web-orders" ? "block" : "hidden"}>
+            <AdminOrdersPanel
+              onOrdersSummary={setOrdersSummary}
+              onOrderMutated={handleOrderMutated}
+            />
+          </div>
 
-                <select
-                  aria-label="กรองหมวดสินค้า"
-                  value={adminGroup}
-                  onChange={(e) => {
-                    setAdminGroup(e.target.value as "all" | ProductGroup);
-                    setAdminVisibleCount(ADMIN_PAGE_STEP);
-                  }}
-                  className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2 text-xs font-semibold text-[#181715]"
-                >
-                  <option value="all">ทุกหมวด ({productItems.length})</option>
-                  <option value="shirt">
-                    เสื้อ ({productItems.filter((p) => p.group === "shirt").length})
-                  </option>
-                  <option value="pants">
-                    กางเกง ({productItems.filter((p) => p.group === "pants").length})
-                  </option>
-                  <option value="bag">
-                    กระเป๋า ({productItems.filter((p) => p.group === "bag").length})
-                  </option>
-                  <option value="hat">
-                    หมวก ({productItems.filter((p) => p.group === "hat").length})
-                  </option>
-                </select>
+          {/* ==================== TAB: CATALOG ==================== */}
+          {activeTab === "catalog" && (
+            <section className="space-y-3">
+              {/* Compact Filter & Sync Settings Toolbar */}
+              <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 shadow-2xs sm:p-4 dark:border-[#2C2A26] dark:bg-[#191816]">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                  <div className="relative col-span-2 lg:col-span-2">
+                    <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
+                    <input
+                      type="text"
+                      value={adminSearch}
+                      onChange={(e) => {
+                        setAdminSearch(e.target.value);
+                        setAdminVisibleCount(ADMIN_PAGE_STEP);
+                      }}
+                      placeholder="ค้นหารหัส L239, ชื่อ, ขนาด..."
+                      className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] py-2 pr-3 pl-8 text-xs font-medium text-[#181715] placeholder:text-stone-400 focus:border-[#181715] focus:bg-white focus:outline-none dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100 dark:focus:border-[#F3EFE8]"
+                    />
+                  </div>
 
-                <select
-                  aria-label="กรองสถานะสินค้า"
-                  value={adminStatus}
-                  onChange={(e) => {
-                    setAdminStatus(
-                      e.target.value as "all" | StockStatus | "hidden" | "locked"
-                    );
-                    setAdminVisibleCount(ADMIN_PAGE_STEP);
-                  }}
-                  className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2 text-xs font-semibold text-[#181715]"
-                >
-                  <option value="all">ทุกสถานะ</option>
-                  <option value="available">พร้อมส่ง</option>
-                  <option value="reserved">ติดจอง</option>
-                  <option value="sold">ขายแล้ว (SOLD)</option>
-                  <option value="hidden">ซ่อนจากหน้าร้าน</option>
-                  <option value="locked">ล็อกสถานะไว้</option>
-                </select>
-
-                <select
-                  aria-label="กรองสี"
-                  value={adminColor}
-                  onChange={(e) => {
-                    setAdminColor(e.target.value);
-                    setAdminVisibleCount(ADMIN_PAGE_STEP);
-                  }}
-                  className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2 text-xs font-semibold text-[#181715]"
-                >
-                  <option value="all">ทุกสี</option>
-                  {MAIN_COLOR_FILTER_OPTIONS.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  aria-label="กรองไซส์"
-                  value={adminSize}
-                  onChange={(e) => {
-                    setAdminSize(e.target.value);
-                    setAdminVisibleCount(ADMIN_PAGE_STEP);
-                  }}
-                  className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2 text-xs font-semibold text-[#181715]"
-                >
-                  <option value="all">ทุกไซส์</option>
-                  {ALL_SIZE_FILTER_OPTIONS.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      ไซส์ {s.label}
-                    </option>
-                  ))}
-                </select>
-
-                <div className="flex gap-1.5">
                   <select
-                    aria-label="กรอง LOT"
-                    value={adminLot}
+                    aria-label="กรองหมวดสินค้า"
+                    value={adminGroup}
                     onChange={(e) => {
-                      setAdminLot(e.target.value);
+                      setAdminGroup(e.target.value as "all" | ProductGroup);
                       setAdminVisibleCount(ADMIN_PAGE_STEP);
                     }}
-                    className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-2 text-xs font-semibold text-[#181715]"
+                    className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-2 text-xs font-semibold text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
                   >
-                    <option value="all">ทุก LOT</option>
-                    {adminLots.map((lot) => (
-                      <option key={lot} value={lot}>
-                        {lot}
+                    <option value="all">ทุกหมวด ({productItems.length})</option>
+                    <option value="shirt">เสื้อ ({counts.shirts})</option>
+                    <option value="pants">กางเกง ({counts.pants})</option>
+                    <option value="bag">กระเป๋า ({counts.bags})</option>
+                    <option value="hat">หมวก ({counts.hats})</option>
+                  </select>
+
+                  <select
+                    aria-label="กรองสถานะสินค้า"
+                    value={adminStatus}
+                    onChange={(e) => {
+                      setAdminStatus(
+                        e.target.value as "all" | StockStatus | "hidden" | "locked"
+                      );
+                      setAdminVisibleCount(ADMIN_PAGE_STEP);
+                    }}
+                    className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-2 text-xs font-semibold text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                  >
+                    <option value="all">ทุกสถานะ</option>
+                    <option value="available">ตัวว่าง ({counts.available})</option>
+                    <option value="reserved">ติดจอง ({counts.reserved})</option>
+                    <option value="sold">ขายแล้ว ({counts.loadedSold})</option>
+                    <option value="hidden">ซ่อนไว้ ({counts.hiddenCount})</option>
+                    <option value="locked">ล็อกสถานะ</option>
+                  </select>
+
+                  <select
+                    aria-label="กรองสี"
+                    value={adminColor}
+                    onChange={(e) => {
+                      setAdminColor(e.target.value);
+                      setAdminVisibleCount(ADMIN_PAGE_STEP);
+                    }}
+                    className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-2 text-xs font-semibold text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                  >
+                    <option value="all">ทุกสี</option>
+                    {MAIN_COLOR_FILTER_OPTIONS.map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.label}
                       </option>
                     ))}
                   </select>
-                </div>
-              </div>
 
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#F1EDE5] pt-2.5 text-xs">
-                <span className="font-semibold text-stone-600">
-                  พบ{" "}
-                  <strong className="text-[#181715]">{filteredAdminProducts.length}</strong> จาก{" "}
-                  {productItems.length} รายการ (แสดง {displayedAdminProducts.length} ชิ้น)
-                </span>
-                <div className="flex items-center gap-2">
-                  <select
-                    aria-label="เรียงลำดับ"
-                    value={adminSort}
-                    onChange={(e) => setAdminSort(e.target.value as typeof adminSort)}
-                    className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1 text-xs font-semibold text-stone-700"
-                  >
-                    <option value="newest">เรียง: ล่าสุด</option>
-                    <option value="price_asc">ราคา: น้อย → มาก</option>
-                    <option value="price_desc">ราคา: มาก → น้อย</option>
-                  </select>
-                  {hasAdminFilters && (
-                    <button
-                      type="button"
-                      onClick={resetAdminFilters}
-                      className="inline-flex items-center gap-1 rounded-xl bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700 ring-1 ring-rose-200 hover:bg-rose-600 hover:text-white"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                      ล้างตัวกรอง
-                    </button>
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Product List */}
-            {filteredAdminProducts.length === 0 ? (
-              <div className="rounded-3xl border border-dashed border-[#D6CEC0] bg-white px-6 py-14 text-center">
-                <p className="text-sm font-bold text-[#181715]">ไม่พบสินค้าที่ตรงกับตัวกรอง</p>
-                <button
-                  type="button"
-                  onClick={resetAdminFilters}
-                  className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#181715] px-4 py-2 text-xs font-bold text-white"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  ล้างตัวกรองทั้งหมด
-                </button>
-              </div>
-            ) : (
-              <div className="space-y-3">
-                {displayedAdminProducts.map((item) => {
-                  const st = STATUS_LABELS[item.status];
-                  const isBusy = busyId === item.id;
-                  return (
-                    <div
-                      key={item.id}
-                      className={`rounded-3xl border bg-white p-4 shadow-2xs transition ${
-                        item.hiddenByAdmin
-                          ? "border-dashed border-stone-300 opacity-65"
-                          : "border-[#E6E0D5]"
-                      }`}
-                    >
-                      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-                        {/* Left: Image & Info */}
-                        <div className="flex items-start gap-3.5">
-                          <img
-                            src={getThumbUrl(item.imageUrl, 360)}
-                            alt={item.title}
-                            loading="lazy"
-                            decoding="async"
-                            referrerPolicy="no-referrer"
-                            onError={(e) => {
-                              const img = e.currentTarget;
-                              if (img.dataset.fallbackDone) return;
-                              img.dataset.fallbackDone = "1";
-                              img.src = item.imageUrl;
-                            }}
-                            className="h-20 w-20 shrink-0 rounded-2xl border border-[#EAE4D9] bg-[#F4F1EB] object-cover sm:h-24 sm:w-24"
-                          />
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-bold text-stone-700">
-                              {item.code}
-                            </span>
-                            <span
-                              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${st.badgeClass}`}
-                            >
-                              <span className={`h-1.5 w-1.5 rounded-full ${st.dotClass}`} />
-                              {st.label}
-                            </span>
-                            <span className="inline-flex items-center gap-1 rounded-full bg-[#F4F1EB] px-2.5 py-0.5 text-[11px] font-semibold text-stone-700">
-                              {item.group === "bag" ? (
-                                <ShoppingBag className="h-3 w-3" />
-                              ) : (
-                                <Shirt className="h-3 w-3" />
-                              )}
-                              {item.category}
-                            </span>
-                            {item.lockStatusFromIgSync && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
-                                <Lock className="h-2.5 w-2.5" />
-                                ล็อกสถานะ (IG ไม่เขียนทับ)
-                              </span>
-                            )}
-                            {item.hiddenByAdmin && (
-                              <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800">
-                                ซ่อนจากหน้าร้าน
-                              </span>
-                            )}
-                          </div>
-
-                          <h3 className="mt-1.5 text-sm font-bold text-[#181715] sm:text-base">
-                            {item.title}
-                          </h3>
-
-                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-stone-600">
-                            <span className="inline-flex items-center gap-1">
-                              <span
-                                className="h-2.5 w-2.5 rounded-full border border-stone-300"
-                                style={{ backgroundColor: item.colorHex }}
-                              />
-                              สี{item.color}
-                            </span>
-                            <span>ไซส์: {item.size}</span>
-                            <span>{item.measurements}</span>
-                            <span className="font-bold text-[#181715]">
-                              {item.price ? `฿${item.price.toLocaleString()}` : "ไม่ระบุราคา"}
-                            </span>
-                          </div>
-
-                          <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px] text-stone-500">
-                            <span className="rounded-md bg-stone-50 px-2 py-0.5 ring-1 ring-stone-200/70">
-                              ที่มาสถานะ: <strong>{STATUS_SOURCE_LABELS[item.statusSource]}</strong>
-                              {item.statusEvidence ? ` — ${item.statusEvidence}` : ""}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Right: Controls */}
-                      <div className="flex flex-col gap-2 lg:items-end">
-                        {/* Quick Admin Status & Edit Row */}
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <select
-                            aria-label="เปลี่ยนสถานะสินค้า"
-                            value={item.status}
-                            disabled={isBusy}
-                            onChange={(e) =>
-                              handlePatchProduct(item.id, {
-                                status: e.target.value as StockStatus,
-                              })
-                            }
-                            className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-semibold text-[#181715]"
-                          >
-                            <option value="available">พร้อมส่ง</option>
-                            <option value="reserved">ติดจอง</option>
-                            <option value="sold">ขายแล้ว (SOLD)</option>
-                          </select>
-
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() =>
-                              handlePatchProduct(item.id, {
-                                lockStatusFromIgSync: !item.lockStatusFromIgSync,
-                              })
-                            }
-                            title="ล็อกสถานะไม่ให้การซิงก์ IG เขียนทับ"
-                            className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition ${
-                              item.lockStatusFromIgSync
-                                ? "border-amber-300 bg-amber-50 text-amber-900"
-                                : "border-[#DFD8CC] bg-white text-stone-600 hover:border-[#181715]"
-                            }`}
-                          >
-                            {item.lockStatusFromIgSync ? (
-                              <Lock className="h-3.5 w-3.5" />
-                            ) : (
-                              <Unlock className="h-3.5 w-3.5" />
-                            )}
-                            <span>{item.lockStatusFromIgSync ? "ล็อกอยู่" : "ล็อกสถานะ"}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() =>
-                              handlePatchProduct(item.id, {
-                                hiddenByAdmin: !item.hiddenByAdmin,
-                              })
-                            }
-                            className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-white px-2.5 py-1.5 text-xs font-semibold text-stone-700 hover:border-[#181715]"
-                          >
-                            {item.hiddenByAdmin ? (
-                              <Eye className="h-3.5 w-3.5" />
-                            ) : (
-                              <EyeOff className="h-3.5 w-3.5" />
-                            )}
-                            <span>{item.hiddenByAdmin ? "แสดง" : "ซ่อน"}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => setEditingProduct(item)}
-                            className="inline-flex items-center gap-1 rounded-xl bg-[#181715] px-3 py-1.5 text-xs font-semibold text-white hover:bg-stone-800"
-                          >
-                            <Pencil className="h-3.5 w-3.5" />
-                            <span>แก้ไข</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleDeleteProduct(item)}
-                            title="ลบรายการนี้"
-                            className="rounded-xl border border-rose-200 bg-rose-50 p-1.5 text-rose-700 hover:bg-rose-600 hover:text-white"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-
-                        {/* Simulated IG Actions Row */}
-                        <div className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-[#FAF8F4] px-2.5 py-1.5 ring-1 ring-[#EAE4D9]">
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-pink-700">
-                            <Instagram className="h-3 w-3" />
-                            จำลองทำบน IG:
-                          </span>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleSimulateIgAction(item, "mark_sold_caption")}
-                            className="rounded-lg bg-white px-2 py-1 text-[11px] font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-[#181715] hover:text-white disabled:opacity-40"
-                          >
-                            แก้แคปชัน ❌ SOLD
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleSimulateIgAction(item, "mark_sold_comment")}
-                            className="inline-flex items-center gap-1 rounded-lg bg-white px-2 py-1 text-[11px] font-semibold text-stone-700 ring-1 ring-stone-200 hover:bg-[#181715] hover:text-white disabled:opacity-40"
-                          >
-                            <MessageSquare className="h-3 w-3" />
-                            เม้นต์ร้าน &ldquo;ปิดการขาย&rdquo;
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleSimulateIgAction(item, "mark_reserved_comment")}
-                            className="rounded-lg bg-white px-2 py-1 text-[11px] font-semibold text-amber-800 ring-1 ring-amber-200 hover:bg-amber-500 hover:text-white disabled:opacity-40"
-                          >
-                            เม้นต์ ⏳ ติดจอง
-                          </button>
-                          {item.status !== "available" && (
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => handleSimulateIgAction(item, "restore_available")}
-                              className="rounded-lg bg-emerald-50 px-2 py-1 text-[11px] font-semibold text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-600 hover:text-white disabled:opacity-40"
-                            >
-                              ลบป้ายขายแล้ว → ว่าง
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            )}
-
-            {filteredAdminProducts.length > adminVisibleCount && (
-              <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setAdminVisibleCount((c) => c + ADMIN_PAGE_STEP)}
-                  className="rounded-full bg-[#181715] px-5 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-stone-800"
-                >
-                  โหลดเพิ่มอีก {Math.min(ADMIN_PAGE_STEP, filteredAdminProducts.length - adminVisibleCount)} รายการ (เหลือ {filteredAdminProducts.length - adminVisibleCount})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setAdminVisibleCount(filteredAdminProducts.length)}
-                  className="rounded-full border border-[#D8D0C3] bg-white px-4 py-2.5 text-xs font-semibold text-stone-700 hover:border-[#181715]"
-                >
-                  แสดงทั้งหมด ({filteredAdminProducts.length})
-                </button>
-              </div>
-            )}
-          </section>
-        )}
-
-        {/* ==================== TAB 2: AI CAPTION TESTER ==================== */}
-        {activeTab === "ai-tester" && (
-          <section className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <div className="rounded-3xl border border-[#E6E0D5] bg-white p-5 shadow-2xs lg:col-span-7">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-5 w-5 text-amber-600" />
-                <h2 className="text-base font-extrabold text-[#181715] sm:text-lg">
-                  วางแคปชันจริงจาก @sapapsupap.store เพื่อทดสอบ AI คัดกรอง
-                </h2>
-              </div>
-              <p className="mt-1 text-xs text-stone-500">
-                ลองก๊อปแคปชันเสื้อหรือกระเป๋าจริงจากไอจีร้านมาวางได้เลย ระบบจะแยกประเภท สี ไซส์ สัดส่วน สไตล์ ราคา และสถานะ SOLD อัตโนมัติ
-              </p>
-
-              {/* Presets */}
-              <div className="mt-4 flex flex-wrap gap-1.5">
-                {CAPTION_PRESETS.map((preset) => (
-                  <button
-                    key={preset.label}
-                    type="button"
-                    onClick={() => {
-                      setTestCaption(preset.caption);
-                      setTestOwnerComment(preset.ownerComment);
-                      setTestImageUrl(preset.imageUrl);
-                      setAiPreview(null);
-                    }}
-                    className="rounded-full border border-[#E2DCD1] bg-[#FAF8F4] px-3 py-1 text-xs font-semibold text-stone-700 transition hover:border-[#181715] hover:bg-white"
-                  >
-                    {preset.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="mt-4 space-y-3">
-                <div>
-                  <label className="mb-1 block text-xs font-semibold text-stone-700">
-                    แคปชันโพสต์ Instagram
-                  </label>
-                  <textarea
-                    rows={6}
-                    value={testCaption}
-                    onChange={(e) => setTestCaption(e.target.value)}
-                    placeholder="วางแคปชันโพสต์ IG ที่นี่..."
-                    className="w-full rounded-2xl border border-[#E2DCD1] bg-[#FAF8F4] p-3 text-sm text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-stone-700">
-                      คอมเมนต์ของเจ้าของร้านใต้โพสต์ (ถ้ามี)
-                    </label>
-                    <input
-                      type="text"
-                      value={testOwnerComment}
-                      onChange={(e) => setTestOwnerComment(e.target.value)}
-                      placeholder="เช่น ❌ ปิดการขายครับ หรือ ⏳ ติดจอง"
-                      className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-3 py-2 text-sm text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-stone-700">
-                      เลือกรูปสินค้าจำลอง
-                    </label>
+                  <div className="col-span-2 grid grid-cols-2 gap-2 sm:col-span-1 lg:col-span-1">
                     <select
-                      value={testImageUrl}
-                      onChange={(e) => setTestImageUrl(e.target.value)}
-                      className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-3 py-2 text-sm text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none"
+                      aria-label="กรองไซส์"
+                      value={adminSize}
+                      onChange={(e) => {
+                        setAdminSize(e.target.value);
+                        setAdminVisibleCount(ADMIN_PAGE_STEP);
+                      }}
+                      className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2 py-2 text-xs font-semibold text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
                     >
-                      {SAMPLE_IMAGES.map((img) => (
-                        <option key={img.url} value={img.url}>
-                          {img.label}
+                      <option value="all">ไซส์</option>
+                      {ALL_SIZE_FILTER_OPTIONS.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="กรอง LOT"
+                      value={adminLot}
+                      onChange={(e) => {
+                        setAdminLot(e.target.value);
+                        setAdminVisibleCount(ADMIN_PAGE_STEP);
+                      }}
+                      className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2 py-2 text-xs font-semibold text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                    >
+                      <option value="all">LOT</option>
+                      {adminLots.map((lot) => (
+                        <option key={lot} value={lot}>
+                          {lot}
                         </option>
                       ))}
                     </select>
                   </div>
                 </div>
 
-                <div className="flex flex-wrap gap-2 pt-2">
-                  <button
-                    type="button"
-                    disabled={isTestingAi}
-                    onClick={() => handleRunAiTest(false)}
-                    className="inline-flex items-center gap-2 rounded-2xl border border-[#181715] bg-white px-4 py-2.5 text-xs font-bold text-[#181715] transition hover:bg-stone-100 disabled:opacity-50 sm:text-sm"
-                  >
-                    <Sparkles className="h-4 w-4" />
-                    <span>{isTestingAi ? "AI กำลังวิเคราะห์..." : "ทดสอบวิเคราะห์ (Preview)"}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={isTestingAi}
-                    onClick={() => handleRunAiTest(true)}
-                    className="inline-flex items-center gap-2 rounded-2xl bg-[#181715] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-stone-800 disabled:opacity-50 sm:text-sm"
-                  >
-                    <Plus className="h-4 w-4" />
-                    <span>วิเคราะห์ด้วย AI + เพิ่มขึ้นหน้าร้านเลย</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Right: AI Result Preview */}
-            <div className="rounded-3xl border border-[#E6E0D5] bg-white p-5 shadow-2xs lg:col-span-5">
-              <h3 className="text-base font-extrabold text-[#181715]">ผลการคัดกรองจาก AI</h3>
-              {!aiPreview ? (
-                <div className="mt-6 rounded-2xl border border-dashed border-[#DFD8CC] bg-[#FAF8F4] px-5 py-12 text-center">
-                  <Wand2 className="mx-auto h-8 w-8 text-stone-400" />
-                  <p className="mt-2 text-sm font-semibold text-stone-600">
-                    กดปุ่ม &ldquo;ทดสอบวิเคราะห์&rdquo; เพื่อดูผลลัพธ์ JSON จาก AI
-                  </p>
-                  <p className="mt-1 text-xs text-stone-500">
-                    โหมดปัจจุบัน: {runtime.aiModel}
-                  </p>
-                </div>
-              ) : (
-                <div className="mt-4 space-y-3">
-                  <div
-                    className={`flex items-start gap-2.5 rounded-2xl border p-3.5 ${
-                      aiPreview.isProduct
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-950"
-                        : "border-rose-200 bg-rose-50 text-rose-950"
-                    }`}
-                  >
-                    {aiPreview.isProduct ? (
-                      <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-600" />
-                    ) : (
-                      <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-rose-600" />
-                    )}
-                    <div className="text-xs leading-relaxed">
-                      <p className="font-bold">
-                        {aiPreview.isProduct
-                          ? `ผ่านการคัดกรอง: เป็นสินค้าขาย (ความมั่นใจ ${aiPreview.confidence}%)`
-                          : `คัดกรองออก: ไม่ใช่โพสต์ขายสินค้า (${aiPreview.confidence}%)`}
-                      </p>
-                      <p className="mt-0.5 opacity-90">{aiPreview.reason}</p>
-                    </div>
+                {/* Compact Footer Row: Result Count + Sync Toggles + Sort */}
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[#F1EDE5] pt-2.5 text-[11px] dark:border-[#282623]">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-semibold text-stone-600 dark:text-stone-400">
+                      พบ <strong className="text-[#181715] dark:text-stone-100">{filteredAdminProducts.length}</strong> ชิ้น
+                    </span>
+                    <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#FAF8F4] px-2 py-1 font-semibold text-stone-600 dark:bg-[#24221F] dark:text-stone-300">
+                      <input
+                        type="checkbox"
+                        checked={config.syncSoldFromCaption}
+                        onChange={(e) =>
+                          handleUpdateConfig({ syncSoldFromCaption: e.target.checked })
+                        }
+                        className="accent-[#181715]"
+                      />
+                      <span>ซิงก์แคปชัน</span>
+                    </label>
+                    <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#FAF8F4] px-2 py-1 font-semibold text-stone-600 dark:bg-[#24221F] dark:text-stone-300">
+                      <input
+                        type="checkbox"
+                        checked={config.syncSoldFromOwnerComment}
+                        onChange={(e) =>
+                          handleUpdateConfig({ syncSoldFromOwnerComment: e.target.checked })
+                        }
+                        className="accent-[#181715]"
+                      />
+                      <span>ซิงก์เม้นต์ร้าน</span>
+                    </label>
                   </div>
 
-                  {aiPreview.isProduct && (
-                    <div className="grid grid-cols-2 gap-2.5 text-xs">
-                      <div className="col-span-2 rounded-xl bg-[#FAF8F4] p-3">
-                        <span className="text-stone-500">ชื่อสินค้าที่ AI ตั้งให้</span>
-                        <p className="mt-0.5 text-sm font-bold text-[#181715]">{aiPreview.title}</p>
-                      </div>
-                      <div className="rounded-xl bg-[#FAF8F4] p-3">
-                        <span className="text-stone-500">กลุ่ม / ประเภท</span>
-                        <p className="mt-0.5 font-bold text-[#181715]">
-                          {aiPreview.group === "hat"
-                            ? "หมวก"
-                            : aiPreview.group === "bag"
-                            ? "กระเป๋า"
-                            : aiPreview.group === "pants"
-                            ? "กางเกง"
-                            : "เสื้อ"}{" "}
-                          · {aiPreview.category}
-                        </p>
-                      </div>
-                      <div className="rounded-xl bg-[#FAF8F4] p-3">
-                        <span className="text-stone-500">สี</span>
-                        <p className="mt-0.5 flex items-center gap-1.5 font-bold text-[#181715]">
-                          <span
-                            className="h-3 w-3 rounded-full border border-stone-300"
-                            style={{ backgroundColor: aiPreview.colorHex }}
-                          />
-                          สี{aiPreview.color}
-                        </p>
-                      </div>
-                      <div className="rounded-xl bg-[#FAF8F4] p-3">
-                        <span className="text-stone-500">ไซส์ / ขนาด</span>
-                        <p className="mt-0.5 font-bold text-[#181715]">{aiPreview.size}</p>
-                        <p className="text-[11px] text-stone-500">{aiPreview.measurements}</p>
-                      </div>
-                      <div className="rounded-xl bg-[#FAF8F4] p-3">
-                        <span className="text-stone-500">ราคา & สถานะ</span>
-                        <p className="mt-0.5 font-bold text-[#181715]">
-                          {aiPreview.price ? `฿${aiPreview.price.toLocaleString()}` : "ไม่ระบุ"} ·{" "}
-                          {STATUS_LABELS[aiPreview.status].label}
-                        </p>
-                        {aiPreview.statusEvidence && (
-                          <p className="text-[10px] text-rose-700">{aiPreview.statusEvidence}</p>
-                        )}
-                      </div>
-                      <div className="col-span-2 rounded-xl bg-[#FAF8F4] p-3">
-                        <span className="text-stone-500">สไตล์ที่เหมาะ (AI Tags)</span>
-                        <div className="mt-1.5 flex flex-wrap gap-1">
-                          {aiPreview.styles.map((s) => (
-                            <span
-                              key={s}
-                              className="rounded-full bg-white px-2.5 py-0.5 font-semibold text-stone-700 ring-1 ring-stone-200"
-                            >
-                              #{s}
-                            </span>
-                          ))}
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      aria-label="เรียงลำดับ"
+                      value={adminSort}
+                      onChange={(e) => setAdminSort(e.target.value as typeof adminSort)}
+                      className="rounded-lg border border-[#DFD8CC] bg-[#FAF8F4] px-2 py-1 text-[11px] font-semibold text-stone-700 dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-200"
+                    >
+                      <option value="newest">ล่าสุด</option>
+                      <option value="price_asc">ราคา น้อย → มาก</option>
+                      <option value="price_desc">ราคา มาก → น้อย</option>
+                    </select>
+                    {hasAdminFilters && (
+                      <button
+                        type="button"
+                        onClick={resetAdminFilters}
+                        className="inline-flex items-center gap-0.5 rounded-lg bg-rose-50 px-2 py-1 font-bold text-rose-700 ring-1 ring-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:ring-rose-800/70"
+                      >
+                        <X className="h-3 w-3" />
+                        <span>ล้าง</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Product List */}
+              {filteredAdminProducts.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-[#D6CEC0] bg-white px-5 py-12 text-center dark:border-[#34312D] dark:bg-[#191816]">
+                  <p className="text-sm font-bold text-[#181715] dark:text-stone-100">
+                    ไม่พบสินค้าที่ตรงกับตัวกรอง
+                  </p>
+                  <button
+                    type="button"
+                    onClick={resetAdminFilters}
+                    className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#181715] px-4 py-2 text-xs font-bold text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    ล้างตัวกรอง
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {displayedAdminProducts.map((item) => {
+                    const st = STATUS_LABELS[item.status];
+                    const isBusy = busyId === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        className={`rounded-2xl border bg-white p-3 shadow-2xs transition sm:p-3.5 dark:bg-[#191816] ${
+                          item.hiddenByAdmin
+                            ? "border-dashed border-stone-300 opacity-65 dark:border-[#3A3733]"
+                            : "border-[#E6E0D5] dark:border-[#2C2A26]"
+                        }`}
+                      >
+                        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                          {/* Left: Thumbnail + Info */}
+                          <div className="flex min-w-0 items-start gap-3">
+                            <img
+                              src={getThumbUrl(item.imageUrl, 360)}
+                              alt={item.title}
+                              loading="lazy"
+                              decoding="async"
+                              referrerPolicy="no-referrer"
+                              onError={(e) => {
+                                const img = e.currentTarget;
+                                if (img.dataset.fallbackDone) return;
+                                img.dataset.fallbackDone = "1";
+                                img.src = item.imageUrl;
+                              }}
+                              className="h-16 w-16 shrink-0 rounded-xl border border-[#EAE4D9] bg-[#F4F1EB] object-cover sm:h-20 sm:w-20 dark:border-[#302D29] dark:bg-[#24221F]"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="rounded-md bg-stone-100 px-1.5 py-0.5 text-[10.5px] font-bold text-stone-700 dark:bg-[#262421] dark:text-stone-200">
+                                  {item.code}
+                                </span>
+                                <span
+                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-bold ${st.badgeClass}`}
+                                >
+                                  <span className={`h-1.5 w-1.5 rounded-full ${st.dotClass}`} />
+                                  {st.label}
+                                </span>
+                                <span className="inline-flex items-center gap-0.5 rounded-full bg-[#F4F1EB] px-2 py-0.5 text-[10.5px] font-semibold text-stone-600 dark:bg-[#262421] dark:text-stone-300">
+                                  {item.group === "bag" ? (
+                                    <ShoppingBag className="h-2.5 w-2.5" />
+                                  ) : (
+                                    <Shirt className="h-2.5 w-2.5" />
+                                  )}
+                                  {item.category}
+                                </span>
+                                {item.lockStatusFromIgSync && (
+                                  <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+                                    <Lock className="h-2.5 w-2.5" />
+                                    ล็อก
+                                  </span>
+                                )}
+                                {item.hiddenByAdmin && (
+                                  <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
+                                    ซ่อน
+                                  </span>
+                                )}
+                              </div>
+
+                              <h3 className="mt-1 truncate text-xs font-bold text-[#181715] sm:text-sm dark:text-[#F5F2EB]">
+                                {item.title}
+                              </h3>
+
+                              <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-stone-600 dark:text-stone-400">
+                                <span className="inline-flex items-center gap-1">
+                                  <span
+                                    className="h-2.5 w-2.5 rounded-full border border-stone-300 dark:border-stone-600"
+                                    style={{ backgroundColor: item.colorHex }}
+                                  />
+                                  สี{item.color}
+                                </span>
+                                <span>{item.size}</span>
+                                <span className="font-display font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                                  {item.price ? `฿${item.price.toLocaleString()}` : "-"}
+                                </span>
+                              </div>
+
+                              {item.statusEvidence && (
+                                <p className="mt-1 truncate text-[10.5px] text-stone-500 dark:text-stone-400">
+                                  {STATUS_SOURCE_LABELS[item.statusSource]} · {item.statusEvidence}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Right: Compact Action Row */}
+                          <div className="flex flex-col gap-2 lg:items-end">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <select
+                                aria-label="เปลี่ยนสถานะสินค้า"
+                                value={item.status}
+                                disabled={isBusy}
+                                onChange={(e) =>
+                                  handlePatchProduct(item.id, {
+                                    status: e.target.value as StockStatus,
+                                  })
+                                }
+                                className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-[11.5px] font-semibold text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                              >
+                                <option value="available">ตัวว่าง</option>
+                                <option value="reserved">ติดจอง</option>
+                                <option value="sold">ขายแล้ว</option>
+                              </select>
+
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  handlePatchProduct(item.id, {
+                                    lockStatusFromIgSync: !item.lockStatusFromIgSync,
+                                  })
+                                }
+                                title="ล็อกสถานะไม่ให้ซิงก์ IG เขียนทับ"
+                                className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-1.5 text-[11.5px] font-semibold transition ${
+                                  item.lockStatusFromIgSync
+                                    ? "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200"
+                                    : "border-[#DFD8CC] bg-white text-stone-600 hover:border-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-300"
+                                }`}
+                              >
+                                {item.lockStatusFromIgSync ? (
+                                  <Lock className="h-3 w-3" />
+                                ) : (
+                                  <Unlock className="h-3 w-3" />
+                                )}
+                                <span>{item.lockStatusFromIgSync ? "ล็อกอยู่" : "ล็อก"}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() =>
+                                  handlePatchProduct(item.id, {
+                                    hiddenByAdmin: !item.hiddenByAdmin,
+                                  })
+                                }
+                                className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-white px-2.5 py-1.5 text-[11.5px] font-semibold text-stone-700 hover:border-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-300"
+                              >
+                                {item.hiddenByAdmin ? (
+                                  <Eye className="h-3 w-3" />
+                                ) : (
+                                  <EyeOff className="h-3 w-3" />
+                                )}
+                                <span>{item.hiddenByAdmin ? "แสดง" : "ซ่อน"}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => setEditingProduct(item)}
+                                className="inline-flex items-center gap-1 rounded-xl bg-[#181715] px-2.5 py-1.5 text-[11.5px] font-semibold text-white hover:bg-stone-800 dark:bg-[#F3EFE8] dark:text-[#111110]"
+                              >
+                                <Pencil className="h-3 w-3" />
+                                <span>แก้</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleDeleteProduct(item)}
+                                title="ลบรายการนี้"
+                                className="rounded-xl border border-rose-200 bg-rose-50 p-1.5 text-rose-700 hover:bg-rose-600 hover:text-white dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+
+                            {/* Only show demo IG simulator row when NOT on live Meta IG */}
+                            {!runtime.hasLiveIg && (
+                              <div className="flex flex-wrap items-center gap-1 rounded-xl bg-[#FAF8F4] px-2 py-1 text-[10.5px] ring-1 ring-[#EAE4D9] dark:bg-[#22201D] dark:ring-[#34312D]">
+                                <span className="font-bold text-pink-600 dark:text-pink-400">
+                                  จำลอง IG:
+                                </span>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleSimulateIgAction(item, "mark_sold_caption")}
+                                  className="rounded-md bg-white px-1.5 py-0.5 font-semibold text-stone-700 ring-1 ring-stone-200 dark:bg-[#191816] dark:text-stone-300 dark:ring-[#34312D]"
+                                >
+                                  SOLD
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleSimulateIgAction(item, "mark_reserved_comment")}
+                                  className="rounded-md bg-white px-1.5 py-0.5 font-semibold text-amber-800 ring-1 ring-amber-200 dark:bg-[#191816] dark:text-amber-300 dark:ring-amber-800"
+                                >
+                                  ติดจอง
+                                </button>
+                                {item.status !== "available" && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => handleSimulateIgAction(item, "restore_available")}
+                                    className="rounded-md bg-emerald-50 px-1.5 py-0.5 font-semibold text-emerald-800 ring-1 ring-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 dark:ring-emerald-800"
+                                  >
+                                    ว่าง
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  )}
+                    );
+                  })}
                 </div>
               )}
-            </div>
-          </section>
-        )}
 
-        {/* ==================== TAB 3: FILTERED POSTS & SYNC LOGS ==================== */}
-        {activeTab === "filtered-logs" && (
-          <section className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12">
-            {/* Filtered-out Non-Product Posts */}
-            <div className="rounded-3xl border border-[#E6E0D5] bg-white p-5 shadow-2xs lg:col-span-6">
-              <h2 className="text-base font-extrabold text-[#181715]">
-                โพสต์ที่ AI คัดกรองออก (ไม่แสดงหน้าร้าน)
-              </h2>
-              <p className="mt-1 text-xs text-stone-500">
-                โพสต์ประกาศรอบส่ง รีวิว หรือโพสต์ไลฟ์สไตล์จะถูกซ่อนอัตโนมัติ เพื่อให้หน้าร้านมีเฉพาะเสื้อและกระเป๋าที่ขายจริง
-              </p>
-
-              <div className="mt-4 space-y-3">
-                {filteredOutItems.length === 0 ? (
-                  <p className="rounded-2xl bg-[#FAF8F4] p-6 text-center text-xs text-stone-500">
-                    ยังไม่มีโพสต์ที่ถูกคัดกรองออก
-                  </p>
-                ) : (
-                  filteredOutItems.map((item) => (
-                    <div
-                      key={item.id}
-                      className="rounded-2xl border border-[#EAE4D9] bg-[#FAF8F4] p-3.5"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-[10px] font-bold text-rose-800">
-                          AI คัดออก ({item.aiConfidence}%)
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handlePatchProduct(item.id, {
-                              isProduct: true,
-                              group: "shirt",
-                              category: "เสื้อยืด",
-                            })
-                          }
-                          className="text-xs font-bold text-[#181715] underline hover:text-emerald-700"
-                        >
-                          กู้คืนเป็นสินค้า
-                        </button>
-                      </div>
-                      <p className="mt-2 whitespace-pre-line text-xs leading-relaxed text-stone-700">
-                        {item.rawCaption}
-                      </p>
-                      <p className="mt-2 text-[11px] font-medium text-rose-700">
-                        เหตุผล AI: {item.aiReason}
-                      </p>
-                    </div>
-                  ))
-                )}
-              </div>
-            </div>
-
-            {/* Sync History */}
-            <div className="rounded-3xl border border-[#E6E0D5] bg-white p-5 shadow-2xs lg:col-span-6">
-              <h2 className="text-base font-extrabold text-[#181715]">
-                ประวัติการซิงก์จาก Instagram (Sync Logs)
-              </h2>
-              <p className="mt-1 text-xs text-stone-500">
-                บันทึกทุกรอบการดึงโพสต์ใหม่และการตรวจจับสถานะ SOLD จากแคปชัน/คอมเมนต์
-              </p>
-
-              <div className="mt-4 space-y-3">
-                {syncLogs.map((log) => (
-                  <div
-                    key={log.id}
-                    className="rounded-2xl border border-[#EAE4D9] bg-[#FAF8F4] p-3.5"
+              {filteredAdminProducts.length > adminVisibleCount && (
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setAdminVisibleCount((c) => c + ADMIN_PAGE_STEP)}
+                    className="rounded-full bg-[#181715] px-4 py-2 text-xs font-bold text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-[#181715]">
-                        {new Date(log.timestamp).toLocaleString("th-TH")}
-                      </span>
-                      <div className="flex items-center gap-1.5">
-                        <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-stone-600 ring-1 ring-stone-200">
+                    โหลดเพิ่ม +{Math.min(ADMIN_PAGE_STEP, filteredAdminProducts.length - adminVisibleCount)} (เหลือ {filteredAdminProducts.length - adminVisibleCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAdminVisibleCount(filteredAdminProducts.length)}
+                    className="rounded-full border border-[#D8D0C3] bg-white px-4 py-2 text-xs font-semibold text-stone-700 dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-300"
+                  >
+                    แสดงทั้งหมด
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
+
+          {/* ==================== TAB: FILTERED POSTS (ANNOUNCEMENTS) & SYNC LOGS ==================== */}
+          {activeTab === "filtered-logs" && (
+            <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs sm:p-5 lg:col-span-6 dark:border-[#2C2A26] dark:bg-[#191816]">
+                <h2 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+                  โพสต์ประกาศ / ไม่ใช่สินค้า ({filteredOutItems.length})
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-stone-500 dark:text-stone-400">
+                  โพสต์แจ้งเลขพัสดุ รีวิวลูกค้า หรือประกาศล็อตใหม่จาก IG ที่ระบบซ่อนไว้ไม่ให้ปนกับหน้าร้าน (กดกู้คืนเป็นสินค้าได้หากคัดผิด)
+                </p>
+
+                <div className="mt-3.5 space-y-2.5">
+                  {filteredOutItems.length === 0 ? (
+                    <p className="rounded-xl bg-[#FAF8F4] p-5 text-center text-xs text-stone-500 dark:bg-[#22201D] dark:text-stone-400">
+                      ไม่มีโพสต์ที่ถูกซ่อนไว้
+                    </p>
+                  ) : (
+                    filteredOutItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className="rounded-xl border border-[#EAE4D9] bg-[#FAF8F4] p-3 dark:border-[#2E2B27] dark:bg-[#22201D]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
+                            ซ่อนจากหน้าร้าน
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handlePatchProduct(item.id, {
+                                isProduct: true,
+                                group: "shirt",
+                                category: "เสื้อยืด",
+                              })
+                            }
+                            className="text-xs font-bold text-[#181715] underline hover:text-emerald-700 dark:text-stone-200 dark:hover:text-emerald-400"
+                          >
+                            กู้คืนเป็นสินค้า
+                          </button>
+                        </div>
+                        <p className="mt-1.5 whitespace-pre-line text-xs leading-relaxed text-stone-700 dark:text-stone-300">
+                          {item.rawCaption}
+                        </p>
+                        {item.aiReason && (
+                          <p className="mt-1.5 text-[11px] font-medium text-rose-700 dark:text-rose-400">
+                            เหตุผล: {item.aiReason}
+                          </p>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs sm:p-5 lg:col-span-6 dark:border-[#2C2A26] dark:bg-[#191816]">
+                <h2 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+                  ประวัติการซิงก์ IG
+                </h2>
+                <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+                  บันทึกการดึงโพสต์ใหม่และการอัปเดตสถานะ SOLD / ติดจอง
+                </p>
+
+                <div className="mt-3.5 space-y-2.5">
+                  {syncLogs.map((log) => (
+                    <div
+                      key={log.id}
+                      className="rounded-xl border border-[#EAE4D9] bg-[#FAF8F4] p-3 dark:border-[#2E2B27] dark:bg-[#22201D]"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <span className="text-xs font-bold text-[#181715] dark:text-[#F5F2EB]">
+                          {new Date(log.timestamp).toLocaleString("th-TH")}
+                        </span>
+                        <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-stone-600 ring-1 ring-stone-200 dark:bg-[#191816] dark:text-stone-300 dark:ring-[#34312D]">
                           {log.mode === "live-ig"
                             ? "Meta IG API"
                             : log.mode === "behold"
-                            ? "Behold.so Feed"
+                            ? "Behold.so"
                             : log.mode === "apify"
-                            ? "Apify Multi-LOT"
-                            : log.mode === "manual-test"
-                            ? "ทดสอบวางแคปชัน"
+                            ? "Apify"
                             : "IG Sync"}
                         </span>
-                        <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
-                          {log.aiEngine === "gemini" ? "Gemini AI" : "Local AI"}
-                        </span>
+                      </div>
+                      <p className="mt-1 text-xs font-semibold text-stone-800 dark:text-stone-200">
+                        {log.summary}
+                      </p>
+                      <ul className="mt-1 space-y-0.5 text-[11px] text-stone-600 dark:text-stone-400">
+                        {log.details.map((d, idx) => (
+                          <li key={idx}>• {d}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* ==================== TAB: CAPTION TESTER ==================== */}
+          {activeTab === "ai-tester" && (
+            <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs sm:p-5 lg:col-span-7 dark:border-[#2C2A26] dark:bg-[#191816]">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-amber-500" />
+                  <h2 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+                    ทดสอบอ่านแคปชัน IG
+                  </h2>
+                </div>
+                <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
+                  วางแคปชันจากโพสต์ร้านเพื่อเช็กว่าระบบแยกหมวด สี ไซส์ ราคา และสถานะได้ตรงไหม
+                </p>
+
+                <div className="mt-3 flex flex-wrap gap-1.5">
+                  {CAPTION_PRESETS.map((preset) => (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() => {
+                        setTestCaption(preset.caption);
+                        setTestOwnerComment(preset.ownerComment);
+                        setTestImageUrl(preset.imageUrl);
+                        setAiPreview(null);
+                      }}
+                      className="rounded-full border border-[#E2DCD1] bg-[#FAF8F4] px-2.5 py-1 text-[11px] font-semibold text-stone-700 hover:border-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-300"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="mt-3 space-y-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold text-stone-700 dark:text-stone-300">
+                      แคปชัน IG
+                    </label>
+                    <textarea
+                      rows={5}
+                      value={testCaption}
+                      onChange={(e) => setTestCaption(e.target.value)}
+                      placeholder="วางแคปชันโพสต์ IG ที่นี่..."
+                      className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] p-2.5 text-xs text-[#181715] focus:border-[#181715] focus:outline-none sm:text-sm dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-stone-700 dark:text-stone-300">
+                        คอมเมนต์ร้าน (ถ้ามี)
+                      </label>
+                      <input
+                        type="text"
+                        value={testOwnerComment}
+                        onChange={(e) => setTestOwnerComment(e.target.value)}
+                        placeholder="เช่น ⚠️1คิวDM⚠️ หรือ SOLD"
+                        className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-3 py-2 text-xs text-[#181715] focus:border-[#181715] focus:outline-none dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-stone-700 dark:text-stone-300">
+                        รูปตัวอย่าง
+                      </label>
+                      <select
+                        value={testImageUrl}
+                        onChange={(e) => setTestImageUrl(e.target.value)}
+                        className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-3 py-2 text-xs text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                      >
+                        {SAMPLE_IMAGES.map((img) => (
+                          <option key={img.url} value={img.url}>
+                            {img.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={isTestingAi}
+                      onClick={() => handleRunAiTest(false)}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#181715] bg-white px-3.5 py-2 text-xs font-bold text-[#181715] disabled:opacity-50 dark:border-[#F3EFE8] dark:bg-[#22201D] dark:text-stone-100"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      <span>{isTestingAi ? "กำลังวิเคราะห์..." : "ทดสอบอ่านแคปชัน"}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={isTestingAi}
+                      onClick={() => handleRunAiTest(true)}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#181715] px-3.5 py-2 text-xs font-bold text-white disabled:opacity-50 dark:bg-[#F3EFE8] dark:text-[#111110]"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>เพิ่มลงแค็ตตาล็อก</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs sm:p-5 lg:col-span-5 dark:border-[#2C2A26] dark:bg-[#191816]">
+                <h3 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+                  ผลการแยกข้อมูล
+                </h3>
+                {!aiPreview ? (
+                  <div className="mt-4 rounded-xl border border-dashed border-[#DFD8CC] bg-[#FAF8F4] px-4 py-10 text-center dark:border-[#34312D] dark:bg-[#22201D]">
+                    <Wand2 className="mx-auto h-7 w-7 text-stone-400" />
+                    <p className="mt-2 text-xs font-semibold text-stone-600 dark:text-stone-400">
+                      กด &ldquo;ทดสอบอ่านแคปชัน&rdquo; เพื่อดูผลลัพธ์
+                    </p>
+                  </div>
+                ) : (
+                  <div className="mt-3 space-y-2.5">
+                    <div
+                      className={`flex items-start gap-2 rounded-xl border p-3 text-xs ${
+                        aiPreview.isProduct
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-950 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-200"
+                          : "border-rose-200 bg-rose-50 text-rose-950 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-200"
+                      }`}
+                    >
+                      {aiPreview.isProduct ? (
+                        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                      ) : (
+                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                      )}
+                      <div>
+                        <p className="font-bold">
+                          {aiPreview.isProduct ? "เป็นโพสต์ขายสินค้า" : "ซ่อนอัตโนมัติ (ไม่ใช่สินค้า)"}
+                        </p>
+                        <p className="mt-0.5 opacity-90">{aiPreview.reason}</p>
                       </div>
                     </div>
-                    <p className="mt-1.5 text-xs font-semibold text-stone-800">{log.summary}</p>
-                    <ul className="mt-1.5 space-y-0.5 text-[11px] text-stone-600">
-                      {log.details.map((d, idx) => (
-                        <li key={idx}>• {d}</li>
-                      ))}
-                    </ul>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </section>
-        )}
 
-        {/* ==================== TAB 4: FREE IG FEED CONNECTORS (Behold.so / Apify / Meta) ==================== */}
-        {activeTab === "ig-api-guide" && (
-          <section className="mt-5 space-y-5">
-            {/* Option 1 & 2: Ready-to-Use Free Connectors */}
-            <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-              {/* Behold.so Connector */}
-              <div className="rounded-3xl border border-emerald-200 bg-white p-5 shadow-2xs">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[10px] font-extrabold text-amber-900">
-                      Behold.so · ตัวฟรีได้ 6 โพสต์ / อัปเดตวันละ 1 ครั้ง
-                    </span>
-                    <h2 className="mt-2 text-base font-extrabold text-[#181715]">
-                      เชื่อมต่อผ่าน Behold.so (JSON Feed ฟรี)
-                    </h2>
-                  </div>
-                  <a
-                    href="https://behold.so"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="shrink-0 rounded-full border border-[#DFD8CC] px-3 py-1.5 text-xs font-bold text-[#181715] hover:border-[#181715]"
-                  >
-                    เปิด Behold.so →
-                  </a>
-                </div>
-                <ol className="mt-3 space-y-1.5 text-xs leading-relaxed text-stone-600">
-                  <li>1. สมัครฟรีที่ <strong>behold.so</strong> (ใช้มือถือทำได้เลย 1 นาที)</li>
-                  <li>2. กดเชื่อมบัญชี <code>@{config.igUsername}</code> → สร้าง Feed แบบ <strong>JSON Feed</strong></li>
-                  <li>3. ก๊อปลิงก์ <code>https://feeds.behold.so/...</code> มาวางด้านล่างแล้วกดดึงได้เลย (ได้รูปต้นฉบับครบทุกสไลด์ + รูปไม่หมดอายุ!)</li>
-                </ol>
-
-                <div className="mt-4 space-y-2.5">
-                  <input
-                    type="url"
-                    value={beholdUrl}
-                    onChange={(e) => setBeholdUrl(e.target.value)}
-                    placeholder="https://feeds.behold.so/xxxxxxxxxxxx"
-                    className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2.5 text-xs text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    disabled={isSyncing || !beholdUrl.trim()}
-                    onClick={() =>
-                      handleSync(false, {
-                        beholdFeedUrl: beholdUrl.trim(),
-                        replaceCatalog: replaceOnImport,
-                      })
-                    }
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-emerald-700 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-emerald-800 disabled:opacity-45"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`} />
-                    <span>ดึงโพสต์ + รูปทุกสไลด์จาก Behold.so ทันที</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Apify Multi-LOT Connector */}
-              <div className="rounded-3xl border border-indigo-200 bg-white p-5 shadow-2xs">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <span className="rounded-full bg-indigo-100 px-2.5 py-0.5 text-[10px] font-extrabold text-indigo-900">
-                      แนะนำ #2 · ฟรี $5/เดือน · ดึงหลาย LOT รวดเดียว
-                    </span>
-                    <h2 className="mt-2 text-base font-extrabold text-[#181715]">
-                      ดึงหลาย LOT ย้อนหลังผ่าน Apify (ไม่ต้องเชื่อม IG ร้าน)
-                    </h2>
-                  </div>
-                  <a
-                    href="https://console.apify.com/settings/integrations"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="shrink-0 rounded-full border border-[#DFD8CC] px-3 py-1.5 text-xs font-bold text-[#181715] hover:border-[#181715]"
-                  >
-                    ขอ Token ฟรี →
-                  </a>
-                </div>
-                <ol className="mt-3 space-y-1.5 text-xs leading-relaxed text-stone-600">
-                  <li>1. สมัครฟรีที่ <strong>apify.com</strong> (ล็อกอินด้วย Google ได้เลย ได้เครดิตฟรี $5/เดือน)</li>
-                  <li>2. ไปที่ <strong>Settings → API & Integrations</strong> → กด Copy <strong>Personal API token</strong></li>
-                  <li>3. วาง Token ด้านล่างแล้วเลือกจำนวนโพสต์ (เช่น <strong>100 โพสต์</strong> จะกวาดทั้ง LOT 238 + LOT 237 + เสื้อ/กางเกง/กระเป๋า ครบทุกรูปสไลด์!)</li>
-                </ol>
-
-                <div className="mt-4 space-y-2.5">
-                  <div className="flex gap-2">
-                    <input
-                      type="password"
-                      value={apifyToken}
-                      onChange={(e) => setApifyToken(e.target.value)}
-                      placeholder="apify_api_xxxxxxxxxxxxxxxxxxxx"
-                      className="flex-1 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2.5 text-xs text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none"
-                    />
-                    <select
-                      aria-label="จำนวนโพสต์ที่จะดึง"
-                      value={apifyLimit}
-                      onChange={(e) => setApifyLimit(Number(e.target.value))}
-                      className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-2 text-xs font-bold text-[#181715]"
-                    >
-                      <option value={30}>30 โพสต์</option>
-                      <option value={60}>60 โพสต์</option>
-                      <option value={100}>100 โพสต์ (หลาย LOT)</option>
-                      <option value={150}>150 โพสต์</option>
-                    </select>
-                  </div>
-
-                  <label className="flex cursor-pointer items-center gap-2 text-[11px] text-stone-600">
-                    <input
-                      type="checkbox"
-                      checked={replaceOnImport}
-                      onChange={(e) => setReplaceOnImport(e.target.checked)}
-                      className="accent-[#181715]"
-                    />
-                    <span>ล้างรายการเก่าแล้วแทนที่ด้วยข้อมูลสดทั้งหมด</span>
-                  </label>
-
-                  <button
-                    type="button"
-                    disabled={isSyncing || !apifyToken.trim()}
-                    onClick={() =>
-                      handleSync(false, {
-                        apifyToken: apifyToken.trim(),
-                        apifyResultsLimit: apifyLimit,
-                        replaceCatalog: replaceOnImport,
-                      })
-                    }
-                    className="inline-flex w-full items-center justify-center gap-2 rounded-2xl bg-indigo-700 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-indigo-800 disabled:opacity-45"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`} />
-                    <span>
-                      {isSyncing
-                        ? "กำลังกวาดโพสต์หลาย LOT จาก Apify (รอประมาณ 15–30 วินาที)..."
-                        : `ดึง ${apifyLimit} โพสต์หลาย LOT จาก @${config.igUsername} ทันที`}
-                    </span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Option 3: Official Meta IG API Guide */}
-            <div className="rounded-3xl border border-[#E6E0D5] bg-white p-6 shadow-2xs">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EFECE5] pb-4">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <KeyRound className="h-5 w-5 text-pink-600" />
-                    <h2 className="text-base font-extrabold text-[#181715] sm:text-lg">
-                      ทางเลือก #3: Instagram API ของ Meta โดยตรง (ฟรีตลอดชีพ)
-                    </h2>
-                  </div>
-                  <p className="mt-1 text-xs text-stone-500">
-                    นำค่า <code>BEHOLD_FEED_URL</code>, <code>APIFY_API_TOKEN</code> หรือ{" "}
-                    <code>IG_ACCESS_TOKEN</code> + <code>GEMINI_API_KEY</code> ไปใส่ใน Vercel Environment Variables เพื่อซิงก์ถาวร
-                  </p>
-                </div>
-                <a
-                  href="https://developers.facebook.com/apps/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="rounded-full bg-[#181715] px-4 py-2 text-xs font-bold text-white hover:bg-stone-800"
-                >
-                  เปิด Meta for Developers →
-                </a>
-              </div>
-
-              <pre className="mt-4 overflow-x-auto rounded-2xl bg-[#181715] p-4 text-xs text-stone-100">
-{`# เลือกใส่อย่างใดอย่างหนึ่ง ใน Vercel Settings -> Environment Variables
-BEHOLD_FEED_URL=https://feeds.behold.so/xxxxxxxx
-# หรือ
-APIFY_API_TOKEN=apify_api_xxxxxxxxxxxxxxxx
-# หรือ (ของ Meta โดยตรง)
-IG_ACCESS_TOKEN=IGAAxxxxxxxxxxxxxxxx
-IG_USER_ID=me
-
-# แนะนำให้ใส่ด้วย เพื่อให้ Gemini AI ดูสีเสื้อ/กางเกง/กระเป๋าจากรูปจริงอัตโนมัติ
-GEMINI_API_KEY=AIzaSyxxxxxxxxxxxxxxxx`}
-              </pre>
-            </div>
-          </section>
-        )}
-
-        {/* ==================== TAB 5: SECURITY & CHANGE PASSWORD ==================== */}
-        {activeTab === "security" && (
-          <section className="mt-5 grid grid-cols-1 gap-6 lg:grid-cols-12">
-            <div className="rounded-3xl border border-[#E6E0D5] bg-white p-5 shadow-2xs sm:p-6 lg:col-span-7">
-              <div className="flex items-center gap-2">
-                <KeyRound className="h-5 w-5 text-[#233754]" />
-                <h2 className="text-base font-extrabold text-[#181715] sm:text-lg">
-                  เปลี่ยนรหัสผ่านเข้าหน้าแอดมิน
-                </h2>
-              </div>
-              <p className="mt-1 text-xs text-stone-500">
-                รหัสผ่านจะถูกเข้ารหัสแบบ Salted Scrypt และบันทึกอย่างปลอดภัย เมื่อเปลี่ยนรหัสแล้วอุปกรณ์อื่นที่เคยล็อกอินไว้จะต้องกรอกรหัสใหม่ทันที
-              </p>
-
-              <form onSubmit={handleChangePassword} className="mt-5 space-y-4">
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-stone-700">
-                    รหัสผ่านปัจจุบัน
-                  </label>
-                  <input
-                    type={showPasswords ? "text" : "password"}
-                    value={currentPassword}
-                    onChange={(e) => setCurrentPassword(e.target.value)}
-                    autoComplete="current-password"
-                    placeholder="กรอกรหัสผ่านปัจจุบัน..."
-                    className="w-full rounded-2xl border border-[#DFD8CC] bg-[#FAF8F4] px-3.5 py-2.5 text-sm font-medium focus:border-[#181715] focus:bg-white focus:outline-none"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-bold text-stone-700">
-                      รหัสผ่านใหม่ (อย่างน้อย 6 ตัวอักษร)
-                    </label>
-                    <input
-                      type={showPasswords ? "text" : "password"}
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      autoComplete="new-password"
-                      placeholder="ตั้งรหัสผ่านใหม่..."
-                      className="w-full rounded-2xl border border-[#DFD8CC] bg-[#FAF8F4] px-3.5 py-2.5 text-sm font-medium focus:border-[#181715] focus:bg-white focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-bold text-stone-700">
-                      ยืนยันรหัสผ่านใหม่
-                    </label>
-                    <input
-                      type={showPasswords ? "text" : "password"}
-                      value={confirmPassword}
-                      onChange={(e) => setConfirmPassword(e.target.value)}
-                      autoComplete="new-password"
-                      placeholder="กรอกรหัสผ่านใหม่อีกครั้ง..."
-                      className="w-full rounded-2xl border border-[#DFD8CC] bg-[#FAF8F4] px-3.5 py-2.5 text-sm font-medium focus:border-[#181715] focus:bg-white focus:outline-none"
-                    />
-                  </div>
-                </div>
-
-                <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-stone-600">
-                  <input
-                    type="checkbox"
-                    checked={showPasswords}
-                    onChange={(e) => setShowPasswords(e.target.checked)}
-                    className="accent-[#181715]"
-                  />
-                  <span>แสดงรหัสผ่านที่พิมพ์</span>
-                </label>
-
-                {passwordFeedback && (
-                  <div
-                    className={`rounded-2xl border px-3.5 py-2.5 text-xs font-semibold ${
-                      passwordFeedback.type === "success"
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                        : "border-rose-200 bg-rose-50 text-rose-700"
-                    }`}
-                  >
-                    {passwordFeedback.text}
+                    {aiPreview.isProduct && (
+                      <div className="grid grid-cols-2 gap-2 text-xs">
+                        <div className="col-span-2 rounded-xl bg-[#FAF8F4] p-2.5 dark:bg-[#22201D]">
+                          <span className="text-[10.5px] text-stone-500 dark:text-stone-400">ชื่อสินค้า</span>
+                          <p className="mt-0.5 font-bold text-[#181715] dark:text-[#F5F2EB]">
+                            {aiPreview.title}
+                          </p>
+                        </div>
+                        <div className="rounded-xl bg-[#FAF8F4] p-2.5 dark:bg-[#22201D]">
+                          <span className="text-[10.5px] text-stone-500 dark:text-stone-400">หมวด</span>
+                          <p className="mt-0.5 font-bold text-[#181715] dark:text-[#F5F2EB]">
+                            {aiPreview.category}
+                          </p>
+                        </div>
+                        <div className="rounded-xl bg-[#FAF8F4] p-2.5 dark:bg-[#22201D]">
+                          <span className="text-[10.5px] text-stone-500 dark:text-stone-400">สี</span>
+                          <p className="mt-0.5 flex items-center gap-1.5 font-bold text-[#181715] dark:text-[#F5F2EB]">
+                            <span
+                              className="h-2.5 w-2.5 rounded-full border border-stone-300"
+                              style={{ backgroundColor: aiPreview.colorHex }}
+                            />
+                            สี{aiPreview.color}
+                          </p>
+                        </div>
+                        <div className="rounded-xl bg-[#FAF8F4] p-2.5 dark:bg-[#22201D]">
+                          <span className="text-[10.5px] text-stone-500 dark:text-stone-400">ขนาด</span>
+                          <p className="mt-0.5 font-bold text-[#181715] dark:text-[#F5F2EB]">
+                            {aiPreview.size}
+                          </p>
+                        </div>
+                        <div className="rounded-xl bg-[#FAF8F4] p-2.5 dark:bg-[#22201D]">
+                          <span className="text-[10.5px] text-stone-500 dark:text-stone-400">ราคา & สถานะ</span>
+                          <p className="mt-0.5 font-bold text-[#181715] dark:text-[#F5F2EB]">
+                            {aiPreview.price ? `฿${aiPreview.price.toLocaleString()}` : "-"} ·{" "}
+                            {STATUS_LABELS[aiPreview.status].label}
+                          </p>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
+              </div>
+            </section>
+          )}
 
-                <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                  <button
-                    type="submit"
-                    disabled={savingPassword}
-                    className="inline-flex items-center gap-2 rounded-2xl bg-[#181715] px-5 py-2.5 text-xs font-bold text-white shadow-xs transition hover:bg-stone-800 disabled:opacity-50 sm:text-sm"
-                  >
-                    <Save className="h-4 w-4" />
-                    <span>{savingPassword ? "กำลังบันทึก..." : "บันทึกรหัสผ่านใหม่"}</span>
-                  </button>
+          {/* ==================== TAB: IG API CONNECTORS ==================== */}
+          {activeTab === "ig-api-guide" && (
+            <section className="space-y-4">
+              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs dark:border-emerald-800/70 dark:bg-emerald-950/40">
+                <p className="font-extrabold text-emerald-900 dark:text-emerald-200">
+                  สถานะปัจจุบัน: {runtime.igMode}
+                </p>
+                <p className="mt-1 text-emerald-800 dark:text-emerald-300">
+                  เว็บเชื่อมต่อกับ Meta Instagram Graph API โดยตรงแล้ว (ดึงโพสต์ + คอมเมนต์ + ซิงก์ SOLD อัตโนมัติ) ส่วนด้านล่างเป็นช่องทางสำรอง (Behold.so / Apify)
+                </p>
+              </div>
 
+              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+                {/* Behold.so */}
+                <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs dark:border-[#2C2A26] dark:bg-[#191816]">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                      Behold.so (JSON Feed)
+                    </h2>
+                    <a
+                      href="https://behold.so"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-full border border-[#DFD8CC] px-2.5 py-1 text-[11px] font-bold text-[#181715] dark:border-[#34312D] dark:text-stone-200"
+                    >
+                      เปิดเว็บ →
+                    </a>
+                  </div>
+                  <div className="mt-3 space-y-2">
+                    <input
+                      type="url"
+                      value={beholdUrl}
+                      onChange={(e) => setBeholdUrl(e.target.value)}
+                      placeholder="https://feeds.behold.so/xxxxxxxxxxxx"
+                      className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2 text-xs text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                    />
+                    <button
+                      type="button"
+                      disabled={isSyncing || !beholdUrl.trim()}
+                      onClick={() =>
+                        handleSync(false, {
+                          beholdFeedUrl: beholdUrl.trim(),
+                          replaceCatalog: replaceOnImport,
+                        })
+                      }
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-45"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`} />
+                      <span>ดึงจาก Behold.so</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Apify */}
+                <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs dark:border-[#2C2A26] dark:bg-[#191816]">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="text-sm font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                      Apify (ดึงหลาย LOT)
+                    </h2>
+                    <a
+                      href="https://console.apify.com/settings/integrations"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="rounded-full border border-[#DFD8CC] px-2.5 py-1 text-[11px] font-bold text-[#181715] dark:border-[#34312D] dark:text-stone-200"
+                    >
+                      Token →
+                    </a>
+                  </div>
+                  <div className="mt-3 space-y-2">
+                    <div className="flex gap-2">
+                      <input
+                        type="password"
+                        value={apifyToken}
+                        onChange={(e) => setApifyToken(e.target.value)}
+                        placeholder="apify_api_xxxx"
+                        className="min-w-0 flex-1 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2 text-xs text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                      />
+                      <select
+                        aria-label="จำนวนโพสต์"
+                        value={apifyLimit}
+                        onChange={(e) => setApifyLimit(Number(e.target.value))}
+                        className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2 py-2 text-xs font-bold text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                      >
+                        <option value={30}>30 โพสต์</option>
+                        <option value={60}>60 โพสต์</option>
+                        <option value={100}>100 โพสต์</option>
+                      </select>
+                    </div>
+                    <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-stone-600 dark:text-stone-400">
+                      <input
+                        type="checkbox"
+                        checked={replaceOnImport}
+                        onChange={(e) => setReplaceOnImport(e.target.checked)}
+                        className="accent-[#181715]"
+                      />
+                      <span>ล้างรายการเก่าแล้วแทนที่ทั้งหมด</span>
+                    </label>
+                    <button
+                      type="button"
+                      disabled={isSyncing || !apifyToken.trim()}
+                      onClick={() =>
+                        handleSync(false, {
+                          apifyToken: apifyToken.trim(),
+                          apifyResultsLimit: apifyLimit,
+                          replaceCatalog: replaceOnImport,
+                        })
+                      }
+                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-45"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`} />
+                      <span>ดึง {apifyLimit} โพสต์จาก Apify</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* ==================== TAB: SECURITY & IG WEBHOOK ==================== */}
+          {activeTab === "security" && (
+            <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs sm:p-5 lg:col-span-7 dark:border-[#2C2A26] dark:bg-[#191816]">
+                <div className="flex items-center gap-2">
+                  <KeyRound className="h-4 w-4 text-[#233754] dark:text-[#D5C5B2]" />
+                  <h2 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+                    เปลี่ยนรหัสผ่านแอดมิน
+                  </h2>
+                </div>
+
+                <form onSubmit={handleChangePassword} className="mt-3.5 space-y-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-stone-700 dark:text-stone-300">
+                      รหัสผ่านปัจจุบัน
+                    </label>
+                    <input
+                      type={showPasswords ? "text" : "password"}
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      autoComplete="current-password"
+                      placeholder="กรอกรหัสผ่านปัจจุบัน..."
+                      className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2 text-xs font-medium text-[#181715] sm:text-sm dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-stone-700 dark:text-stone-300">
+                        รหัสผ่านใหม่ (6+ ตัว)
+                      </label>
+                      <input
+                        type={showPasswords ? "text" : "password"}
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        autoComplete="new-password"
+                        placeholder="ตั้งรหัสผ่านใหม่..."
+                        className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2 text-xs font-medium text-[#181715] sm:text-sm dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                      />
+                    </div>
+                    <div>
+                      <label className="mb-1 block text-xs font-bold text-stone-700 dark:text-stone-300">
+                        ยืนยันรหัสใหม่
+                      </label>
+                      <input
+                        type={showPasswords ? "text" : "password"}
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        autoComplete="new-password"
+                        placeholder="กรอกอีกครั้ง..."
+                        className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2 text-xs font-medium text-[#181715] sm:text-sm dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                      />
+                    </div>
+                  </div>
+
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-stone-600 dark:text-stone-400">
+                    <input
+                      type="checkbox"
+                      checked={showPasswords}
+                      onChange={(e) => setShowPasswords(e.target.checked)}
+                      className="accent-[#181715]"
+                    />
+                    <span>แสดงรหัสผ่าน</span>
+                  </label>
+
+                  {passwordFeedback && (
+                    <div
+                      className={`rounded-xl border px-3 py-2 text-xs font-semibold ${
+                        passwordFeedback.type === "success"
+                          ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300"
+                          : "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300"
+                      }`}
+                    >
+                      {passwordFeedback.text}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="submit"
+                      disabled={savingPassword}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#181715] px-4 py-2 text-xs font-bold text-white disabled:opacity-50 dark:bg-[#F3EFE8] dark:text-[#111110]"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      <span>{savingPassword ? "กำลังบันทึก..." : "บันทึกรหัสผ่านใหม่"}</span>
+                    </button>
+                  </div>
+                </form>
+              </div>
+
+              <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs sm:p-5 lg:col-span-5 dark:border-[#2C2A26] dark:bg-[#191816]">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                  <h3 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+                    สถานะความปลอดภัย
+                  </h3>
+                </div>
+                <div className="mt-3 space-y-2 text-xs">
+                  <div className="flex items-center justify-between rounded-xl bg-[#FAF8F4] px-3 py-2 dark:bg-[#22201D]">
+                    <span className="text-stone-500 dark:text-stone-400">รหัสผ่าน</span>
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                        authMeta.isDefault
+                          ? "bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200"
+                          : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                      }`}
+                    >
+                      {authMeta.isDefault ? "รหัสเริ่มต้น" : "เปลี่ยนรหัสแล้ว"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between rounded-xl bg-[#FAF8F4] px-3 py-2 dark:bg-[#22201D]">
+                    <span className="text-stone-500 dark:text-stone-400">ที่เก็บ</span>
+                    <span className="font-bold text-[#181715] dark:text-stone-100">
+                      {authMeta.storage === "vercel-blob" ? "Private Blob" : "Local"}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between rounded-xl bg-[#FAF8F4] px-3 py-2 dark:bg-[#22201D]">
+                    <span className="text-stone-500 dark:text-stone-400">อัปเดตล่าสุด</span>
+                    <span className="font-bold text-[#181715] dark:text-stone-100">
+                      {authMeta.updatedAt
+                        ? new Date(authMeta.updatedAt).toLocaleDateString("th-TH")
+                        : "ยังไม่เคยเปลี่ยน"}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Meta IG Webhook Card */}
+              <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs sm:p-5 lg:col-span-12 dark:border-[#2C2A26] dark:bg-[#191816]">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Instagram className="h-4 w-4 text-pink-600 dark:text-pink-400" />
+                      <h3 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+                        IG Webhook & ปุ่มแชทอัตโนมัติ
+                      </h3>
+                    </div>
+                    <p className="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
+                      ส่งรายการตะกร้าเข้าแชท IG อัตโนมัติเมื่อลูกค้ากดสั่งจากหน้าเว็บ
+                    </p>
+                  </div>
                   <button
                     type="button"
-                    onClick={handleLogout}
-                    disabled={loggingOut}
-                    className="inline-flex items-center gap-1.5 rounded-2xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700 transition hover:bg-rose-600 hover:text-white"
+                    onClick={handleSetupIcebreaker}
+                    disabled={settingIcebreaker}
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3.5 py-2 text-xs font-bold text-white disabled:opacity-50"
                   >
-                    <LogOut className="h-4 w-4" />
-                    <span>ออกจากระบบทันที</span>
+                    <MessageSquare className="h-3.5 w-3.5" />
+                    <span>
+                      {settingIcebreaker ? "กำลังตั้งค่า..." : "ตั้งค่าปุ่ม Icebreaker IG"}
+                    </span>
                   </button>
                 </div>
-              </form>
-            </div>
 
-            <div className="rounded-3xl border border-[#E6E0D5] bg-white p-5 shadow-2xs sm:p-6 lg:col-span-5">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="h-5 w-5 text-emerald-600" />
-                <h3 className="text-base font-extrabold text-[#181715]">
-                  สถานะความปลอดภัยหลังบ้าน
-                </h3>
-              </div>
+                <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="rounded-xl border border-[#E6E0D5] bg-[#FAF8F4] p-2.5 text-xs dark:border-[#2E2B27] dark:bg-[#22201D]">
+                    <p className="text-[10.5px] font-bold text-stone-500 dark:text-stone-400">
+                      Callback URL
+                    </p>
+                    <code className="mt-0.5 block break-all font-mono text-[11px] font-bold text-[#181715] dark:text-stone-100">
+                      https://sapapsupap-store.vercel.app/api/ig-webhook
+                    </code>
+                  </div>
+                  <div className="rounded-xl border border-[#E6E0D5] bg-[#FAF8F4] p-2.5 text-xs dark:border-[#2E2B27] dark:bg-[#22201D]">
+                    <p className="text-[10.5px] font-bold text-stone-500 dark:text-stone-400">
+                      Verify Token
+                    </p>
+                    <code className="mt-0.5 block break-all font-mono text-[11px] font-bold text-[#181715] dark:text-stone-100">
+                      sapapsupap_ig_verify_2026
+                    </code>
+                  </div>
+                </div>
 
-              <div className="mt-4 space-y-2.5 text-xs">
-                <div className="flex items-center justify-between rounded-2xl bg-[#FAF8F4] px-3.5 py-2.5">
-                  <span className="text-stone-500">สถานะรหัสผ่าน</span>
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 font-bold ${
-                      authMeta.isDefault
-                        ? "bg-amber-100 text-amber-900"
-                        : "bg-emerald-100 text-emerald-800"
+                {icebreakerResult && (
+                  <div
+                    className={`mt-2.5 rounded-xl border px-3 py-2 text-xs font-semibold ${
+                      icebreakerResult.type === "success"
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300"
+                        : "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300"
                     }`}
                   >
-                    {authMeta.isDefault ? "กำลังใช้รหัสเริ่มต้น" : "เปลี่ยนรหัสส่วนตัวแล้ว"}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between rounded-2xl bg-[#FAF8F4] px-3.5 py-2.5">
-                  <span className="text-stone-500">พื้นที่เก็บรหัสผ่าน</span>
-                  <span className="font-bold text-[#181715]">
-                    {authMeta.storage === "vercel-blob"
-                      ? "Private Vercel Blob (ถาวร)"
-                      : "ไฟล์เครื่อง (Local)"}
-                  </span>
-                </div>
-
-                <div className="flex items-center justify-between rounded-2xl bg-[#FAF8F4] px-3.5 py-2.5">
-                  <span className="text-stone-500">เปลี่ยนรหัสล่าสุด</span>
-                  <span className="font-bold text-[#181715]">
-                    {authMeta.updatedAt
-                      ? new Date(authMeta.updatedAt).toLocaleString("th-TH")
-                      : "ยังไม่เคยเปลี่ยน"}
-                  </span>
-                </div>
-
-                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3 text-emerald-900">
-                  <p className="font-bold">ล็อกครบทั้งหน้าเว็บและ API หลังบ้าน</p>
-                  <p className="mt-1 leading-relaxed">
-                    ทั้งหน้า <code>/admin</code> และคำสั่งแก้ไข/ซิงก์สินค้าทั้งหมดต้องผ่านคุกกี้เซสชันที่ลงลายเซ็นแบบ{" "}
-                    <code>HttpOnly</code> เท่านั้น (อายุ 7 วัน) ลูกค้าทั่วไปเข้าหน้าร้านได้ปกติโดยไม่ติดรหัส
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* Meta IG Webhook Auto-Order Setup Card */}
-            <div className="rounded-3xl border border-[#E6E0D5] bg-white p-5 shadow-2xs sm:p-6 lg:col-span-12">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <Instagram className="h-5 w-5 text-pink-600" />
-                    <h3 className="text-base font-extrabold text-[#181715]">
-                      ตั้งค่า IG Webhook ส่งรายการตะกร้าเข้าแชทอัตโนมัติ (?ref=cart_xxx)
-                    </h3>
+                    {icebreakerResult.text}
                   </div>
-                  <p className="mt-1 text-xs text-stone-500">
-                    วาง Callback URL และ Verify Token ด้านล่างใน Meta Developers → Instagram → Webhooks แล้วติ๊ก{" "}
-                    <code>messages</code>, <code>messaging_postbacks</code>, และ <code>messaging_referral</code>
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={handleSetupIcebreaker}
-                  disabled={settingIcebreaker}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-4 py-2.5 text-xs font-bold text-white shadow-xs transition hover:brightness-105 disabled:opacity-50"
-                >
-                  <MessageSquare className="h-4 w-4" />
-                  <span>
-                    {settingIcebreaker
-                      ? "กำลังตั้งค่า Icebreaker..."
-                      : "ตั้งค่าปุ่ม Icebreaker บนแชท IG อัตโนมัติ"}
-                  </span>
-                </button>
+                )}
               </div>
+            </section>
+          )}
 
-              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div className="rounded-2xl border border-[#E6E0D5] bg-[#FAF8F4] p-3 text-xs">
-                  <p className="font-bold text-stone-500">Callback URL (วางใน Meta Developers)</p>
-                  <code className="mt-1 block break-all font-mono text-xs font-bold text-[#181715]">
-                    https://sapapsupap-store.vercel.app/api/ig-webhook
-                  </code>
-                </div>
-                <div className="rounded-2xl border border-[#E6E0D5] bg-[#FAF8F4] p-3 text-xs">
-                  <p className="font-bold text-stone-500">Verify Token (วางใน Meta Developers)</p>
-                  <code className="mt-1 block break-all font-mono text-xs font-bold text-[#181715]">
-                    sapapsupap_ig_verify_2026
-                  </code>
-                </div>
-              </div>
-
-              {icebreakerResult && (
-                <div
-                  className={`mt-3 rounded-2xl border px-3.5 py-2.5 text-xs font-semibold ${
-                    icebreakerResult.type === "success"
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                      : "border-rose-200 bg-rose-50 text-rose-700"
-                  }`}
-                >
-                  {icebreakerResult.text}
-                </div>
-              )}
+          {/* ==================== TAB: QR TEST LAB (Lazy-Mounted, Kept Alive!) ==================== */}
+          {qrPanelMounted && (
+            <div className={activeTab === "qr-test" ? "block" : "hidden"}>
+              <AdminQrTestPanel />
             </div>
-          </section>
-        )}
+          )}
+        </main>
+      </div>
 
-        {/* ==================== TAB: WEB ORDERS & CUSTOMERS ==================== */}
-        {activeTab === "web-orders" && <AdminOrdersPanel />}
+      {/* Mobile Sticky Bottom Quick Nav Bar */}
+      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-[#E6E0D5] bg-white/95 px-2 py-1.5 backdrop-blur-md lg:hidden dark:border-[#282623] dark:bg-[#161513]/95">
+        <div className="mx-auto grid max-w-md grid-cols-4 gap-1">
+          <button
+            type="button"
+            onClick={() => navigateTab("web-orders")}
+            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10.5px] font-bold transition ${
+              activeTab === "web-orders"
+                ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                : "text-stone-600 dark:text-stone-400"
+            }`}
+          >
+            <PackageCheck className="h-4 w-4" />
+            <span>ออเดอร์</span>
+            {ordersSummary.pendingOrders > 0 && (
+              <span className="absolute top-1 right-3 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-extrabold text-white">
+                {ordersSummary.pendingOrders}
+              </span>
+            )}
+          </button>
 
-        {/* ==================== TAB 6: TUNG NGERN QR & SLIP TEST LAB ==================== */}
-        {activeTab === "qr-test" && <AdminQrTestPanel />}
-      </main>
+          <button
+            type="button"
+            onClick={() => navigateTab("catalog")}
+            className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10.5px] font-bold transition ${
+              activeTab === "catalog"
+                ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                : "text-stone-600 dark:text-stone-400"
+            }`}
+          >
+            <ShoppingBag className="h-4 w-4" />
+            <span>สินค้า</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={openStorePreview}
+            className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10.5px] font-bold text-emerald-700 transition hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
+          >
+            <Smartphone className="h-4 w-4" />
+            <span>หน้าร้าน</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setDrawerOpen(true)}
+            className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10.5px] font-bold transition ${
+              activeTab !== "web-orders" && activeTab !== "catalog"
+                ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                : "text-stone-600 dark:text-stone-400"
+            }`}
+          >
+            <Menu className="h-4 w-4" />
+            <span>เมนูอื่น</span>
+          </button>
+        </div>
+      </nav>
 
       {/* Edit Product Modal */}
       {editingProduct && (
@@ -1988,38 +2156,48 @@ function EditProductModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 backdrop-blur-xs sm:items-center sm:p-4"
       onClick={onClose}
     >
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-3xl bg-white p-6 shadow-2xl"
+        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl dark:bg-[#191816]"
       >
-        <h3 className="text-lg font-extrabold text-[#181715]">
-          แก้ไขข้อมูลสินค้า [{product.code}]
-        </h3>
-        <p className="mt-0.5 text-xs text-stone-500">
-          แก้ค่าที่ AI อ่านพลาดได้ทันที (ไม่กระทบโพสต์จริงบน Instagram)
-        </p>
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-base font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+            แก้ไขสินค้า [{product.code}]
+          </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1 text-stone-400 hover:text-stone-600 dark:hover:text-stone-200"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
 
-        <div className="mt-4 grid grid-cols-2 gap-3 text-sm">
+        <div className="mt-3.5 grid grid-cols-2 gap-2.5 text-xs">
           <div className="col-span-2">
-            <label className="mb-1 block text-xs font-semibold text-stone-600">ชื่อสินค้า</label>
+            <label className="mb-1 block font-semibold text-stone-600 dark:text-stone-400">
+              ชื่อสินค้า
+            </label>
             <input
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              className="w-full rounded-xl border border-[#DFD8CC] px-3 py-2 text-sm"
+              className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2 text-xs text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-stone-600">กลุ่มสินค้า</label>
+            <label className="mb-1 block font-semibold text-stone-600 dark:text-stone-400">
+              หมวดหลัก
+            </label>
             <select
               value={group}
               onChange={(e) => setGroup(e.target.value as ProductRecord["group"])}
-              className="w-full rounded-xl border border-[#DFD8CC] px-3 py-2 text-sm"
+              className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-2 text-xs text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
             >
               <option value="shirt">เสื้อ</option>
               <option value="pants">กางเกง</option>
@@ -2029,11 +2207,13 @@ function EditProductModal({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-stone-600">ประเภท</label>
+            <label className="mb-1 block font-semibold text-stone-600 dark:text-stone-400">
+              ประเภท
+            </label>
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
-              className="w-full rounded-xl border border-[#DFD8CC] px-3 py-2 text-sm"
+              className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-2 text-xs text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
             >
               {ALL_CATEGORIES.map((c) => (
                 <option key={c} value={c}>
@@ -2044,11 +2224,11 @@ function EditProductModal({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-stone-600">สี</label>
+            <label className="mb-1 block font-semibold text-stone-600 dark:text-stone-400">สี</label>
             <select
               value={color}
               onChange={(e) => setColor(e.target.value)}
-              className="w-full rounded-xl border border-[#DFD8CC] px-3 py-2 text-sm"
+              className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-2 text-xs text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
             >
               {COLOR_PALETTE.map((c) => (
                 <option key={c.name} value={c.name}>
@@ -2059,68 +2239,72 @@ function EditProductModal({
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-stone-600">
-              ขนาดจริง (เช่น เอว 30-33 ยาว 30 หรือ อก 44 ยาว 28)
+            <label className="mb-1 block font-semibold text-stone-600 dark:text-stone-400">
+              ขนาด
             </label>
             <input
               type="text"
               value={size}
               onChange={(e) => setSize(e.target.value)}
-              placeholder="เอว 30-33 ยาว 30"
-              className="w-full rounded-xl border border-[#DFD8CC] px-3 py-2 text-sm"
+              placeholder="อก 44 ยาว 28"
+              className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-2 text-xs text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-stone-600">ราคา (บาท)</label>
+            <label className="mb-1 block font-semibold text-stone-600 dark:text-stone-400">
+              ราคา (บาท)
+            </label>
             <input
               type="number"
               value={price}
               onChange={(e) => setPrice(e.target.value)}
-              className="w-full rounded-xl border border-[#DFD8CC] px-3 py-2 text-sm"
+              className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-2 text-xs text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
             />
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-semibold text-stone-600">สถานะ</label>
+            <label className="mb-1 block font-semibold text-stone-600 dark:text-stone-400">
+              สถานะ
+            </label>
             <select
               value={status}
               onChange={(e) => setStatus(e.target.value as StockStatus)}
-              className="w-full rounded-xl border border-[#DFD8CC] px-3 py-2 text-sm"
+              className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-2 text-xs text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
             >
-              <option value="available">พร้อมส่ง</option>
+              <option value="available">ตัวว่าง</option>
               <option value="reserved">ติดจอง</option>
-              <option value="sold">ขายแล้ว (SOLD)</option>
+              <option value="sold">ขายแล้ว</option>
             </select>
           </div>
 
           <div className="col-span-2">
-            <label className="mb-1 block text-xs font-semibold text-stone-600">
-              สัดส่วน (อก/ยาว หรือ กว้าง×สูง cm)
+            <label className="mb-1 block font-semibold text-stone-600 dark:text-stone-400">
+              สัดส่วน
             </label>
             <input
               type="text"
               value={measurements}
               onChange={(e) => setMeasurements(e.target.value)}
-              className="w-full rounded-xl border border-[#DFD8CC] px-3 py-2 text-sm"
+              className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2 text-xs text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
             />
           </div>
 
           <div className="col-span-2">
-            <label className="mb-1 block text-xs font-semibold text-stone-600">
-              ทรงเสื้อ / ความจุกระเป๋า
+            <label className="mb-1 block font-semibold text-stone-600 dark:text-stone-400">
+              รายละเอียดทรง / ความจุ
             </label>
             <input
               type="text"
               value={fitOrCapacity}
               onChange={(e) => setFitOrCapacity(e.target.value)}
-              className="w-full rounded-xl border border-[#DFD8CC] px-3 py-2 text-sm"
+              className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2 text-xs text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
             />
           </div>
 
           <div className="col-span-2">
-            <label className="mb-1.5 block text-xs font-semibold text-stone-600">
-              สไตล์ / โอกาสใส่
+            <label className="mb-1.5 block font-semibold text-stone-600 dark:text-stone-400">
+              สไตล์
             </label>
             <div className="flex flex-wrap gap-1.5">
               {ALL_STYLES.map((st) => {
@@ -2130,10 +2314,10 @@ function EditProductModal({
                     key={st}
                     type="button"
                     onClick={() => toggleStyle(st)}
-                    className={`rounded-full px-3 py-1 text-xs font-semibold transition ${
+                    className={`rounded-full px-2.5 py-1 text-[11px] font-semibold transition ${
                       selected
-                        ? "bg-[#181715] text-white"
-                        : "bg-[#F4F1EB] text-stone-700 hover:bg-[#EAE4D9]"
+                        ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                        : "bg-[#F4F1EB] text-stone-700 dark:bg-[#262421] dark:text-stone-300"
                     }`}
                   >
                     #{st}
@@ -2144,21 +2328,21 @@ function EditProductModal({
           </div>
         </div>
 
-        <div className="mt-6 flex justify-end gap-2">
+        <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-xl border border-[#DFD8CC] px-4 py-2 text-xs font-semibold text-stone-700"
+            className="rounded-xl border border-[#DFD8CC] px-4 py-2 text-xs font-semibold text-stone-700 dark:border-[#34312D] dark:text-stone-300"
           >
             ยกเลิก
           </button>
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#181715] px-5 py-2 text-xs font-bold text-white hover:bg-stone-800 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#181715] px-4 py-2 text-xs font-bold text-white disabled:opacity-50 dark:bg-[#F3EFE8] dark:text-[#111110]"
           >
             <Save className="h-3.5 w-3.5" />
-            <span>{saving ? "กำลังบันทึก..." : "บันทึกการแก้ไข"}</span>
+            <span>{saving ? "กำลังบันทึก..." : "บันทึก"}</span>
           </button>
         </div>
       </form>
