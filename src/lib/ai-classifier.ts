@@ -758,6 +758,7 @@ export async function classifyIgPostWithAI(params: {
   igUsername: string;
   config: Pick<StoreConfig, "syncSoldFromCaption" | "syncSoldFromOwnerComment">;
   visualColorHint?: { color: string; colorHex: string };
+  skipGemini?: boolean;
 }): Promise<AiClassificationResult> {
   const comments = params.comments ?? [];
   const local = classifyLocally(
@@ -769,7 +770,7 @@ export async function classifyIgPostWithAI(params: {
   );
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
-  if (!apiKey) {
+  if (params.skipGemini || !apiKey) {
     return local;
   }
 

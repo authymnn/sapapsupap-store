@@ -700,7 +700,6 @@ export async function runInstagramSync(options?: {
 
     if (
       !visualColorHint &&
-      !process.env.GEMINI_API_KEY?.trim() &&
       post.mediaUrl &&
       liveDecodesUsed < MAX_LIVE_COLOR_DECODES_PER_SYNC
     ) {
@@ -709,6 +708,7 @@ export async function runInstagramSync(options?: {
       if (detected) visualColorHint = detected;
     }
 
+    // Reserve GEMINI_API_KEY quota exclusively for real-time slip vision verification!
     const ai = await classifyIgPostWithAI({
       caption: post.caption,
       imageUrl: post.mediaUrl,
@@ -716,6 +716,7 @@ export async function runInstagramSync(options?: {
       igUsername: db.config.igUsername,
       config: db.config,
       visualColorHint,
+      skipGemini: process.env.ENABLE_GEMINI_CATALOG_CLASSIFIER !== "true",
     });
     if (ai.provider === "gemini") usedEngine = "gemini";
 
