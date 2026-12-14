@@ -49,6 +49,9 @@ export interface WebOrderSlipInfo {
   igBotSoldComments?: Array<{ code: string; igPostId: string; commentId: string }>;
   igBotSoldCommentErrors?: Array<{ code: string; error: string }>;
   igBotCommentsDeletedAt?: string;
+  igDmConfirmedAt?: string;
+  igDmConfirmedHandle?: string;
+  igDmLastReason?: string;
 }
 
 export type WebOrderStatus =
@@ -610,8 +613,8 @@ export async function upsertCustomerProfile(input: {
   return profile;
 }
 
-export async function listCustomers(limit = 100): Promise<CustomerProfile[]> {
-  const safeLimit = Math.min(limit, 200);
+export async function listCustomers(limit = 500): Promise<CustomerProfile[]> {
+  const safeLimit = Math.min(limit, 2000);
   const supa = getSupabaseConfig();
 
   if (supa?.mode === "rpc_bridge") {

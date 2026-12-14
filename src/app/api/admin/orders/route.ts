@@ -37,8 +37,8 @@ export async function GET(req: Request) {
 
   try {
     const [orders, customers, totalCustomers] = await Promise.all([
-      listWebOrders(80),
-      listCustomers(200),
+      listWebOrders(100),
+      listCustomers(1000),
       countTotalCustomers(),
     ]);
     return NextResponse.json({
@@ -64,12 +64,15 @@ export async function PATCH(req: Request) {
   try {
     const body = (await req.json().catch(() => ({}))) as {
       orderId?: string;
-      action?: "confirm_sold" | "cancel_release";
+      action?: "confirm_sold" | "cancel_release" | "resend_ig_dm";
     };
 
     const orderId = String(body.orderId || "").trim();
     const action = body.action;
-    if (!orderId || (action !== "confirm_sold" && action !== "cancel_release")) {
+    if (
+      !orderId ||
+      (action !== "confirm_sold" && action !== "cancel_release" && action !== "resend_ig_dm")
+    ) {
       return NextResponse.json({ ok: false, error: "ข้อมูลคำขอไม่ถูกต้อง" }, { status: 400 });
     }
 
@@ -79,6 +82,34 @@ export async function PATCH(req: Request) {
     }
 
     const nowIso = new Date().toISOString();
+
+    if (action === "resend_ig_dm") {
+      const dmMode = order.status === "confirmed" ? "confirmed" : "pending_review";
+      const dmRes = await sendWebOrderSummaryToCustomerIgDm(order, dmMode);
+      const updated: WebOrderRecord = {
+        ...order,
+        updatedAt: nowIso,
+        ...(order.slip
+          ? {
+              slip: {
+                ...order.slip,
+                ...(dmRes.sent ? { igDmConfirmedAt: nowIso } : {}),
+                ...(dmRes.resolvedIgHandle ? { igDmConfirmedHandle: dmRes.resolvedIgHandle } : {}),
+                igDmLastReason: dmRes.reason,
+              },
+            }
+          : {}),
+      };
+      await saveWebOrder(updated);
+      return NextResponse.json({
+        ok: true,
+        order: updated,
+        igDmConfirmed: dmRes.sent,
+        igDmReason: dmRes.reason,
+        igDmHandle: dmRes.resolvedIgHandle,
+        igDmError: dmRes.error,
+      });
+    }
 
     if (action === "confirm_sold") {
       const existingSold = order.slip?.igBotSoldComments ?? [];
@@ -99,6 +130,12 @@ export async function PATCH(req: Request) {
           : { posted: [], errors: [] };
       const mergedSoldComments = [...existingSold, ...soldRes.posted];
 
+      // 3. Send exact shop-style confirmation + packing block to customer's IG DM (resolves by @igHandle + live inbox!)
+      const dmRes = await sendWebOrderSummaryToCustomerIgDm(
+        { ...order, status: "confirmed", updatedAt: nowIso },
+        "confirmed"
+      );
+
       const updated: WebOrderRecord = {
         ...order,
         status: "confirmed",
@@ -113,12 +150,15 @@ export async function PATCH(req: Request) {
                     : order.slip.igBotCommentsDeletedAt,
                 igBotSoldComments: mergedSoldComments.length > 0 ? mergedSoldComments : undefined,
                 igBotSoldCommentErrors: soldRes.errors.length > 0 ? soldRes.errors : undefined,
+                ...(dmRes.sent ? { igDmConfirmedAt: nowIso } : {}),
+                ...(dmRes.resolvedIgHandle ? { igDmConfirmedHandle: dmRes.resolvedIgHandle } : {}),
+                igDmLastReason: dmRes.reason,
               },
             }
           : {}),
       };
 
-      const [, , dmRes] = await Promise.all([
+      await Promise.all([
         saveWebOrder(updated),
         setWebStockLocksForOrder(
           order.items.map((it) => ({ id: it.id, code: it.code })),
@@ -126,7 +166,6 @@ export async function PATCH(req: Request) {
           order.orderId,
           `🤖 ❌SOLD❌ (#${order.orderId})`
         ),
-        sendWebOrderSummaryToCustomerIgDm(updated, "confirmed"),
       ]);
       revalidateStorefrontCatalog();
 
@@ -134,6 +173,9 @@ export async function PATCH(req: Request) {
         ok: true,
         order: updated,
         igDmConfirmed: dmRes.sent,
+        igDmReason: dmRes.reason,
+        igDmHandle: dmRes.resolvedIgHandle,
+        igDmError: dmRes.error,
         igBotDeletedCount: deleteRes.deleted.length,
         igBotSoldPostedCodes: soldRes.posted.map((p) => p.code),
         igBotErrors: [...deleteRes.errors, ...soldRes.errors],

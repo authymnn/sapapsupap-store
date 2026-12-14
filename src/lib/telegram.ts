@@ -244,3 +244,64 @@ export async function sendTelegramTestMessage(): Promise<{ ok: boolean; error?: 
     };
   }
 }
+
+export async function sendTelegramBatchSummary(params: {
+  title: string;
+  count: number;
+  batchText: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  if (!token || !chatId) {
+    return { ok: false, error: "ยังไม่ได้ตั้งค่า TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID" };
+  }
+
+  const header = `📦 <b>${escapeHtml(params.title)}</b> (${params.count} ออเดอร์)\n\n`;
+  // Split cleanly on double-newlines so no single Telegram message exceeds 4096 chars
+  const chunks: string[] = [];
+  const blocks = params.batchText.split(/\n\n(?=\d+\.\n|ที่อยู่จัดส่ง:)/);
+  let current = "";
+  for (const blk of blocks) {
+    const candidate = current ? `${current}\n\n${blk}` : blk;
+    if (candidate.length > 3400 && current) {
+      chunks.push(current);
+      current = blk;
+    } else {
+      current = candidate;
+    }
+  }
+  if (current) chunks.push(current);
+  if (chunks.length === 0) chunks.push(params.batchText.slice(0, 3400));
+
+  try {
+    for (let i = 0; i < chunks.length; i++) {
+      const prefix =
+        chunks.length > 1
+          ? i === 0
+            ? header
+            : `📦 <b>${escapeHtml(params.title)} (ต่อ ${i + 1}/${chunks.length})</b>\n\n`
+          : header;
+      const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: chatId,
+          parse_mode: "HTML",
+          text: `${prefix}<pre>${escapeHtml(chunks[i])}</pre>`,
+          disable_web_page_preview: true,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) {
+        const txt = await res.text();
+        return { ok: false, error: `Telegram error (${res.status}): ${txt.slice(0, 180)}` };
+      }
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "ส่งสรุปรอบจัดส่งเข้า Telegram ไม่สำเร็จ",
+    };
+  }
+}

@@ -21,6 +21,19 @@ export interface IgDmImportResult {
   nextCursor?: string | null;
 }
 
+export interface IgDmConfirmedBatchOrder {
+  id: string;
+  source: "ig_dm";
+  confirmedAt: string;
+  customerName: string;
+  phone: string;
+  address: string;
+  postalCode?: string;
+  igHandle?: string;
+  itemCodes: string[];
+  packingBlock: string;
+}
+
 interface GraphDmMessage {
   id: string;
   message?: string;
@@ -36,13 +49,13 @@ interface GraphDmConversation {
 }
 
 const ADDRESS_SIGNAL_RE =
-  /(?:ต\.|ตำบล|แขวง|อ\.|อำเภอ|เขต|จ\.|จังหวัด|กทม|กรุงเทพ|หมู่|ม\.\s*\d|ซอย|ซ\.|ถนน|ถ\.|บ้านเลขที่|เลขที่|คอนโด|หอพัก|อาคาร|ตึก|อพาร์ท|ห้อง\s*\d|\d+\/\d+)/;
+  /(?:ต\.|ตำบล|แขวง|อ\.|อำเภอ|เขต|จ\.|จังหวัด|กทม|กรุงเทพ|หมู่|ม\.\s*\d|ซอย|ซ\.|ถนน|ถ\.|บ้านเลขที่|เลขที่|คอนโด|หอพัก|อาคาร|ตึก|อพาร์ท|ห้อง\s*\d|\d+\/\d+|นนทบุรี|ปทุมธานี|สมุทรปราการ|เชียงใหม่|ขอนแก่น|ชลบุรี|ภูเก็ต|สงขลา|นครราชสีมา|ระยอง|อุดรธานี|อุบลราชธานี|สุราษฎร์|เชียงราย|นครปฐม|สมุทรสาคร|อยุธยา|พิษณุโลก|ลำปาง|ราชบุรี|เพชรบุรี|สุพรรณบุรี|สระบุรี|บุรีรัมย์|สุรินทร์|ร้อยเอ็ด|มหาสารคาม|ฉะเชิงเทรา|ปราจีนบุรี|จันทบุรี|กาญจนบุรี|ตรัง|กระบี่|นครศรีธรรมราช|พัทลุง|ปัตตานี|ยะลา|นราธิวาส|ลำพูน|แพร่|น่าน|พะเยา|ตาก|สุโขทัย|กำแพงเพชร|นครสวรรค์|พิจิตร|เพชรบูรณ์|ลพบุรี|สิงห์บุรี|อ่างทอง|ชัยนาท|อุทัยธานี|นครนายก|สระแก้ว|ตราด|ประจวบ|ชุมพร|ระนอง|พังงา|สตูล|เลย|หนองคาย|หนองบัวลำภู|สกลนคร|นครพนม|มุกดาหาร|กาฬสินธุ์|ยโสธร|อำนาจเจริญ|ศรีสะเกษ|ชัยภูมิ|บึงกาฬ|แม่ฮ่องสอน|อุตรดิตถ์|สมุทรสงคราม)/;
 
 const SKIP_BOILERPLATE_RE =
   /(?:SAPAPSUPAP\.STORE|สภาพสุภาพ\.สโตร์|PRARAM9|พระราม\s*9\s*ซอย\s*43|รับยอดเรียบร้อย|เช็คเลขแทรค|ค่าส่งเหมา|CF NO CC|ธนาคารกรุงไทย|พร้อมเพย์|รหัสร้านค้า|1211010021010352505)/i;
 
 const HOUSE_START_RE =
-  /(?:บ้านเลขที่|เลขที่|หมู่บ้าน|คอนโด|หอพัก|อาคาร|ตึก|อพาร์ทเมน|บ\.|บริษัท|ร้าน|ห้อง|\d+\/\d+|\b\d{1,4}\s+(?:ม\.|หมู่|ซ\.|ซอย|ถ\.|ถนน|ต\.|แขวง))/;
+  /(?:บ้านเลขที่|เลขที่|หมู่บ้าน|คอนโด|หอพัก|อาคาร|ตึก|อพาร์ท|บ\.|บริษัท|ร้าน|ห้อง|รร\.|โรงเรียน|ม\.|มหาวิทยาลัย|\d+\/\d+|\b\d{1,4}\s+(?:ม\.|หมู่|ซ\.|ซอย|ถ\.|ถนน|ต\.|แขวง|ต\s|อ\s|หมู่บ้าน|คอนโด))/;
 
 /**
  * Parses a Thai shipping address block from an Instagram DM message (customer or shop packing recap).
@@ -51,50 +64,46 @@ export function parseThaiShippingFromDmText(rawText: string): {
   phone: string;
   name: string;
   address: string;
-  postalCode: string;
+  postalCode?: string;
 } | null {
   const text = String(rawText || "").trim();
-  if (text.length < 22 || text.length > 900) return null;
+  if (text.length < 18 || text.length > 1000) return null;
   if (SKIP_BOILERPLATE_RE.test(text)) return null;
   if (!ADDRESS_SIGNAL_RE.test(text)) return null;
 
-  // Find Thai mobile phone (06x / 08x / 09x)
-  const phoneMatches = Array.from(text.matchAll(/(?:\+?66|0)[\s-]?([689]\d)[\s-]?(\d{3})[\s-]?(\d{4})/g));
-  if (phoneMatches.length !== 1) {
-    // Reject bulk tracking lists or messages with multiple different phones
-    const uniquePhones = new Set(
-      phoneMatches
-        .map((m) => normalizeThaiPhone(`0${m[1]}${m[2]}${m[3]}`))
-        .filter(Boolean)
-    );
-    if (uniquePhones.size !== 1) return null;
-  }
+  const phoneMatches = Array.from(
+    text.matchAll(/(?:\+?66|0)[\s.\-]?([689]\d)[\s.\-]?(\d{3})[\s.\-]?(\d{4})/g)
+  );
+  const uniquePhones = new Set(
+    phoneMatches
+      .map((m) => normalizeThaiPhone(`0${m[1]}${m[2]}${m[3]}`))
+      .filter((p): p is string => Boolean(p))
+  );
+  if (uniquePhones.size !== 1) return null;
+  const phone = Array.from(uniquePhones)[0];
 
-  const mPhone = phoneMatches[0];
-  const phone = normalizeThaiPhone(`0${mPhone[1]}${mPhone[2]}${mPhone[3]}`);
-  if (!phone) return null;
-
-  // Remove the matched phone string(s) before looking for the 5-digit Thai postal code
   let withoutPhone = text.replace(
-    /(?:เบอร์(?:โทร)?|โทร\.?|tel\.?|phone)?\s*[:：]?\s*(?:\+?66|0)[\s-]?[689]\d[\s-]?\d{3}[\s-]?\d{4}\.?/gi,
+    /(?:เบอร์(?:โทร(?:ศัพท์)?)?|โทร\.?|tel\.?|phone|contact)?\s*[:：]?\s*(?:\+?66|0)[\s.\-]?[689]\d[\s.\-]?\d{3}[\s.\-]?\d{4}\.?/gi,
     " "
   );
+  withoutPhone = withoutPhone
+    .replace(/\bL\d{2,4}\.\d{1,3}\b/gi, " ")
+    .replace(/\bHAT\s*#?\d+\b/gi, " ");
 
-  // Strip store item codes (e.g. L239.55, L238.12, HAT #18)
-  withoutPhone = withoutPhone.replace(/\bL\d{2,4}\.\d{1,3}\b/gi, " ");
-  withoutPhone = withoutPhone.replace(/\bHAT\s*#?\d+\b/gi, " ");
-
-  // Find 5-digit Thai postal code (10000 - 96999)
   const zipMatches = Array.from(withoutPhone.matchAll(/\b([1-9]\d{4})\b/g));
   const lastZip = zipMatches.length > 0 ? zipMatches[zipMatches.length - 1][1] : null;
-  const postalCode = lastZip ? normalizeThaiPostalCode(lastZip) : null;
-  if (!postalCode) return null;
+  const postalCode = lastZip ? normalizeThaiPostalCode(lastZip) || undefined : undefined;
 
-  // Clean lines
   const rawLines = withoutPhone
     .split(/\r?\n/)
-    .map((l) => l.replace(/^[•\-*▪️📍👤📦📞\s]+/, "").trim())
-    .filter((l) => l.length > 0 && !/^(?:ที่อยู่จัดส่ง|ที่อยู่|จัดส่ง|ส่ง|ชื่อที่อยู่|รบกวนขอชื่อที่อยู่)[:：]?$/i.test(l));
+    .map((l) => l.replace(/^[•\-*▪️📍👤📦📞✅\s]+/, "").trim())
+    .filter(
+      (l) =>
+        l.length > 0 &&
+        !/^(?:ที่อยู่จัดส่ง|ที่อยู่|จัดส่ง|ส่ง|ชื่อที่อยู่|รบกวนขอชื่อที่อยู่|ชื่อผู้รับ|ผู้รับ|เบอร์โทร|โทร)[:：]?$/i.test(
+          l
+        )
+    );
 
   if (rawLines.length === 0) return null;
 
@@ -102,34 +111,44 @@ export function parseThaiShippingFromDmText(rawText: string): {
   let address = "";
 
   if (rawLines.length >= 2) {
-    // Classic multi-line Thai address: line 1 = Name, rest = Address
-    let firstLine = rawLines[0]
-      .replace(/^(?:ชื่อ(?:-?สกุล|-?นามสกุล)?|ผู้รับ|คุณ)\s*[:：]?\s*/i, "")
+    const firstLine = rawLines[0]
+      .replace(/^(?:ชื่อ(?:-?สกุล|-?นามสกุล)?|ผู้รับ|ส่งถึง|คุณ)\s*[:：]?\s*/i, "")
       .trim();
 
-    // If line 1 also contains the house number/address, split right before house/address start
     const houseIdx = firstLine.search(HOUSE_START_RE);
     if (houseIdx > 2) {
       name = firstLine.slice(0, houseIdx).trim();
       const restOfFirst = firstLine.slice(houseIdx).trim();
       address = [restOfFirst, ...rawLines.slice(1)].join(" ");
     } else if (houseIdx === 0) {
-      // Line 1 started with house number -> maybe name is on the last line or missing
-      return null;
+      const lastLine = rawLines[rawLines.length - 1]
+        .replace(/^(?:ชื่อ(?:-?สกุล|-?นามสกุล)?|ผู้รับ|คุณ)\s*[:：]?\s*/i, "")
+        .trim();
+      if (
+        lastLine.length >= 2 &&
+        lastLine.length <= 50 &&
+        !ADDRESS_SIGNAL_RE.test(lastLine) &&
+        !/\d{3,}/.test(lastLine)
+      ) {
+        name = lastLine;
+        address = rawLines.slice(0, -1).join(" ");
+      } else {
+        return null;
+      }
     } else {
       name = firstLine;
       address = rawLines.slice(1).join(" ");
     }
   } else {
-    // Single-line Thai address: split before house number / address keyword
-    const single = rawLines[0].replace(/^(?:ชื่อ(?:-?สกุล|-?นามสกุล)?|ผู้รับ)\s*[:：]?\s*/i, "").trim();
+    const single = rawLines[0]
+      .replace(/^(?:ชื่อ(?:-?สกุล|-?นามสกุล)?|ผู้รับ|ส่งถึง)\s*[:：]?\s*/i, "")
+      .trim();
     const houseIdx = single.search(HOUSE_START_RE);
     if (houseIdx < 3) return null;
     name = single.slice(0, houseIdx).trim();
     address = single.slice(houseIdx).trim();
   }
 
-  // Final cleanup on name & address
   name = name
     .replace(/^(?:คุณ\s*)/, "")
     .replace(/(?:ที่อยู่|จัดส่ง)\s*[:：]?.*$/i, "")
@@ -138,15 +157,14 @@ export function parseThaiShippingFromDmText(rawText: string): {
 
   address = address
     .replace(/^(?:ที่อยู่(?:จัดส่ง)?)\s*[:：]?\s*/i, "")
-    .replace(new RegExp(`\\s*${postalCode}\\.?\\s*$`), "")
+    .replace(postalCode ? new RegExp(`\\s*${postalCode}\\.?\\s*$`) : /^$/, "")
     .replace(/\s+/g, " ")
     .replace(/[.,\s]+$/, "")
     .trim();
 
-  // Quality sanity checks
   if (name.length < 2 || name.length > 75) return null;
   if (/^\d+$/.test(name) || /http|www\.|instagram/i.test(name)) return null;
-  if (address.length < 10 || address.length > 420) return null;
+  if (address.length < 8 || address.length > 420) return null;
   if (!ADDRESS_SIGNAL_RE.test(address)) return null;
 
   return {
@@ -157,9 +175,41 @@ export function parseThaiShippingFromDmText(rawText: string): {
   };
 }
 
+function extractShippingFromMessages(msgs: GraphDmMessage[]): {
+  parsed: NonNullable<ReturnType<typeof parseThaiShippingFromDmText>>;
+  createdAt?: string;
+} | null {
+  for (let idx = 0; idx < msgs.length; idx++) {
+    const m = msgs[idx];
+    if (!m.message) continue;
+    const p = parseThaiShippingFromDmText(m.message);
+    if (p) return { parsed: p, createdAt: m.created_time };
+
+    const m1 = msgs[idx + 1];
+    if (m1?.message) {
+      const sameFrom = Boolean(m.from?.id && m1.from?.id && m.from.id === m1.from.id);
+      if (sameFrom) {
+        const p2 = parseThaiShippingFromDmText(`${m1.message}\n${m.message}`);
+        if (p2) return { parsed: p2, createdAt: m.created_time };
+      }
+    }
+
+    const m2 = msgs[idx + 2];
+    if (m1?.message && m2?.message) {
+      const sameFrom = Boolean(
+        m.from?.id && m1.from?.id === m.from.id && m2.from?.id === m.from.id
+      );
+      if (sameFrom) {
+        const p3 = parseThaiShippingFromDmText(`${m2.message}\n${m1.message}\n${m.message}`);
+        if (p3) return { parsed: p3, createdAt: m.created_time };
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Scans @sapapsupap.store Instagram DM conversations and imports extracted customers into Supabase.
- * Can be called incrementally from Admin API (within Vercel timeout budget) or full backfill locally.
  */
 export async function importCustomersFromIgDms(options?: {
   maxPages?: number;
@@ -176,8 +226,8 @@ export async function importCustomersFromIgDms(options?: {
     throw new Error("ยังไม่ได้ตั้งค่า IG_ACCESS_TOKEN");
   }
 
-  const maxPages = Math.min(Math.max(options?.maxPages ?? 10, 1), 200);
-  const timeBudgetMs = options?.timeBudgetMs ?? 22_000;
+  const maxPages = Math.min(Math.max(options?.maxPages ?? 12, 1), 200);
+  const timeBudgetMs = options?.timeBudgetMs ?? 24_000;
   const startedAt = Date.now();
   const baseHost = token.startsWith("EAA")
     ? "https://graph.facebook.com/v22.0"
@@ -188,12 +238,12 @@ export async function importCustomersFromIgDms(options?: {
     options?.startUrl ||
     `${baseHost}/${encodeURIComponent(igUserId)}/conversations?platform=instagram&fields=${encodeURIComponent(
       listFields
-    )}&limit=20&access_token=${encodeURIComponent(token)}`;
+    )}&limit=25&access_token=${encodeURIComponent(token)}`;
 
   const fetchConvMessages = async (convId: string): Promise<GraphDmMessage[]> => {
     const msgUrl = `${baseHost}/${encodeURIComponent(
       convId
-    )}/messages?fields=id,message,from,created_time&limit=20&access_token=${encodeURIComponent(
+    )}/messages?fields=id,message,from,created_time&limit=30&access_token=${encodeURIComponent(
       token
     )}`;
     try {
@@ -238,10 +288,9 @@ export async function importCustomersFromIgDms(options?: {
     pagesScanned++;
     conversationsScanned += convs.length;
 
-    // Fetch messages per thread in fast parallel batches of 8 (avoids Meta nested-query HTTP 500)
-    for (let i = 0; i < convs.length; i += 8) {
+    for (let i = 0; i < convs.length; i += 10) {
       if (Date.now() - startedAt > timeBudgetMs) break;
-      const slice = convs.slice(i, i + 8);
+      const slice = convs.slice(i, i + 10);
       const msgsBatch = await Promise.all(slice.map((c) => fetchConvMessages(c.id)));
 
       for (let k = 0; k < slice.length; k++) {
@@ -253,7 +302,6 @@ export async function importCustomersFromIgDms(options?: {
         const igHandle = customerParticipant?.username?.replace(/^@/, "") || undefined;
         const igScopedId = customerParticipant?.id || undefined;
 
-        // Count distinct item codes ordered & distinct store confirmation messages ("รับยอดเรียบร้อย")
         const itemCodes = new Set<string>();
         let confirmCount = 0;
         for (const m of msgs) {
@@ -265,22 +313,11 @@ export async function importCustomersFromIgDms(options?: {
           }
         }
 
-        // Messages come newest-first; grab the most recent valid shipping block
-        let found: ReturnType<typeof parseThaiShippingFromDmText> = null;
-        let foundAt = conv.updated_time || new Date().toISOString();
+        const extracted = extractShippingFromMessages(msgs);
+        if (!extracted) continue;
 
-        for (const m of msgs) {
-          if (!m.message) continue;
-          const parsed = parseThaiShippingFromDmText(m.message);
-          if (parsed) {
-            found = parsed;
-            foundAt = m.created_time || foundAt;
-            break;
-          }
-        }
-
-        if (!found) continue;
-
+        const found = extracted.parsed;
+        const foundAt = extracted.createdAt || conv.updated_time || new Date().toISOString();
         const existing = byPhone.get(found.phone);
         const estOrders = Math.max(1, confirmCount);
         const estItems = Math.max(estOrders, itemCodes.size);
@@ -292,7 +329,7 @@ export async function importCustomersFromIgDms(options?: {
             phone: found.phone,
             name: found.name,
             address: found.address,
-            postalCode: found.postalCode,
+            postalCode: found.postalCode || existing?.postalCode,
             igHandle: igHandle || existing?.igHandle,
             igScopedId: igScopedId || existing?.igScopedId,
             orderCount: Math.max(existing?.orderCount ?? 0, estOrders),
@@ -317,4 +354,168 @@ export async function importCustomersFromIgDms(options?: {
     hasMore: Boolean(nextUrl),
     nextCursor: nextUrl,
   };
+}
+
+/**
+ * Scans recent Instagram DM conversations (within `hoursBack` hours) for confirmed shop orders
+ * (where @sapapsupap.store replied "รับยอดเรียบร้อย" / "ยืนยันออเดอร์" / sent a packing block)
+ * so the owner can compile a 1-click numbered shipping round summary ("รันเลขรอบจัดส่ง")!
+ */
+export async function scanConfirmedIgDmOrdersForBatch(
+  hoursBack = 48
+): Promise<IgDmConfirmedBatchOrder[]> {
+  const token = process.env.IG_ACCESS_TOKEN?.trim();
+  const igUserId = process.env.IG_USER_ID?.trim() || "17841464540746251";
+  const ownerHandle = (process.env.IG_USERNAME || "sapapsupap.store")
+    .replace(/^@/, "")
+    .toLowerCase();
+  if (!token) return [];
+
+  const baseHost = token.startsWith("EAA")
+    ? "https://graph.facebook.com/v22.0"
+    : "https://graph.instagram.com/v22.0";
+  const cutoffMs = Date.now() - Math.max(6, Math.min(hoursBack, 168)) * 60 * 60 * 1000;
+
+  const listFields = "id,updated_time,participants";
+  let nextUrl: string | null = `${baseHost}/${encodeURIComponent(
+    igUserId
+  )}/conversations?platform=instagram&fields=${encodeURIComponent(
+    listFields
+  )}&limit=25&access_token=${encodeURIComponent(token)}`;
+
+  const recentConvs: GraphDmConversation[] = [];
+  for (let page = 0; page < 3 && nextUrl; page++) {
+    try {
+      const res = await fetch(nextUrl, { cache: "no-store", signal: AbortSignal.timeout(8000) });
+      if (!res.ok) break;
+      const json = (await res.json()) as {
+        data?: GraphDmConversation[];
+        paging?: { next?: string };
+      };
+      const convs = json.data ?? [];
+      let reachedOlder = false;
+      for (const c of convs) {
+        const ts = c.updated_time ? new Date(c.updated_time).getTime() : 0;
+        if (ts > 0 && ts < cutoffMs) {
+          reachedOlder = true;
+          break;
+        }
+        recentConvs.push(c);
+      }
+      if (reachedOlder) break;
+      nextUrl = json.paging?.next || null;
+    } catch {
+      break;
+    }
+  }
+
+  const results: IgDmConfirmedBatchOrder[] = [];
+  const confirmRe = /รับยอดเรียบร้อย|ยืนยันออเดอร์|จัดส่งแล้วจะแจ้ง/;
+
+  for (let i = 0; i < recentConvs.length; i += 10) {
+    const slice = recentConvs.slice(i, i + 10);
+    const msgsList = await Promise.all(
+      slice.map(async (conv) => {
+        try {
+          const r = await fetch(
+            `${baseHost}/${encodeURIComponent(
+              conv.id
+            )}/messages?fields=id,message,from,created_time&limit=20&access_token=${encodeURIComponent(
+              token
+            )}`,
+            { cache: "no-store", signal: AbortSignal.timeout(7000) }
+          );
+          if (!r.ok) return [] as GraphDmMessage[];
+          const j = (await r.json()) as { data?: GraphDmMessage[] };
+          return j.data ?? [];
+        } catch {
+          return [] as GraphDmMessage[];
+        }
+      })
+    );
+
+    for (let k = 0; k < slice.length; k++) {
+      const conv = slice[k];
+      const msgs = msgsList[k];
+      if (msgs.length === 0) continue;
+
+      // Find an owner confirmation message sent within the selected time window
+      const confirmMsg = msgs.find((m) => {
+        const fromOwner =
+          m.from?.username?.replace(/^@/, "").toLowerCase() === ownerHandle ||
+          m.from?.id === igUserId;
+        if (!fromOwner || !m.message) return false;
+        const ts = m.created_time ? new Date(m.created_time).getTime() : 0;
+        if (ts > 0 && ts < cutoffMs) return false;
+        return confirmRe.test(m.message);
+      });
+
+      if (!confirmMsg) continue;
+
+      const customerParticipant = (conv.participants?.data ?? []).find(
+        (p) => p.username?.replace(/^@/, "").toLowerCase() !== ownerHandle
+      );
+      const igHandle = customerParticipant?.username?.replace(/^@/, "") || undefined;
+
+      // Prefer the shop's own recent packing recap message (often has exact L239.xx codes)
+      const ownerMsgsInWindow = msgs.filter((m) => {
+        const fromOwner =
+          m.from?.username?.replace(/^@/, "").toLowerCase() === ownerHandle ||
+          m.from?.id === igUserId;
+        const ts = m.created_time ? new Date(m.created_time).getTime() : 0;
+        return fromOwner && (!ts || ts >= cutoffMs);
+      });
+
+      let shipping = extractShippingFromMessages(ownerMsgsInWindow)?.parsed ?? null;
+      if (!shipping) {
+        shipping = extractShippingFromMessages(msgs)?.parsed ?? null;
+      }
+      if (!shipping) continue;
+
+      // Extract item codes (prioritize codes inside owner's recap messages in this window)
+      const codeSet = new Set<string>();
+      for (const m of ownerMsgsInWindow) {
+        for (const mt of (m.message || "").matchAll(/\b(L\d{2,4}\.\d{1,3}|HAT\s*#?\d+)\b/gi)) {
+          codeSet.add(mt[1].toUpperCase().replace(/\s+/g, " "));
+        }
+      }
+      if (codeSet.size === 0) {
+        for (const m of msgs) {
+          const ts = m.created_time ? new Date(m.created_time).getTime() : 0;
+          if (ts > 0 && ts < cutoffMs - 24 * 60 * 60 * 1000) continue;
+          for (const mt of (m.message || "").matchAll(/\b(L\d{2,4}\.\d{1,3}|HAT\s*#?\d+)\b/gi)) {
+            codeSet.add(mt[1].toUpperCase().replace(/\s+/g, " "));
+          }
+        }
+      }
+
+      const itemCodes = Array.from(codeSet);
+      const addrLine = shipping.postalCode
+        ? `${shipping.address} ${shipping.postalCode}.`
+        : `${shipping.address}.`;
+      const packingBlock = [
+        shipping.name,
+        `${addrLine}  ${shipping.phone}`,
+        "",
+        itemCodes.length > 0 ? itemCodes.join(", ") : "(ดูรหัสในแชท)",
+      ].join("\n");
+
+      results.push({
+        id: `ig_${conv.id}`,
+        source: "ig_dm",
+        confirmedAt: confirmMsg.created_time || conv.updated_time || new Date().toISOString(),
+        customerName: shipping.name,
+        phone: shipping.phone,
+        address: shipping.address,
+        postalCode: shipping.postalCode,
+        igHandle,
+        itemCodes,
+        packingBlock,
+      });
+    }
+  }
+
+  return results.sort(
+    (a, b) => new Date(b.confirmedAt).getTime() - new Date(a.confirmedAt).getTime()
+  );
 }
