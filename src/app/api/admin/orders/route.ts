@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { requireAdminAuth } from "@/lib/admin-auth";
 import { deleteIgBotComments, postIgBotSoldComments } from "@/lib/ig-comment-bot";
 import { sendWebOrderSummaryToCustomerIgDm } from "@/lib/ig-customer-dm";
+import { expireStalePendingOrders } from "@/lib/order-expiry";
 import { sendTelegramTestMessage } from "@/lib/telegram";
 import {
   countTotalCustomers,
@@ -36,6 +37,9 @@ export async function GET(req: Request) {
   if (denied) return denied;
 
   try {
+    // Always release any stale 10-minute pending_payment orders before loading Admin Orders
+    await expireStalePendingOrders({ force: true }).catch(() => {});
+
     const [orders, customers, totalCustomers] = await Promise.all([
       listWebOrders(100),
       listCustomers(4000),

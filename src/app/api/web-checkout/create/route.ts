@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import QRCode from "qrcode";
 import { detectStatusFromIg } from "@/lib/ai-classifier";
 import { ensureLiveStoreFresh } from "@/lib/ig-sync";
+import { expireStalePendingOrders } from "@/lib/order-expiry";
+import { sendTelegramPendingOrderAlert } from "@/lib/telegram";
 import { buildThaiQrWithAmount, verifyThaiQrCrc } from "@/lib/thai-qr";
 import type { IgComment } from "@/lib/types";
 import {
@@ -10,7 +12,9 @@ import {
   getWebStockLocksLive,
   normalizeThaiPhone,
   normalizeThaiPostalCode,
+  PENDING_ORDER_TTL_MS,
   saveWebOrder,
+  setWebStockLocksForOrder,
   upsertCustomerProfile,
   type WebOrderItem,
   type WebOrderRecord,
@@ -131,6 +135,9 @@ export async function POST(req: Request) {
     }
     const address = extractPostalCodeFromAddress(rawAddress).cleanAddress;
 
+    // Release any stale pending_payment orders older than 10 minutes BEFORE checking stock availability!
+    await expireStalePendingOrders({ force: true }).catch(() => {});
+
     // Authenticate real prices & stock strictly from server catalog + live locks (NEVER trust client prices!)
     const [db, liveLocks] = await Promise.all([
       ensureLiveStoreFresh(),
@@ -221,7 +228,9 @@ export async function POST(req: Request) {
     const shippingFee = FLAT_SHIPPING_FEE;
     const grandTotal = subtotal + shippingFee;
     const orderId = generateWebOrderId();
-    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const expiresAtIso = new Date(nowMs + PENDING_ORDER_TTL_MS).toISOString();
 
     const order: WebOrderRecord = {
       orderId,
@@ -244,7 +253,8 @@ export async function POST(req: Request) {
       qrMode: "dynamic",
     };
 
-    // Save customer profile (without incrementing orderCount until slip is verified!) & persist pending order
+    // 1. Save customer profile (without incrementing orderCount yet), persist pending order,
+    //    LOCK items on web for 10 min (NO IG comment yet!), and alert Admin on Telegram to avoid IG collision!
     await Promise.all([
       upsertCustomerProfile({
         phone,
@@ -256,6 +266,15 @@ export async function POST(req: Request) {
         incrementOrderCount: false,
       }),
       saveWebOrder(order),
+      setWebStockLocksForOrder(
+        orderItems.map((it) => ({ id: it.id, code: it.code })),
+        "reserved",
+        order.orderId,
+        `⏳ รอโอนหน้าเว็บ (#${order.orderId}) · ล็อก 10 นาที`
+      ),
+      sendTelegramPendingOrderAlert(order, expiresAtIso).catch((err) => {
+        console.warn("[Web Checkout Create] Pending Telegram alert error:", err);
+      }),
     ]);
 
     // Generate exact-amount Dynamic Tung Ngern QR + Original fallback QR
@@ -281,6 +300,9 @@ export async function POST(req: Request) {
       ok: true,
       order: {
         orderId: order.orderId,
+        createdAt: order.createdAt,
+        expiresAt: expiresAtIso,
+        holdSeconds: Math.round(PENDING_ORDER_TTL_MS / 1000),
         subtotal: order.subtotal,
         shippingFee: order.shippingFee,
         grandTotal: order.grandTotal,

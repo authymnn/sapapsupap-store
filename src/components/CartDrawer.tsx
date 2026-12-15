@@ -7,6 +7,7 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  Clock,
   Copy,
   Download,
   ExternalLink,
@@ -25,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { getThumbUrl } from "@/lib/image-url";
+import { trackAnalyticsEvent } from "@/lib/analytics-client";
 import type { ProductRecord } from "@/lib/types";
 
 interface CartDrawerProps {
@@ -38,6 +40,8 @@ interface CartDrawerProps {
   onClearCart: () => void;
   onOpenProduct: (product: ProductRecord) => void;
   onNotify: (message: string) => void;
+  onWebOrderPendingLock?: (lockedItemIds: string[], orderId: string) => void;
+  onWebOrderExpiredRestore?: (restoredItemIds: string[], orderId: string) => void;
   onWebOrderComplete?: (lockedItemIds: string[], lockedStatus: "reserved" | "sold") => void;
 }
 
@@ -46,6 +50,8 @@ type DrawerStep = "cart" | "customer" | "payment" | "success";
 
 interface CreatedOrderState {
   orderId: string;
+  createdAt?: string;
+  expiresAt?: string;
   subtotal: number;
   shippingFee: number;
   grandTotal: number;
@@ -185,6 +191,8 @@ export function CartDrawer({
   onClearCart,
   onOpenProduct,
   onNotify,
+  onWebOrderPendingLock,
+  onWebOrderExpiredRestore,
   onWebOrderComplete,
 }: CartDrawerProps) {
   const [copied, setCopied] = useState(false);
@@ -216,6 +224,9 @@ export function CartDrawer({
   const [formError, setFormError] = useState<string | null>(null);
   const [createdOrder, setCreatedOrder] = useState<CreatedOrderState | null>(null);
   const [useOriginalQr, setUseOriginalQr] = useState(false);
+  const [remainingSec, setRemainingSec] = useState<number>(600);
+  const [expiredNotice, setExpiredNotice] = useState<string | null>(null);
+  const expiringOrderRef = useRef<string | null>(null);
 
   // Slip upload & instant AI verification state
   const [slipFile, setSlipFile] = useState<File | null>(null);
@@ -235,9 +246,12 @@ export function CartDrawer({
     [items]
   );
 
-  // Reset step/mode when drawer opens fresh
+  // Reset step/mode when drawer opens fresh (preserve active payment or let expired payment run auto-restore!)
   useEffect(() => {
     if (!open) return;
+    if (createdOrder?.expiresAt && step === "payment") {
+      return;
+    }
     setCheckoutMode(initialCheckoutMode);
     setStep(initialStep);
     setFormError(null);
@@ -266,6 +280,47 @@ export function CartDrawer({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialCheckoutMode, initialStep]);
+
+  // 10-minute live countdown timer while awaiting bank transfer slip (auto-cancels & restores cart at 00:00!)
+  useEffect(() => {
+    if (step !== "payment" || !createdOrder?.expiresAt) return;
+    const targetMs = new Date(createdOrder.expiresAt).getTime();
+    if (!Number.isFinite(targetMs)) return;
+
+    const triggerExpire = async () => {
+      if (expiringOrderRef.current === createdOrder.orderId || submittingSlip) return;
+      expiringOrderRef.current = createdOrder.orderId;
+      try {
+        await fetch("/api/web-checkout/expire", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ orderId: createdOrder.orderId }),
+        });
+      } catch {
+        // server sweep will also catch it
+      }
+      const restoredIds = createdOrder.items.map((it) => it.id);
+      onWebOrderExpiredRestore?.(restoredIds, createdOrder.orderId);
+      setExpiredNotice(
+        `หมดเวลาโอน 10 นาทีแล้ว ระบบยกเลิกออเดอร์ #${createdOrder.orderId} และคืนสินค้าทั้ง ${createdOrder.items.length} ชิ้นกลับเข้าตะกร้าให้เรียบร้อยแล้วครับ`
+      );
+      setCreatedOrder(null);
+      setStep("cart");
+      onNotify(`หมดเวลาโอน 10 นาที — คืนสินค้ากลับเข้าตะกร้าแล้วครับ`);
+    };
+
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((targetMs - Date.now()) / 1000));
+      setRemainingSec(left);
+      if (left <= 0) {
+        void triggerExpire();
+      }
+    };
+
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [step, createdOrder, submittingSlip, onWebOrderExpiredRestore, onNotify]);
 
   // Clean up object URL on unmount
   useEffect(() => {
@@ -526,6 +581,10 @@ export function CartDrawer({
     }
 
     setCreatingOrder(true);
+    trackAnalyticsEvent("checkout_start", {
+      productId: items[0]?.id,
+      productCode: items[0]?.code,
+    });
     try {
       const res = await fetch("/api/web-checkout/create", {
         method: "POST",
@@ -554,8 +613,17 @@ export function CartDrawer({
         // ignore storage errors
       }
 
+      setExpiredNotice(null);
+      expiringOrderRef.current = null;
+      const expiresAt =
+        typeof data.order.expiresAt === "string"
+          ? data.order.expiresAt
+          : new Date(Date.now() + 10 * 60 * 1000).toISOString();
+      setRemainingSec(Math.max(1, Math.ceil((new Date(expiresAt).getTime() - Date.now()) / 1000)));
       setCreatedOrder({
         orderId: data.order.orderId,
+        createdAt: data.order.createdAt,
+        expiresAt,
         subtotal: data.order.subtotal,
         shippingFee: data.order.shippingFee,
         grandTotal: data.order.grandTotal,
@@ -563,6 +631,10 @@ export function CartDrawer({
         customer: data.order.customer,
         payment: data.payment,
       });
+      onWebOrderPendingLock?.(
+        (data.order.items || []).map((i: { id: string }) => i.id),
+        data.order.orderId
+      );
       setUseOriginalQr(false);
       setSlipFile(null);
       setInspectingSlip(false);
@@ -681,6 +753,19 @@ export function CartDrawer({
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.ok) {
+        if (data?.expired) {
+          onWebOrderExpiredRestore?.(
+            createdOrder.items.map((it) => it.id),
+            createdOrder.orderId
+          );
+          setExpiredNotice(
+            data.error ||
+              `ออเดอร์ #${createdOrder.orderId} หมดเวลาโอน 10 นาทีแล้ว ระบบคืนสินค้าเข้าตะกร้าให้แล้วครับ`
+          );
+          setCreatedOrder(null);
+          setStep("cart");
+          return;
+        }
         setSlipError(
           data?.error || "ตรวจสอบสลิปไม่ผ่าน กรุณาแนบรูปสลิปการโอนจากแอปธนาคารอีกครั้งครับ"
         );
@@ -999,6 +1084,33 @@ export function CartDrawer({
           /* ==================== STEP: QR PAYMENT + SLIP UPLOAD ==================== */
           <>
             <div className="flex-1 space-y-3.5 overflow-y-auto px-4 py-3.5 sm:px-5">
+              {/* 10-Minute Hold Countdown Banner */}
+              <div
+                className={`flex items-start gap-2.5 rounded-2xl border p-3 text-xs ${
+                  remainingSec <= 60
+                    ? "border-rose-300 bg-rose-50 text-rose-900 dark:border-rose-800/80 dark:bg-rose-950/50 dark:text-rose-200"
+                    : remainingSec <= 180
+                    ? "border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-800/80 dark:bg-amber-950/45 dark:text-amber-200"
+                    : "border-sky-200 bg-sky-50/90 text-sky-950 dark:border-sky-800/70 dark:bg-sky-950/40 dark:text-sky-200"
+                }`}
+              >
+                <Clock className="mt-0.5 h-4 w-4 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-extrabold">
+                      สถานะ: รอโอน · ล็อกสินค้าให้คุณแล้ว
+                    </span>
+                    <span className="rounded-full bg-white/90 px-2.5 py-0.5 font-mono text-xs font-black text-[#181715] ring-1 ring-black/10 dark:bg-[#191816] dark:text-[#F5F2EB] dark:ring-white/15">
+                      {String(Math.floor(remainingSec / 60)).padStart(2, "0")}:
+                      {String(remainingSec % 60).padStart(2, "0")}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-[11px] leading-snug opacity-85">
+                    กรุณาโอนและแนบสลิปภายใน 10 นาที หากเกินเวลาระบบจะยกเลิกออเดอร์และคืนสินค้ากลับเข้าตะกร้าอัตโนมัติครับ
+                  </p>
+                </div>
+              </div>
+
               {/* Amount + Account Card */}
               <div className="rounded-2xl border border-emerald-200 bg-white p-4 text-center shadow-2xs dark:border-emerald-900/60 dark:bg-[#1F1E1B]">
                 <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
@@ -1426,6 +1538,22 @@ export function CartDrawer({
           /* ==================== STEP: CART REVIEW + 2 PAYMENT OPTIONS ==================== */
           <>
             <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3.5 sm:px-5">
+              {expiredNotice && (
+                <div className="flex items-start gap-2 rounded-2xl border border-amber-300 bg-amber-50 p-3 text-xs font-semibold text-amber-950 dark:border-amber-800/70 dark:bg-amber-950/50 dark:text-amber-200">
+                  <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <div className="min-w-0 flex-1">
+                    <p>{expiredNotice}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setExpiredNotice(null)}
+                    aria-label="ปิดแจ้งเตือน"
+                    className="rounded-lg p-0.5 opacity-70 hover:opacity-100"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
               {items.length === 0 ? (
                 <div className="py-12 text-center">
                   <p className="text-sm font-bold text-stone-700 dark:text-stone-300">

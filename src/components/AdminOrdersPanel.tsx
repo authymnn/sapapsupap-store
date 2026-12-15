@@ -17,6 +17,7 @@ import {
   MessageCircle,
   PackageCheck,
   Phone,
+  Receipt,
   RefreshCw,
   Search,
   Send,
@@ -26,6 +27,7 @@ import {
 } from "lucide-react";
 import type { CustomerProfile, WebOrderRecord } from "@/lib/web-orders";
 import { CustomerDetailModal } from "./CustomerDetailModal";
+import { OrderDetailSlipModal } from "./OrderDetailSlipModal";
 import { ShippingBatchModal } from "./ShippingBatchModal";
 
 interface BackendStatus {
@@ -56,9 +58,9 @@ const ORDER_STATUS_META: Record<
   { label: string; className: string }
 > = {
   pending_payment: {
-    label: "รอแนบสลิป",
+    label: "รอโอน (ล็อก 10 นาที)",
     className:
-      "bg-stone-100 text-stone-700 border-stone-200 dark:bg-[#262421] dark:text-stone-300 dark:border-[#3A3733]",
+      "bg-sky-50 text-sky-900 border-sky-200 dark:bg-sky-950/50 dark:text-sky-200 dark:border-sky-800/70",
   },
   paid_pending_review: {
     label: "รอยืนยัน",
@@ -126,6 +128,7 @@ export function AdminOrdersPanel({
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [batchModalOpen, setBatchModalOpen] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerProfile | null>(null);
+  const [selectedOrder, setSelectedOrder] = useState<WebOrderRecord | null>(null);
   const [customerSort, setCustomerSort] = useState<"orders" | "spent" | "recent">("orders");
   const [customerVisibleCount, setCustomerVisibleCount] = useState(40);
 
@@ -201,6 +204,7 @@ export function AdminOrdersPanel({
 
       const nextOrders = orders.map((o) => (o.orderId === orderId ? data.order : o));
       setOrders(nextOrders);
+      setSelectedOrder((prev) => (prev?.orderId === orderId ? data.order : prev));
       reportSummary(nextOrders, totalCustomers);
       if (action === "confirm_sold" || action === "cancel_release") {
         onOrderMutated?.(
@@ -775,8 +779,19 @@ export function AdminOrdersPanel({
                   key={order.orderId}
                   className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 shadow-2xs sm:p-4 dark:border-[#2C2A26] dark:bg-[#191816]"
                 >
-                  {/* Header */}
-                  <div className="flex items-start justify-between gap-2 border-b border-[#F2EDE4] pb-2.5 dark:border-[#282623]">
+                  {/* Header (clickable to open Slip & Detail Pop-up) */}
+                  <div
+                    onClick={() => setSelectedOrder(order)}
+                    role="button"
+                    tabIndex={0}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setSelectedOrder(order);
+                      }
+                    }}
+                    className="flex cursor-pointer items-start justify-between gap-2 border-b border-[#F2EDE4] pb-2.5 transition hover:opacity-85 dark:border-[#282623]"
+                  >
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-display text-sm font-black text-[#181715] dark:text-[#F5F2EB]">
@@ -899,6 +914,15 @@ export function AdminOrdersPanel({
                   {/* Actions */}
                   <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedOrder(order)}
+                        className="inline-flex items-center gap-1 rounded-xl bg-[#181715] px-2.5 py-1.5 text-[11.5px] font-bold text-white transition hover:bg-stone-800 dark:bg-[#F3EFE8] dark:text-[#111110]"
+                      >
+                        <Receipt className="h-3.5 w-3.5" />
+                        <span>{order.slip ? "ดูสลิป / รายละเอียด" : "ดูรายละเอียด"}</span>
+                      </button>
+
                       <button
                         type="button"
                         onClick={() =>
@@ -1165,6 +1189,33 @@ export function AdminOrdersPanel({
           customer={selectedCustomer}
           onClose={() => setSelectedCustomer(null)}
           onUpdated={handleCustomerUpdated}
+        />
+      )}
+
+      {selectedOrder && (
+        <OrderDetailSlipModal
+          order={selectedOrder}
+          statusLabel={ORDER_STATUS_META[selectedOrder.status].label}
+          statusClassName={ORDER_STATUS_META[selectedOrder.status].className}
+          packingText={buildOrderPackingText(selectedOrder)}
+          isBusy={busyOrderId === selectedOrder.orderId}
+          isSendingTg={sendingTgId === selectedOrder.orderId}
+          onClose={() => setSelectedOrder(null)}
+          onCopyLabel={() =>
+            void handleCopyText(
+              `lbl_${selectedOrder.orderId}`,
+              buildOrderPackingText(selectedOrder)
+            )
+          }
+          copiedLabel={copiedId === `lbl_${selectedOrder.orderId}`}
+          onSendTg={() =>
+            void handleSendLabelsToTelegram(
+              selectedOrder.orderId,
+              `ป้ายจ่าหน้า #${selectedOrder.orderId}`,
+              [selectedOrder]
+            )
+          }
+          onAction={(action) => void handleOrderAction(selectedOrder, action)}
         />
       )}
     </section>

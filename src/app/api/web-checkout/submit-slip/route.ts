@@ -14,6 +14,7 @@ import {
   getWebStockLocksLive,
   makeSlipKey,
   markSlipUsed,
+  saveOrderSlipImage,
   saveWebOrder,
   setWebStockLocksForOrder,
   upsertCustomerProfile,
@@ -76,7 +77,12 @@ export async function POST(req: Request) {
 
     if (order.status === "cancelled") {
       return NextResponse.json(
-        { ok: false, error: "ออเดอร์นี้ถูกยกเลิกไปแล้ว กรุณาสร้างรายการใหม่ครับ" },
+        {
+          ok: false,
+          expired: true,
+          error:
+            "ออเดอร์นี้หมดเวลาโอน 10 นาทีหรือถูกยกเลิกไปแล้ว สินค้าถูกคืนเข้าตะกร้าแล้ว กรุณากดสั่งซื้อใหม่อีกครั้งครับ",
+        },
         { status: 409 }
       );
     }
@@ -246,11 +252,15 @@ export async function POST(req: Request) {
         igBotComments: igBotOutcome.posted,
         igBotCommentErrors:
           igBotOutcome.errors.length > 0 ? igBotOutcome.errors : undefined,
+        hasSlipImage: true,
       },
     };
 
-    // 1. Mark slip permanently used + lock non-conflicting items as reserved + increment customer order count
+    // 1. Save slip image privately in Supabase + mark slip used + upgrade lock to รอยืนยัน + increment customer order count
     await Promise.all([
+      saveOrderSlipImage(order.orderId, buffer).catch((err) => {
+        console.warn("[Web Checkout] Failed saving slip image:", err);
+      }),
       markSlipUsed({
         slipKey: makeSlipKey(bankCode, transRef),
         sendingBankCode: bankCode,
@@ -264,7 +274,7 @@ export async function POST(req: Request) {
             lockableItems.map((it) => ({ id: it.id, code: it.code })),
             lockTargetStatus,
             order.orderId,
-            `🤖 ติดจองแล้ว (#${order.orderId}) · รอแอดมินเช็กยอด`
+            `🤖 รอยืนยันยอด (#${order.orderId}) · รอแอดมินเช็กยอด`
           )
         : Promise.resolve(),
       upsertCustomerProfile({

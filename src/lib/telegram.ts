@@ -305,3 +305,115 @@ export async function sendTelegramBatchSummary(params: {
     };
   }
 }
+
+export async function sendTelegramPendingOrderAlert(
+  order: WebOrderRecord,
+  expiresAtIso: string
+): Promise<{ ok: boolean; error?: string }> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  if (!token || !chatId) {
+    return { ok: false, error: "ยังไม่ได้ตั้งค่า TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID" };
+  }
+
+  const itemLines = order.items
+    .map(
+      (it, idx) =>
+        `<b>${idx + 1}. [${escapeHtml(it.code)}]</b> ${escapeHtml(it.title)} · <b>฿${it.price.toLocaleString()}</b>\n   └ <a href="${escapeHtml(it.igPermalink)}">เปิดโพสต์ IG</a>`
+    )
+    .join("\n");
+
+  const lines = [
+    `⏳ <b>มีลูกค้ากำลังสั่งซื้อ (สถานะ: รอโอน 10 นาที)</b> <code>#${escapeHtml(order.orderId)}</code>`,
+    `🔒 ล็อกสินค้าบนเว็บให้ลูกค้าแล้ว (ยังไม่เม้นต์ IG จนกว่าจะแนบสลิป)`,
+    `⚠️ <b>ระวังออเดอร์ชนในแชท IG นะครับ!</b>`,
+    `⏱️ หมดเวลาโอน: <b>${escapeHtml(formatThaiDateTime(expiresAtIso))}</b>`,
+    ``,
+    `👤 <b>ลูกค้า:</b> ${escapeHtml(order.customer.name)} · <code>${escapeHtml(formatPhoneDisplay(order.customer.phone))}</code>${
+      order.customer.igHandle ? ` · @${escapeHtml(order.customer.igHandle.replace(/^@/, ""))}` : ""
+    }`,
+    ``,
+    `📦 <b>รายการสินค้า (${order.items.length} ชิ้น)</b>`,
+    itemLines,
+    ``,
+    `💰 <b>ยอดรอโอน: ฿${order.grandTotal.toLocaleString()}</b> (สินค้า ฿${order.subtotal.toLocaleString()} + ส่ง ฿${order.shippingFee})`,
+    ``,
+    `<i>หากเกิน 10 นาทีแล้วยังไม่แนบสลิป ระบบจะยกเลิกออเดอร์ + ปลดล็อกสินค้า + แจ้งเตือนที่นี่ให้อัตโนมัติครับ</i>`,
+  ];
+
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        parse_mode: "HTML",
+        text: lines.join("\n"),
+        disable_web_page_preview: true,
+      }),
+      signal: AbortSignal.timeout(9000),
+    });
+    if (!res.ok) {
+      const txt = await res.text();
+      return { ok: false, error: `Telegram error (${res.status}): ${txt.slice(0, 160)}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "ส่งแจ้งเตือนรอโอนเข้า Telegram ไม่สำเร็จ",
+    };
+  }
+}
+
+export async function sendTelegramExpiredOrderAlert(
+  order: WebOrderRecord
+): Promise<{ ok: boolean; error?: string }> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  if (!token || !chatId) {
+    return { ok: false, error: "ยังไม่ได้ตั้งค่า TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID" };
+  }
+
+  const codesList = order.items
+    .map((it) => `• <b>[${escapeHtml(it.code)}]</b> ${escapeHtml(it.title)} (฿${it.price.toLocaleString()})`)
+    .join("\n");
+
+  const lines = [
+    `⌛ <b>ยกเลิกออเดอร์อัตโนมัติ (เกิน 10 นาทีไม่แนบสลิป)</b> <code>#${escapeHtml(order.orderId)}</code>`,
+    `🔓 คืนสต็อกสินค้ากลับเป็น <b>พร้อมส่ง</b> บนหน้าเว็บเรียบร้อยแล้วครับ`,
+    ``,
+    `👤 <b>ลูกค้า:</b> ${escapeHtml(order.customer.name)} · <code>${escapeHtml(formatPhoneDisplay(order.customer.phone))}</code>${
+      order.customer.igHandle ? ` · @${escapeHtml(order.customer.igHandle.replace(/^@/, ""))}` : ""
+    }`,
+    ``,
+    `📦 <b>สินค้าที่ปลดล็อกกลับเป็นตัวว่าง (${order.items.length} ชิ้น):</b>`,
+    codesList,
+    ``,
+    `💰 ยอดที่ยกเลิก: ฿${order.grandTotal.toLocaleString()}`,
+  ];
+
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        parse_mode: "HTML",
+        text: lines.join("\n"),
+        disable_web_page_preview: true,
+      }),
+      signal: AbortSignal.timeout(9000),
+    });
+    if (!res.ok) {
+      const txt = await res.text();
+      return { ok: false, error: `Telegram error (${res.status}): ${txt.slice(0, 160)}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "ส่งแจ้งเตือนหมดเวลาเข้า Telegram ไม่สำเร็จ",
+    };
+  }
+}

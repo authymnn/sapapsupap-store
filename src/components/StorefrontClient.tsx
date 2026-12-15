@@ -34,6 +34,7 @@ import {
   computeStorefrontCounts,
   type StorefrontBootstrapStats,
 } from "@/lib/catalog-projection";
+import { sendAnalyticsHeartbeat, trackAnalyticsEvent } from "@/lib/analytics-client";
 import { getThumbUrl } from "@/lib/image-url";
 import { prefetchIgMedia } from "@/lib/media-cache";
 import type { ProductGroup, ProductRecord, StockStatus, StoreConfig } from "@/lib/types";
@@ -72,6 +73,30 @@ export function StorefrontClient({
   );
   const [loadingFullCatalog, setLoadingFullCatalog] = useState(false);
   const catalogFetchStartedRef = useRef(false);
+  const activePendingIdsRef = useRef<Set<string>>(new Set());
+  const pageViewTrackedRef = useRef(false);
+
+  // Track real customer storefront visits + 60s online heartbeat (skipped in admin preview)
+  useEffect(() => {
+    if (previewMode) return;
+    if (!pageViewTrackedRef.current) {
+      pageViewTrackedRef.current = true;
+      trackAnalyticsEvent("page_view", { path: "/" });
+    }
+    const timer = window.setInterval(() => {
+      sendAnalyticsHeartbeat("/");
+    }, 60_000);
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        sendAnalyticsHeartbeat("/");
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [previewMode]);
 
   // When embedded in Admin Preview Mode, stay live-synced with admin state edits
   useEffect(() => {
@@ -141,7 +166,10 @@ export function StorefrontClient({
       for (const item of prev) {
         const fresh = byId.get(item.id);
         if (fresh) {
-          if (fresh.status === "sold" || fresh.status === "reserved") {
+          if (
+            fresh.status === "sold" ||
+            (fresh.status === "reserved" && !activePendingIdsRef.current.has(item.id))
+          ) {
             changed = true;
             continue;
           }
@@ -164,28 +192,49 @@ export function StorefrontClient({
     [cartItems]
   );
 
+  const openProductModal = useCallback(
+    (product: ProductRecord) => {
+      setSelectedProduct(product);
+      if (!previewMode) {
+        trackAnalyticsEvent("product_view", {
+          productId: product.id,
+          productCode: product.code,
+        });
+      }
+    },
+    [previewMode]
+  );
+
   const toggleCartItem = useCallback(
     (product: ProductRecord) => {
       if (product.status === "sold") {
         showToast(`[${product.code}] ขายแล้ว ไม่สามารถเพิ่มลงตะกร้าได้`);
         return;
       }
-      if (product.status === "reserved") {
+      if (product.status === "reserved" && !activePendingIdsRef.current.has(product.id)) {
         showToast(`[${product.code}] ติดจองอยู่ กรุณาทักแอดมินเพื่อสอบถาม/ต่อคิวครับ`);
         return;
       }
-      setCartItems((prev) => {
-        const exists = prev.some((i) => i.id === product.id);
-        if (exists) {
-          showToast(`นำ [${product.code}] ออกจากตะกร้าแล้ว`);
-          return prev.filter((i) => i.id !== product.id);
+      const alreadyInCart = cartIdSet.has(product.id);
+      if (alreadyInCart) {
+        showToast(`นำ [${product.code}] ออกจากตะกร้าแล้ว`);
+        setCartItems((prev) => prev.filter((i) => i.id !== product.id));
+      } else {
+        if (!previewMode) {
+          trackAnalyticsEvent("add_to_cart", {
+            productId: product.id,
+            productCode: product.code,
+          });
         }
-        const next = [...prev, product];
-        showToast(`เพิ่ม [${product.code}] ลงตะกร้าแล้ว (รวม ${next.length} ชิ้น)`);
-        return next;
-      });
+        setCartItems((prev) => {
+          if (prev.some((i) => i.id === product.id)) return prev;
+          const next = [...prev, product];
+          showToast(`เพิ่ม [${product.code}] ลงตะกร้าแล้ว (รวม ${next.length} ชิ้น)`);
+          return next;
+        });
+      }
     },
-    [showToast]
+    [cartIdSet, previewMode, showToast]
   );
 
   const removeCartItem = useCallback((productId: string) => {
@@ -1079,7 +1128,7 @@ export function StorefrontClient({
                       aria-label={product.title}
                       onPointerEnter={() => prefetchIgMedia(product.igPostId)}
                       onTouchStart={() => prefetchIgMedia(product.igPostId)}
-                      onClick={() => setSelectedProduct(product)}
+                      onClick={() => openProductModal(product)}
                       className={`group relative flex cursor-pointer flex-col overflow-hidden rounded-md bg-white transition-all [content-visibility:auto] [contain-intrinsic-size:200px_280px] sm:rounded-2xl sm:border sm:shadow-2xs sm:hover:-translate-y-0.5 sm:hover:shadow-md dark:bg-[#1A1917] ${
                         isInCart
                           ? "ring-2 ring-emerald-500 sm:border-emerald-500"
@@ -1394,10 +1443,56 @@ export function StorefrontClient({
         onClose={() => setCartOpen(false)}
         onRemoveItem={removeCartItem}
         onClearCart={clearCart}
-        onOpenProduct={(product) => setSelectedProduct(product)}
+        onOpenProduct={openProductModal}
         onNotify={showToast}
+        onWebOrderPendingLock={(lockedItemIds, orderId) => {
+          const lockedSet = new Set(lockedItemIds);
+          lockedItemIds.forEach((id) => activePendingIdsRef.current.add(id));
+          setProducts((prev) =>
+            prev.map((item) =>
+              lockedSet.has(item.id)
+                ? {
+                    ...item,
+                    status: "reserved",
+                    statusSource: "admin_override",
+                    statusEvidence: `รอโอนหน้าเว็บ (#${orderId}) · ล็อก 10 นาที`,
+                  }
+                : item
+            )
+          );
+        }}
+        onWebOrderExpiredRestore={(restoredItemIds) => {
+          const restoredSet = new Set(restoredItemIds);
+          restoredItemIds.forEach((id) => activePendingIdsRef.current.delete(id));
+          let restoredRecords: ProductRecord[] = [];
+          setProducts((prev) => {
+            const next = prev.map((item) =>
+              restoredSet.has(item.id) && item.status !== "sold"
+                ? {
+                    ...item,
+                    status: "available" as StockStatus,
+                    statusSource: "ig_caption" as const,
+                    statusEvidence: undefined,
+                  }
+                : item
+            );
+            restoredRecords = next.filter(
+              (item) => restoredSet.has(item.id) && item.status === "available"
+            );
+            return next;
+          });
+          setCartItems((prev) => {
+            const existingIds = new Set(prev.map((i) => i.id));
+            const updatedPrev = prev.map((i) =>
+              restoredSet.has(i.id) ? { ...i, status: "available" as StockStatus } : i
+            );
+            const missing = restoredRecords.filter((r) => !existingIds.has(r.id));
+            return missing.length > 0 ? [...updatedPrev, ...missing] : updatedPrev;
+          });
+        }}
         onWebOrderComplete={(lockedItemIds, lockedStatus) => {
           const lockedSet = new Set(lockedItemIds);
+          lockedItemIds.forEach((id) => activePendingIdsRef.current.delete(id));
           setProducts((prev) =>
             prev.map((item) =>
               lockedSet.has(item.id)
@@ -1424,6 +1519,12 @@ export function StorefrontClient({
         onToggleCart={toggleCartItem}
         onQuickWebPay={(product) => {
           if (product.status !== "available" || !product.price) return;
+          if (!cartIdSet.has(product.id) && !previewMode) {
+            trackAnalyticsEvent("add_to_cart", {
+              productId: product.id,
+              productCode: product.code,
+            });
+          }
           setCartItems((prev) =>
             prev.some((i) => i.id === product.id) ? prev : [...prev, product]
           );
@@ -1441,7 +1542,10 @@ export function StorefrontClient({
           setSelectedProduct((prev) =>
             prev && prev.id === productId ? { ...prev, status: liveStatus } : prev
           );
-          if (liveStatus === "sold" || liveStatus === "reserved") {
+          if (
+            liveStatus === "sold" ||
+            (liveStatus === "reserved" && !activePendingIdsRef.current.has(productId))
+          ) {
             setCartItems((prev) => prev.filter((item) => item.id !== productId));
           }
         }}

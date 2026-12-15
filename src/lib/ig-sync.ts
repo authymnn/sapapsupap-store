@@ -2,6 +2,7 @@ import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import { classifyIgPostWithAI, detectStatusFromIg } from "./ai-classifier";
 import { detectDominantGarmentColor, getCachedGarmentColor } from "./color-vision";
 import { DEFAULT_CONFIG, simpleHash } from "./seed-data";
+import { expireStalePendingOrders } from "./order-expiry";
 import { readStore, writeStore } from "./store";
 import type { IgComment, ProductRecord, RawIgPost, StoreDatabase, SyncLogEntry } from "./types";
 import {
@@ -977,6 +978,9 @@ async function applyOverridesAndLocks(db: StoreDatabase): Promise<StoreDatabase>
 }
 
 export async function ensureLiveStoreFresh(): Promise<StoreDatabase> {
+  // Automatically release any 10-minute expired pending_payment web orders (throttled to 20s)
+  await expireStalePendingOrders().catch(() => {});
+
   const hasLiveSource = Boolean(
     process.env.IG_ACCESS_TOKEN?.trim() || process.env.BEHOLD_FEED_URL?.trim()
   );

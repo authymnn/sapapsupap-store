@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Sun,
 } from "lucide-react";
+import { trackAnalyticsEvent } from "@/lib/analytics-client";
 
 interface NavbarProps {
   igUsername: string;
@@ -164,6 +165,11 @@ export function Navbar({
                 href={`https://www.instagram.com/${igUsername}/`}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => {
+                  if (!previewMode && !isAdmin) {
+                    trackAnalyticsEvent("profile_click");
+                  }
+                }}
                 aria-label="เปิด Instagram ร้าน"
                 className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#DFD8CC] bg-white text-[#181715] transition hover:border-[#181715] sm:h-auto sm:w-auto sm:gap-1.5 sm:px-3.5 sm:py-2 sm:text-xs sm:font-semibold dark:border-[#33302C] dark:bg-[#1C1B19] dark:text-stone-100 dark:hover:border-stone-500"
               >
@@ -175,6 +181,11 @@ export function Navbar({
                 href={`https://ig.me/m/${igUsername}`}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={() => {
+                  if (!previewMode && !isAdmin) {
+                    trackAnalyticsEvent("profile_click");
+                  }
+                }}
                 className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3 py-1.5 text-[11px] font-bold text-white shadow-xs transition hover:brightness-105 sm:px-4 sm:py-2 sm:text-xs"
               >
                 <MessageCircle className="h-3.5 w-3.5" />

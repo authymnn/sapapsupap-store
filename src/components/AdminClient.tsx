@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
+  BarChart3,
   Check,
   CheckCircle2,
   Eye,
@@ -57,6 +58,7 @@ import type {
   StoreConfig,
   SyncLogEntry,
 } from "@/lib/types";
+import { AdminAnalyticsPanel } from "./AdminAnalyticsPanel";
 import { AdminOrdersPanel } from "./AdminOrdersPanel";
 import { AdminQrTestPanel } from "./AdminQrTestPanel";
 import { AdminStorePreview } from "./AdminStorePreview";
@@ -131,6 +133,7 @@ const CAPTION_PRESETS = [
 
 type AdminTab =
   | "web-orders"
+  | "analytics"
   | "catalog"
   | "filtered-logs"
   | "ai-tester"
@@ -140,6 +143,7 @@ type AdminTab =
 
 const TAB_TITLES: Record<AdminTab, { title: string; short: string }> = {
   "web-orders": { title: "ออเดอร์ & ลูกค้า", short: "ออเดอร์" },
+  analytics: { title: "สถิติเว็บ & ผู้เข้าชม", short: "สถิติเว็บ" },
   catalog: { title: "จัดการสินค้า", short: "สินค้า" },
   "filtered-logs": { title: "โพสต์ประกาศ & ประวัติซิงก์", short: "โพสต์ซ่อน" },
   "ai-tester": { title: "ทดสอบแคปชัน IG", short: "ทดสอบแคปชัน" },
@@ -173,6 +177,8 @@ export function AdminClient({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [previewMode, setPreviewMode] = useState(false);
   const [qrPanelMounted, setQrPanelMounted] = useState(false);
+  const [analyticsMounted, setAnalyticsMounted] = useState(false);
+  const [onlineNowCount, setOnlineNowCount] = useState<number | null>(null);
   const [isDark, setIsDark] = useState(false);
 
   const [products, setProducts] = useState<ProductRecord[]>(initialProducts);
@@ -280,6 +286,7 @@ export function AdminClient({
     setPreviewMode(false);
     setDrawerOpen(false);
     if (tab === "qr-test") setQrPanelMounted(true);
+    if (tab === "analytics") setAnalyticsMounted(true);
     if (typeof window !== "undefined") {
       window.scrollTo({ top: 0, behavior: "instant" });
     }
@@ -703,8 +710,8 @@ export function AdminClient({
     id: AdminTab;
     label: string;
     icon: typeof PackageCheck;
-    badge?: number;
-    badgeTone?: "amber" | "neutral";
+    badge?: number | string;
+    badgeTone?: "amber" | "emerald" | "neutral";
   }> = [
     {
       id: "web-orders",
@@ -712,6 +719,16 @@ export function AdminClient({
       icon: PackageCheck,
       badge: ordersSummary.pendingOrders > 0 ? ordersSummary.pendingOrders : ordersSummary.totalOrders || undefined,
       badgeTone: ordersSummary.pendingOrders > 0 ? "amber" : "neutral",
+    },
+    {
+      id: "analytics",
+      label: "สถิติเว็บ",
+      icon: BarChart3,
+      badge:
+        onlineNowCount !== null && onlineNowCount > 0
+          ? `${onlineNowCount} ออนไลน์`
+          : undefined,
+      badgeTone: "emerald",
     },
     {
       id: "catalog",
@@ -802,6 +819,8 @@ export function AdminClient({
                       className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
                         item.badgeTone === "amber"
                           ? "bg-amber-500 text-white"
+                          : item.badgeTone === "emerald"
+                          ? "bg-emerald-600 text-white"
                           : isActive
                           ? "bg-white/20 text-white dark:bg-black/15 dark:text-[#111110]"
                           : "bg-stone-100 text-stone-600 dark:bg-[#262421] dark:text-stone-300"
@@ -1076,6 +1095,13 @@ export function AdminClient({
               onOrderMutated={handleOrderMutated}
             />
           </div>
+
+          {/* ==================== TAB: WEB ANALYTICS DASHBOARD ==================== */}
+          {analyticsMounted && (
+            <div className={activeTab === "analytics" ? "block" : "hidden"}>
+              <AdminAnalyticsPanel onOnlineCountChange={setOnlineNowCount} />
+            </div>
+          )}
 
           {/* ==================== TAB: CATALOG ==================== */}
           {activeTab === "catalog" && (
@@ -2125,6 +2151,24 @@ export function AdminClient({
 
           <button
             type="button"
+            onClick={() => navigateTab("analytics")}
+            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10.5px] font-bold transition ${
+              activeTab === "analytics"
+                ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                : "text-stone-600 dark:text-stone-400"
+            }`}
+          >
+            <BarChart3 className="h-4 w-4" />
+            <span>สถิติเว็บ</span>
+            {onlineNowCount !== null && onlineNowCount > 0 && (
+              <span className="absolute top-1 right-3 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1 text-[9px] font-extrabold text-white">
+                {onlineNowCount}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => navigateTab("catalog")}
             className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10.5px] font-bold transition ${
               activeTab === "catalog"
@@ -2138,18 +2182,11 @@ export function AdminClient({
 
           <button
             type="button"
-            onClick={openStorePreview}
-            className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10.5px] font-bold text-emerald-700 transition hover:bg-emerald-50 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
-          >
-            <Smartphone className="h-4 w-4" />
-            <span>หน้าร้าน</span>
-          </button>
-
-          <button
-            type="button"
             onClick={() => setDrawerOpen(true)}
             className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10.5px] font-bold transition ${
-              activeTab !== "web-orders" && activeTab !== "catalog"
+              activeTab !== "web-orders" &&
+              activeTab !== "analytics" &&
+              activeTab !== "catalog"
                 ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                 : "text-stone-600 dark:text-stone-400"
             }`}

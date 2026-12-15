@@ -4,6 +4,9 @@ import os from "node:os";
 import path from "node:path";
 import { get as blobGet, list as blobList, put as blobPut } from "@vercel/blob";
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
+import sharp from "sharp";
+
+export const PENDING_ORDER_TTL_MS = 10 * 60 * 1000; // 10 minutes hold while waiting for slip
 
 export interface CustomerIgOrderSession {
   codes: string[];
@@ -63,6 +66,7 @@ export interface WebOrderSlipInfo {
   igDmConfirmedAt?: string;
   igDmConfirmedHandle?: string;
   igDmLastReason?: string;
+  hasSlipImage?: boolean;
 }
 
 export type WebOrderStatus =
@@ -1491,4 +1495,281 @@ export async function upsertProductOverride(
   }
   revalidateProductOverrides(includeIgCatalogRevalidate);
   return merged;
+}
+
+// ==================== PENDING ORDER EXPIRY & SLIP IMAGE STORAGE ====================
+
+export async function listExpiredPendingOrders(
+  ttlMs = PENDING_ORDER_TTL_MS
+): Promise<WebOrderRecord[]> {
+  const cutoffIso = new Date(Date.now() - ttlMs).toISOString();
+  const supa = getSupabaseConfig();
+
+  if (supa?.mode === "rpc_bridge") {
+    const rpc = await supaRpcCall<RawOrderRow[]>("list_expired_pending_orders", {
+      cutoff_iso: cutoffIso,
+    });
+    if (rpc.ok && Array.isArray(rpc.data)) {
+      return rpc.data.map(mapOrderRow);
+    }
+  } else if (supa?.mode === "service_role") {
+    try {
+      const res = await supaDirectFetch(
+        `web_orders?status=eq.pending_payment&created_at=lte.${encodeURIComponent(cutoffIso)}&select=*`
+      );
+      if (res?.ok) {
+        const rows = (await res.json()) as RawOrderRow[];
+        return rows.map(mapOrderRow);
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  const all = await listWebOrders(100);
+  const cutoffMs = Date.now() - ttlMs;
+  return all.filter(
+    (o) =>
+      o.status === "pending_payment" &&
+      new Date(o.createdAt).getTime() <= cutoffMs
+  );
+}
+
+const memSlipImages = new Map<string, { mimeType: string; base64: string }>();
+
+export async function saveOrderSlipImage(
+  orderId: string,
+  rawBuffer: Buffer
+): Promise<boolean> {
+  if (!orderId || !rawBuffer || rawBuffer.length === 0) return false;
+
+  let jpegBuf = rawBuffer;
+  let mimeType = "image/jpeg";
+  try {
+    jpegBuf = await sharp(rawBuffer, { failOn: "none" })
+      .rotate()
+      .resize({ width: 920, height: 1500, fit: "inside", withoutEnlargement: true })
+      .jpeg({ quality: 78 })
+      .toBuffer();
+    mimeType = "image/jpeg";
+  } catch {
+    // keep raw buffer if sharp fails
+  }
+
+  const base64 = jpegBuf.toString("base64");
+  memSlipImages.set(orderId, { mimeType, base64 });
+
+  const supa = getSupabaseConfig();
+  if (supa?.mode === "rpc_bridge") {
+    const rpc = await supaRpcCall("save_slip_image", {
+      order_id: orderId,
+      mime_type: mimeType,
+      image_base64: base64,
+    });
+    if (rpc.ok) return true;
+  } else if (supa?.mode === "service_role") {
+    try {
+      const res = await supaDirectFetch("order_slip_images?on_conflict=order_id", {
+        method: "POST",
+        headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+        body: JSON.stringify({
+          order_id: orderId,
+          mime_type: mimeType,
+          image_base64: base64,
+          created_at: new Date().toISOString(),
+        }),
+      });
+      if (res?.ok) return true;
+    } catch {
+      // fall through
+    }
+  }
+
+  const savedBlob = await writePrivateBlobJson(`order-slips/${orderId}.json`, {
+    mimeType,
+    base64,
+  });
+  if (!savedBlob) {
+    writeLocalJson(`order-slips/${orderId}.json`, { mimeType, base64 });
+  }
+  return true;
+}
+
+export async function getOrderSlipImage(
+  orderId: string
+): Promise<{ mimeType: string; buffer: Buffer } | null> {
+  if (!orderId) return null;
+
+  const supa = getSupabaseConfig();
+  if (supa?.mode === "rpc_bridge") {
+    const rpc = await supaRpcCall<{
+      order_id: string;
+      mime_type?: string;
+      image_base64?: string;
+    } | null>("get_slip_image", { order_id: orderId });
+    if (rpc.ok && rpc.data?.image_base64) {
+      return {
+        mimeType: rpc.data.mime_type || "image/jpeg",
+        buffer: Buffer.from(rpc.data.image_base64, "base64"),
+      };
+    }
+  } else if (supa?.mode === "service_role") {
+    try {
+      const res = await supaDirectFetch(
+        `order_slip_images?order_id=eq.${encodeURIComponent(orderId)}&limit=1`
+      );
+      if (res?.ok) {
+        const rows = (await res.json()) as Array<{
+          mime_type?: string;
+          image_base64?: string;
+        }>;
+        if (rows[0]?.image_base64) {
+          return {
+            mimeType: rows[0].mime_type || "image/jpeg",
+            buffer: Buffer.from(rows[0].image_base64, "base64"),
+          };
+        }
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  const mem = memSlipImages.get(orderId);
+  if (mem) {
+    return { mimeType: mem.mimeType, buffer: Buffer.from(mem.base64, "base64") };
+  }
+
+  const blobVal = await readPrivateBlobJson<{ mimeType: string; base64: string }>(
+    `order-slips/${orderId}.json`
+  );
+  if (blobVal?.base64) {
+    return {
+      mimeType: blobVal.mimeType || "image/jpeg",
+      buffer: Buffer.from(blobVal.base64, "base64"),
+    };
+  }
+
+  const localVal = readLocalJson<{ mimeType: string; base64: string }>(
+    `order-slips/${orderId}.json`
+  );
+  if (localVal?.base64) {
+    return {
+      mimeType: localVal.mimeType || "image/jpeg",
+      buffer: Buffer.from(localVal.base64, "base64"),
+    };
+  }
+
+  return null;
+}
+
+// ==================== WEB ANALYTICS TRACKING & DASHBOARD ====================
+
+export type WebAnalyticsEventType =
+  | "page_view"
+  | "profile_click"
+  | "product_view"
+  | "add_to_cart"
+  | "checkout_start";
+
+export interface AnalyticsDayPoint {
+  date: string;
+  uniqueVisitors: number;
+  pageViews: number;
+  profileVisitors: number;
+  profileClicks: number;
+  productViews: number;
+  cartItemsAdded: number;
+  cartUsers: number;
+  checkoutStarts: number;
+}
+
+export interface AnalyticsHourPoint {
+  hour: number;
+  uniqueVisitors: number;
+  pageViews: number;
+  profileClicks: number;
+  productViews: number;
+  cartItemsAdded: number;
+  cartUsers: number;
+}
+
+export interface AnalyticsDashboardData {
+  todayDate: string;
+  days: number;
+  onlineNow: number;
+  onlineMobile: number;
+  onlineDesktop: number;
+  today: {
+    uniqueVisitors: number;
+    pageViews: number;
+    profileVisitors: number;
+    profileClicks: number;
+    productViewers: number;
+    productViews: number;
+    cartItemsAdded: number;
+    cartUsers: number;
+    checkoutStarts: number;
+  };
+  todayHourly: AnalyticsHourPoint[];
+  dailySeries: AnalyticsDayPoint[];
+  rangeTotals: {
+    uniqueVisitors: number;
+    pageViews: number;
+    profileVisitors: number;
+    profileClicks: number;
+    productViews: number;
+    cartItemsAdded: number;
+    cartUsers: number;
+    checkoutStarts: number;
+  };
+  topCartProducts: Array<{
+    productCode: string;
+    addCount: number;
+    uniqueUsers: number;
+  }>;
+}
+
+export async function trackWebAnalyticsEvent(input: {
+  visitorId: string;
+  eventType?: WebAnalyticsEventType;
+  currentPath?: string;
+  deviceType?: "mobile" | "desktop";
+  productId?: string;
+  productCode?: string;
+  heartbeatOnly?: boolean;
+}): Promise<boolean> {
+  const visitorId = String(input.visitorId || "").trim().slice(0, 80);
+  if (!visitorId) return false;
+
+  const supa = getSupabaseConfig();
+  if (supa?.mode === "rpc_bridge") {
+    const rpc = await supaRpcCall("track_web_event", {
+      visitor_id: visitorId,
+      event_type: input.eventType ?? null,
+      current_path: input.currentPath || "/",
+      device_type: input.deviceType === "desktop" ? "desktop" : "mobile",
+      product_id: input.productId ?? null,
+      product_code: input.productCode ?? null,
+      heartbeat_only: Boolean(input.heartbeatOnly),
+    });
+    return rpc.ok;
+  }
+  return false;
+}
+
+export async function getWebAnalyticsDashboard(
+  days = 14
+): Promise<AnalyticsDashboardData | null> {
+  const safeDays = Math.min(Math.max(Math.round(days) || 14, 1), 90);
+  const supa = getSupabaseConfig();
+  if (supa?.mode === "rpc_bridge") {
+    const rpc = await supaRpcCall<AnalyticsDashboardData>("get_analytics_dashboard", {
+      days: safeDays,
+    });
+    if (rpc.ok && rpc.data) {
+      return rpc.data;
+    }
+  }
+  return null;
 }
