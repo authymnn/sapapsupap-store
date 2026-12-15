@@ -256,17 +256,17 @@ async function fetchIgProfileInsights(days: number): Promise<IgProfileInsightsRe
       followers_count?: number;
       media_count?: number;
     } | null>,
-    // 1. Reach & Views with FOLLOWER vs NON_FOLLOWER breakdown (selected range)
+    // 1. Reach, Views & Follows/Unfollows with FOLLOWER vs NON_FOLLOWER breakdown (selected range)
     callGraphInsights(
-      `${baseHost}/${uid}/insights?metric=reach,views&period=day&metric_type=total_value&breakdown=follow_type&since=${rangeSinceSec}&until=${nowSec}&access_token=${tok}`
+      `${baseHost}/${uid}/insights?metric=reach,views,follows_and_unfollows&period=day&metric_type=total_value&breakdown=follow_type&since=${rangeSinceSec}&until=${nowSec}&access_token=${tok}`
     ),
     // 2. Reach & Views with FOLLOWER vs NON_FOLLOWER breakdown (Today)
     callGraphInsights(
       `${baseHost}/${uid}/insights?metric=reach,views&period=day&metric_type=total_value&breakdown=follow_type&since=${todayStartSec}&until=${todayUntilSec}&access_token=${tok}`
     ),
-    // 3. Profile Link Taps + Accounts Engaged + Follows/Unfollows (selected range)
+    // 3. Profile Link Taps + Accounts Engaged (selected range)
     callGraphInsights(
-      `${baseHost}/${uid}/insights?metric=profile_links_taps,accounts_engaged,follows_and_unfollows&period=day&metric_type=total_value&since=${rangeSinceSec}&until=${nowSec}&access_token=${tok}`
+      `${baseHost}/${uid}/insights?metric=profile_links_taps,accounts_engaged&period=day&metric_type=total_value&since=${rangeSinceSec}&until=${nowSec}&access_token=${tok}`
     ),
     // 4. Direct Profile Views (selected range, total_value)
     callGraphInsights(
@@ -303,7 +303,7 @@ async function fetchIgProfileInsights(days: number): Promise<IgProfileInsightsRe
     findMetric(rangeExtrasRes.data, "accounts_engaged")
   );
   const followDiff = parseFollowsAndUnfollows(
-    findMetric(rangeExtrasRes.data, "follows_and_unfollows")
+    findMetric(rangeFollowRes.data, "follows_and_unfollows")
   );
 
   const profileViewsRange = parseTotalValue(

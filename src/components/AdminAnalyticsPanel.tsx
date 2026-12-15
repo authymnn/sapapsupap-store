@@ -830,13 +830,17 @@ export function AdminAnalyticsPanel({
 
                 <div className="rounded-xl border border-[#ECE6DC] bg-[#FAF8F4] p-2.5 dark:border-[#2E2B27] dark:bg-[#22201D]">
                   <p className="text-[10px] font-bold text-stone-500 dark:text-stone-400">
-                    กดลิงก์หน้าโปรไฟล์ ({igInsights.rangeDays} วัน)
+                    ผู้ติดตามใหม่ ({igInsights.rangeDays} วัน)
                   </p>
-                  <p className="mt-0.5 font-display text-lg font-extrabold text-[#181715] dark:text-[#F5F2EB]">
-                    {(igInsights.profileLinksTapsRange ?? 0).toLocaleString()}
+                  <p className="mt-0.5 font-display text-lg font-extrabold text-emerald-700 dark:text-emerald-300">
+                    {igInsights.newFollowersRange !== null
+                      ? `+${igInsights.newFollowersRange.toLocaleString()}`
+                      : (igInsights.profileLinksTapsRange ?? 0).toLocaleString()}
                   </p>
                   <p className="text-[10px] text-stone-500 dark:text-stone-400">
-                    Bio Link Taps บนแอป IG
+                    {igInsights.unfollowsRange !== null
+                      ? `เลิกติดตาม -${igInsights.unfollowsRange.toLocaleString()}`
+                      : "Bio Link Taps"}
                   </p>
                 </div>
 
@@ -848,14 +852,19 @@ export function AdminAnalyticsPanel({
                     {(igInsights.accountsEngagedRange ?? 0).toLocaleString()}
                   </p>
                   <p className="text-[10px] text-stone-500 dark:text-stone-400">
-                    {igInsights.newFollowersRange !== null
-                      ? `ผู้ติดตามใหม่ +${igInsights.newFollowersRange.toLocaleString()}`
-                      : "Accounts Engaged"}
+                    ไลก์ / เม้นต์ / แชร์ / เซฟ
                   </p>
                 </div>
               </div>
 
-              {/* Follower vs Non-Follower Split Bars */}
+              {/* Today + Range Follower vs Non-Follower Split Bars */}
+              {igInsights.reachToday && (
+                <FollowSplitBar
+                  label="เข้าถึงบัญชี IG วันนี้ (Reach วันนี้)"
+                  data={igInsights.reachToday}
+                  unit="บัญชี"
+                />
+              )}
               {igInsights.reachRange && (
                 <FollowSplitBar
                   label={`คนเข้าถึงบัญชี IG (Reach · ${igInsights.rangeDays} วันล่าสุด)`}
