@@ -4,8 +4,11 @@ import { GoogleGenAI } from "@google/genai";
 import { ALL_CATEGORIES, ALL_STYLES, COLOR_PALETTE } from "./constants";
 import type {
   AiClassificationResult,
+  BagCarryType,
   IgComment,
+  PantsLength,
   ProductGroup,
+  SleeveLength,
   StatusSource,
   StockStatus,
   StoreConfig,
@@ -275,7 +278,10 @@ function detectCategoryAndGroup(text: string): {
   }
 
   // Pants
-  if (hasWaistMarker || /กางเกง|pants|trousers|jeans/.test(headText)) {
+  if (hasWaistMarker || /กางเกง|pants|trousers|jeans|shorts|cargo/.test(headText)) {
+    if (/ขาสั้น|shorts/.test(headText)) return { group: "pants", category: "กางเกงขาสั้น" };
+    if (/คาร์โก้|cargo/.test(headText)) return { group: "pants", category: "กางเกงคาร์โก้" };
+    if (/ยีนส์|denim|jeans/.test(headText)) return { group: "pants", category: "กางเกงยีนส์" };
     if (/ขาบาน/.test(headText)) return { group: "pants", category: "กางเกงขาบาน" };
     if (/ทรงกระบอก/.test(headText)) return { group: "pants", category: "กางเกงทรงกระบอก" };
     return { group: "pants", category: "กางเกงวินเทจ / อื่นๆ" };
@@ -284,14 +290,17 @@ function detectCategoryAndGroup(text: string): {
   // Bags (including store typo "กระเป๋าสะพาน")
   if (
     hasBagMarker ||
-    /กระเป๋าย่าม|ย่าม|กระเป๋าเป้|backpack|กระเป๋าทรงโท้ท|tote|โท้ท|เมสเซนเจอร์|messenger|กระเป๋าสะพาย|กระเป๋าสะพาน|crossbody|shoulder\s*bag/.test(
+    /กระเป๋าย่าม|ย่าม|กระเป๋าเป้|backpack|กระเป๋าทรงโท้ท|tote|โท้ท|เมสเซนเจอร์|messenger|คาดอก|คาดเอว|waist\s*bag|sling\s*bag|กระเป๋าสะพาย|กระเป๋าสะพาน|crossbody|shoulder\s*bag/.test(
       withoutPockets
     )
   ) {
+    if (/คาดอก|คาดเอว|waist\s*bag|fanny|body\s*bag|sling/.test(withoutPockets)) {
+      return { group: "bag", category: "กระเป๋าคาดอก / เอว" };
+    }
     if (/กระเป๋าย่าม|ย่าม/.test(withoutPockets)) {
       return { group: "bag", category: "กระเป๋าย่าม" };
     }
-    if (/สะพายได้หลายแบบ|หูรูด|กระเป๋าเป้|backpack/.test(withoutPockets)) {
+    if (/สะพายหลัง|หูรูด|กระเป๋าเป้|เป้|backpack|rucksack/.test(withoutPockets)) {
       return { group: "bag", category: "กระเป๋าเป้ / หูรูด" };
     }
     if (/tote|โท้ท|ถุงผ้า|กระเป๋าผ้า/.test(withoutPockets)) {
@@ -306,10 +315,13 @@ function detectCategoryAndGroup(text: string): {
   // Shirts / Tops (explicit keywords OR "( รอบอก / ยาว )" marker!)
   if (
     hasChestMarker ||
-    /jacket|workwear|chore|แจ็คเก็ต|แจ็กเก็ต|เสื้อคลุม|เสื้อโค้ท|โค้ท|เสื้อสูท|สูท|coat|sweatshirt|crewneck|hoodie|สเวตเตอร์|คาร์ดิแกน|polo|โปโล|คอปก|คอจีน|ทรงจีน|shirt|oxford|เชิ้ต|tee|t-shirt|เสื้อยืด|เสื้อ/.test(
+    /jacket|workwear|chore|แจ็คเก็ต|แจ็กเก็ต|เสื้อคลุม|เสื้อโค้ท|โค้ท|เสื้อสูท|สูท|coat|sweatshirt|crewneck|hoodie|สเวตเตอร์|คาร์ดิแกน|เสื้อกั๊ก|แขนกุด|vest|polo|โปโล|คอปก|คอจีน|ทรงจีน|shirt|oxford|เชิ้ต|tee|t-shirt|เสื้อยืด|เสื้อ/.test(
       headText
     )
   ) {
+    if (/เสื้อกั๊ก|กั๊ก|แขนกุด|vest|sleeveless|tank\s*top/.test(headText)) {
+      return { group: "shirt", category: "เสื้อกั๊ก / แขนกุด" };
+    }
     if (/jacket|workwear|chore|แจ็คเก็ต|แจ็กเก็ต|เสื้อคลุม|เสื้อโค้ท|โค้ท|เสื้อสูท|สูท|coat/.test(headText)) {
       return { group: "shirt", category: "แจ็คเก็ต / เสื้อคลุม" };
     }
@@ -601,6 +613,94 @@ export function extractRealMeasurements(
   };
 }
 
+export function detectSubAttributes(
+  caption: string,
+  group: ProductGroup,
+  category: string,
+  numeric: StructuredMeasurements
+): {
+  sleeveLength?: SleeveLength;
+  pantsLength?: PantsLength;
+  bagCarryType?: BagCarryType;
+} {
+  const headText = caption.split(/\r?\n/).slice(0, 5).join(" ").toLowerCase();
+  const withoutPockets = headText.replace(
+    /กระเป๋า(?:หน้า|ข้าง|เสื้อ|หลัง|อก|ลับ|เจาะ|แปะ)/g,
+    ""
+  );
+
+  if (group === "shirt") {
+    if (
+      category === "เสื้อกั๊ก / แขนกุด" ||
+      /แขนกุด|เสื้อกั๊ก|กั๊ก|vest|sleeveless|tank/.test(headText)
+    ) {
+      return { sleeveLength: "แขนกุด" };
+    }
+    if (/แขนสั้น|short\s*sleeve|ฮาวาย|hawaii|aloha/.test(headText)) {
+      return { sleeveLength: "แขนสั้น" };
+    }
+    if (
+      /แขนยาว|long\s*sleeve|แจ็คเก็ต|แจ็กเก็ต|jacket|เสื้อคลุม|โค้ท|coat|สูท|สเวตเตอร์|sweatshirt|hoodie|คาร์ดิแกน|cardigan|ฟลีซ|fleece/.test(
+        headText
+      ) ||
+      category === "แจ็คเก็ต / เสื้อคลุม" ||
+      category === "สเวตเตอร์"
+    ) {
+      return { sleeveLength: "แขนยาว" };
+    }
+    if (category === "เสื้อยืด" || category === "เสื้อโปโล") {
+      return { sleeveLength: "แขนสั้น" };
+    }
+    // Most vintage shirts / mandarin-collar shirts in this shop without "แขนสั้น" are long-sleeve
+    return { sleeveLength: "แขนยาว" };
+  }
+
+  if (group === "pants") {
+    const len = numeric.garmentLength;
+    if (
+      category === "กางเกงขาสั้น" ||
+      /ขาสั้น|\bshorts\b|short\s*pants/.test(headText) ||
+      (len !== undefined && len > 0 && len <= 24)
+    ) {
+      return { pantsLength: "ขาสั้น" };
+    }
+    if (
+      /สามส่วน|3\s*ส่วน|สี่ส่วน|4\s*ส่วน|ห้าส่วน|5\s*ส่วน|6\s*ส่วน|เจ็ดส่วน|7\s*ส่วน|cropped|capri/.test(
+        headText
+      ) ||
+      (len !== undefined && len >= 25 && len <= 32)
+    ) {
+      return { pantsLength: "สามส่วน / ห้าส่วน" };
+    }
+    return { pantsLength: "ขายาว" };
+  }
+
+  if (group === "bag") {
+    if (
+      category === "กระเป๋าเป้ / หูรูด" ||
+      /สะพายหลัง|กระเป๋าเป้|เป้|backpack|rucksack|หูรูด/.test(withoutPockets)
+    ) {
+      return { bagCarryType: "สะพายหลัง" };
+    }
+    if (
+      category === "กระเป๋าคาดอก / เอว" ||
+      /คาดอก|คาดเอว|waist\s*bag|fanny|body\s*bag|sling/.test(withoutPockets)
+    ) {
+      return { bagCarryType: "คาดอก / เอว" };
+    }
+    if (
+      category === "กระเป๋าโท้ท" ||
+      (/โท้ท|tote|ถุงผ้า|กระเป๋าถือ|handbag/.test(withoutPockets) &&
+        !/สะพายข้าง|crossbody|เมสเซนเจอร์/.test(withoutPockets))
+    ) {
+      return { bagCarryType: "ถือ / โท้ท" };
+    }
+    return { bagCarryType: "สะพายข้าง" };
+  }
+
+  return {};
+}
+
 function detectStyles(caption: string, group: ProductGroup, category: string): string[] {
   const headText = caption.split(/\r?\n/).slice(0, 4).join(" ").toLowerCase();
   const styles = new Set<string>(["วินเทจ"]);
@@ -665,6 +765,7 @@ export function classifyLocally(
     caption,
     group
   );
+  const subAttrs = detectSubAttributes(caption, group, category, numeric);
   const styles = detectStyles(caption, group, category);
   const statusInfo = detectStatusFromIg(caption, comments, igUsername, config);
 
@@ -718,6 +819,7 @@ export function classifyLocally(
     codeHint,
     lotCode,
     ...numeric,
+    ...subAttrs,
     title,
     group,
     category,
@@ -875,6 +977,13 @@ ${params.caption}
 
     // Always extract deterministic exact measurements in store's format (เอว 30-33 ยาว 30, อก 44 ยาว 28, etc.)
     const realMeas = extractRealMeasurements(params.caption, validGroup);
+    const resolvedCategory = String(parsed.category || local.category);
+    const subAttrs = detectSubAttributes(
+      params.caption,
+      validGroup,
+      resolvedCategory,
+      realMeas.numeric
+    );
 
     const finalStatus: StockStatus =
       local.status !== "available" ? local.status : parsed.status || "available";
@@ -887,7 +996,7 @@ ${params.caption}
       provider: "gemini",
       title: String(parsed.title || local.title),
       group: validGroup,
-      category: String(parsed.category || local.category),
+      category: resolvedCategory,
       color: matchedColor.color,
       colorHex: matchedColor.colorHex,
       size: realMeas.size,
@@ -895,6 +1004,7 @@ ${params.caption}
       measurements: realMeas.measurements,
       fitOrCapacity: realMeas.fitOrCapacity,
       ...realMeas.numeric,
+      ...subAttrs,
       styles: Array.isArray(parsed.styles) ? parsed.styles.slice(0, 4) : local.styles,
       price: typeof parsed.price === "number" ? parsed.price : local.price,
       status: finalStatus,

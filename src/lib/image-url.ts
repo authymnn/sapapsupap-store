@@ -10,9 +10,14 @@ export function isInstagramCdnUrl(url: string): boolean {
   }
 }
 
-export function getThumbUrl(url: string, width: 360 | 540 = 360): string {
+export function getThumbUrl(
+  url: string,
+  width: 360 | 540 = 360,
+  igPostId?: string
+): string {
   if (!isInstagramCdnUrl(url)) return url;
   // Never route video files (.mp4) through the WebP image thumbnail proxy
   if (/\.mp4(\?|$)/i.test(url)) return url;
-  return `/api/thumb?w=${width}&u=${encodeURIComponent(url)}`;
+  const postPart = igPostId ? `&p=${encodeURIComponent(igPostId)}` : "";
+  return `/api/thumb?w=${width}&u=${encodeURIComponent(url)}${postPart}`;
 }

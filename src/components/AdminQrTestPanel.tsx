@@ -31,7 +31,7 @@ interface SlipDecodeResult {
   payloadLength: number;
 }
 
-const PRESET_AMOUNTS = [1, 2, 5, 10, 40];
+const PRESET_AMOUNTS = [1, 190, 250, 290, 350, 390, 490];
 
 export function AdminQrTestPanel() {
   const [amountInput, setAmountInput] = useState("1");
@@ -126,17 +126,17 @@ export function AdminQrTestPanel() {
         <div className="flex items-center gap-2">
           <QrCode className="h-4 w-4 text-[#009FE3]" />
           <h2 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
-            ทดสอบ QR ถุงเงิน (สภาพสุภาพ.สโตร์)
+            สร้าง QR โอนเงินระบุยอด (ถุงเงิน)
           </h2>
         </div>
         <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
-          ทดลองโอน 1 บาท เพื่อเช็กว่าเงินเข้าแอปถุงเงินและยอดล็อกอัตโนมัติถูกต้อง
+          สร้าง QR ล็อกยอดเฉพาะเพื่อบันทึกรูปส่งให้ลูกค้าสแกนโอนทางแชท IG หรือทดลองโอน 1 บาทเช็กยอดเข้าแอปถุงเงิน
         </p>
 
         <form onSubmit={handleGenerateClick} className="mt-3.5 space-y-3">
           <div>
             <label className="mb-1.5 block text-xs font-bold text-stone-700 dark:text-stone-300">
-              ยอดเงินทดสอบ (บาท)
+              ระบุยอดเงิน (บาท)
             </label>
             <div className="flex flex-wrap items-center gap-1.5">
               {PRESET_AMOUNTS.map((amt) => (
@@ -161,7 +161,8 @@ export function AdminQrTestPanel() {
                 value={amountInput}
                 onChange={(e) => setAmountInput(e.target.value)}
                 disabled={mode === "original"}
-                className="w-20 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-bold text-[#181715] focus:border-[#181715] focus:outline-none disabled:opacity-50 dark:border-[#34312D] dark:bg-[#24221F] dark:text-stone-100"
+                placeholder="เช่น 330"
+                className="w-24 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-bold text-[#181715] focus:border-[#181715] focus:outline-none disabled:opacity-50 dark:border-[#34312D] dark:bg-[#24221F] dark:text-stone-100"
               />
               <button
                 type="submit"
@@ -247,11 +248,11 @@ export function AdminQrTestPanel() {
 
             <a
               href={qrResult.qrDataUrl}
-              download={`sapapsupap-qr-test-${qrResult.amount ?? "static"}.png`}
+              download={`sapapsupap-qr-${qrResult.amount ?? "static"}.png`}
               className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#181715] px-4 py-2 text-xs font-bold text-white transition hover:bg-stone-800 dark:bg-[#F3EFE8] dark:text-[#111110]"
             >
               <Download className="h-3.5 w-3.5" />
-              <span>บันทึกรูป QR</span>
+              <span>บันทึกรูป QR ส่งลูกค้า</span>
             </a>
           </div>
         )}

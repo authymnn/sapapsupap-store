@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import {
   ALL_SIZE_FILTER_OPTIONS,
+  BAG_CARRY_OPTIONS,
   BAG_CATEGORIES,
   BAG_SIZE_OPTIONS,
   CLOTHING_SIZE_OPTIONS,
@@ -27,8 +28,11 @@ import {
   MAIN_COLOR_FILTER_OPTIONS,
   MAIN_COLOR_NAMES,
   PANTS_CATEGORIES,
+  PANTS_LENGTH_OPTIONS,
   SHIRT_CATEGORIES,
+  SHIRT_SLEEVE_OPTIONS,
   STATUS_LABELS,
+  WAIST_FILTER_OPTIONS,
 } from "@/lib/constants";
 import {
   computeStorefrontCounts,
@@ -106,12 +110,16 @@ export function StorefrontClient({
     }
   }, [previewMode, initialProducts, initialConfig]);
 
-  // Filter states (Clean S/M/L/XL/XXL/Freesize + Bag sizes powered by AI measurement mapping!)
+  // Filter states (Context-aware per product group: เสื้อ / กางเกง / กระเป๋า / หมวก!)
   const [groupFilter, setGroupFilter] = useState<"all" | ProductGroup>("all");
   const [lotFilter, setLotFilter] = useState<string>("all");
   const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [colorFilter, setColorFilter] = useState<string>("all");
   const [sizeFilter, setSizeFilter] = useState<string>("all");
+  const [sleeveFilter, setSleeveFilter] = useState<string>("all");
+  const [pantsLengthFilter, setPantsLengthFilter] = useState<string>("all");
+  const [waistFilter, setWaistFilter] = useState<string>("all");
+  const [bagCarryFilter, setBagCarryFilter] = useState<string>("all");
   const [styleFilter, setStyleFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | StockStatus>(
     initialConfig.hideSoldByDefault ? "available" : "all"
@@ -352,10 +360,28 @@ export function StorefrontClient({
           const buckets = p.standardSizes ?? [];
           if (!buckets.includes(sizeFilter) && p.size !== sizeFilter) return false;
         }
+        if (groupFilter === "shirt" && sleeveFilter !== "all") {
+          if (p.sleeveLength !== sleeveFilter) return false;
+        }
+        if (groupFilter === "pants" && pantsLengthFilter !== "all") {
+          if (p.pantsLength !== pantsLengthFilter) return false;
+        }
+        if (groupFilter === "pants" && waistFilter !== "all") {
+          const wOpt = WAIST_FILTER_OPTIONS.find((w) => w.id === waistFilter);
+          if (wOpt) {
+            if (p.waistMin === undefined && p.waistMax === undefined) return false;
+            const pMin = p.waistMin ?? p.waistMax ?? 0;
+            const pMax = p.waistMax ?? p.waistMin ?? 0;
+            if (pMin > wOpt.max || pMax < wOpt.min) return false;
+          }
+        }
+        if (groupFilter === "bag" && bagCarryFilter !== "all") {
+          if (p.bagCarryType !== bagCarryFilter) return false;
+        }
         if (styleFilter !== "all" && !p.styles.includes(styleFilter)) return false;
         if (statusFilter !== "all" && p.status !== statusFilter) return false;
         if (q) {
-          const hay = `${p.code} ${p.lotCode || ""} ${p.title} ${p.category} ${p.color} ${p.size} ${p.measurements} ${(p.standardSizes ?? []).join(" ")} ${p.styles.join(" ")} ${p.rawCaption}`.toLowerCase();
+          const hay = `${p.code} ${p.lotCode || ""} ${p.title} ${p.category} ${p.color} ${p.size} ${p.measurements} ${p.sleeveLength || ""} ${p.pantsLength || ""} ${p.bagCarryType || ""} ${(p.standardSizes ?? []).join(" ")} ${p.styles.join(" ")} ${p.rawCaption}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -372,6 +398,10 @@ export function StorefrontClient({
     categoryFilter,
     colorFilter,
     sizeFilter,
+    sleeveFilter,
+    pantsLengthFilter,
+    waistFilter,
+    bagCarryFilter,
     styleFilter,
     statusFilter,
     searchQuery,
@@ -387,6 +417,10 @@ export function StorefrontClient({
         categoryFilter !== "all" ||
         colorFilter !== "all" ||
         sizeFilter !== "all" ||
+        sleeveFilter !== "all" ||
+        pantsLengthFilter !== "all" ||
+        waistFilter !== "all" ||
+        bagCarryFilter !== "all" ||
         styleFilter !== "all" ||
         statusFilter !== (initialConfig.hideSoldByDefault ? "available" : "all") ||
         searchQuery.trim() !== "" ||
@@ -400,6 +434,10 @@ export function StorefrontClient({
     categoryFilter,
     colorFilter,
     sizeFilter,
+    sleeveFilter,
+    pantsLengthFilter,
+    waistFilter,
+    bagCarryFilter,
     styleFilter,
     statusFilter,
     searchQuery,
@@ -437,6 +475,10 @@ export function StorefrontClient({
     lotFilter !== "all",
     categoryFilter !== "all",
     styleFilter !== "all",
+    sleeveFilter !== "all",
+    pantsLengthFilter !== "all",
+    waistFilter !== "all",
+    bagCarryFilter !== "all",
     searchQuery.trim() !== "",
     sortBy !== "newest",
   ].filter(Boolean).length;
@@ -447,6 +489,10 @@ export function StorefrontClient({
     categoryFilter !== "all" ||
     colorFilter !== "all" ||
     sizeFilter !== "all" ||
+    sleeveFilter !== "all" ||
+    pantsLengthFilter !== "all" ||
+    waistFilter !== "all" ||
+    bagCarryFilter !== "all" ||
     styleFilter !== "all" ||
     statusFilter !== "all" ||
     searchQuery.trim() !== "";
@@ -457,6 +503,10 @@ export function StorefrontClient({
     setCategoryFilter("all");
     setColorFilter("all");
     setSizeFilter("all");
+    setSleeveFilter("all");
+    setPantsLengthFilter("all");
+    setWaistFilter("all");
+    setBagCarryFilter("all");
     setStyleFilter("all");
     setStatusFilter("all");
     setSortBy("newest");
@@ -467,6 +517,10 @@ export function StorefrontClient({
     setGroupFilter(next);
     setCategoryFilter("all");
     setSizeFilter("all");
+    setSleeveFilter("all");
+    setPantsLengthFilter("all");
+    setWaistFilter("all");
+    setBagCarryFilter("all");
   };
 
   const handleDirectIgOrder = async (e: React.MouseEvent, product: ProductRecord) => {
@@ -666,31 +720,168 @@ export function StorefrontClient({
           ))}
         </div>
 
-        {/* Sticky Row 2: Compact Dropdowns — ไซส์ · สี (หลัก + อื่นๆ) · LOT (เฉพาะที่ยังว่าง) */}
+        {/* Sticky Row 2: Context-Aware Quick Dropdowns tailored to each product group! */}
         <div className="flex items-center gap-1.5 overflow-x-auto border-t border-[#EFECE5] px-3 py-1.5 no-scrollbar dark:border-[#24221F]">
-          <select
-            aria-label="เลือกไซส์ด่วน"
-            value={sizeFilter}
-            onChange={(e) => setSizeFilter(e.target.value)}
-            className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
-              sizeFilter !== "all"
-                ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
-                : "border-[#DCD5C9] bg-white text-stone-700 dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
-            }`}
-          >
-            <option value="all" className="bg-white text-[#181715] dark:bg-[#1C1B19] dark:text-white">
-              ไซส์: ทุกไซส์
-            </option>
-            {availableSizeOptions.map((opt) => (
-              <option
-                key={opt.id}
-                value={opt.id}
-                className="bg-white text-[#181715] dark:bg-[#1C1B19] dark:text-white"
-              >
-                ไซส์: {opt.label}
+          {/* Shirt-specific: ความยาวแขน + ประเภทเสื้อ */}
+          {groupFilter === "shirt" && (
+            <select
+              aria-label="เลือกความยาวแขน"
+              value={sleeveFilter}
+              onChange={(e) => setSleeveFilter(e.target.value)}
+              className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
+                sleeveFilter !== "all"
+                  ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
+                  : "border-[#DCD5C9] bg-white text-stone-700 dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
+              }`}
+            >
+              <option value="all" className="bg-white text-[#181715] dark:bg-[#1C1B19] dark:text-white">
+                แขน: ทุกแบบ
               </option>
-            ))}
-          </select>
+              {SHIRT_SLEEVE_OPTIONS.map((opt) => (
+                <option
+                  key={opt.id}
+                  value={opt.id}
+                  className="bg-white text-[#181715] dark:bg-[#1C1B19] dark:text-white"
+                >
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {/* Pants-specific: ขายาว/ขาสั้น + รอบเอว (นิ้ว) */}
+          {groupFilter === "pants" && (
+            <>
+              <select
+                aria-label="เลือกความยาวขากางเกง"
+                value={pantsLengthFilter}
+                onChange={(e) => setPantsLengthFilter(e.target.value)}
+                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
+                  pantsLengthFilter !== "all"
+                    ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
+                    : "border-[#DCD5C9] bg-white text-stone-700 dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
+                }`}
+              >
+                <option value="all" className="bg-white text-[#181715] dark:bg-[#1C1B19] dark:text-white">
+                  ขา: ขายาว/ขาสั้น
+                </option>
+                {PANTS_LENGTH_OPTIONS.map((opt) => (
+                  <option
+                    key={opt.id}
+                    value={opt.id}
+                    className="bg-white text-[#181715] dark:bg-[#1C1B19] dark:text-white"
+                  >
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="เลือกขนาดรอบเอว"
+                value={waistFilter}
+                onChange={(e) => setWaistFilter(e.target.value)}
+                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
+                  waistFilter !== "all"
+                    ? "border-[#233754] bg-[#233754] text-white"
+                    : "border-[#DCD5C9] bg-white text-stone-700 dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
+                }`}
+              >
+                <option value="all" className="bg-white text-[#181715] dark:bg-[#1C1B19] dark:text-white">
+                  รอบเอว: ทุกเอว
+                </option>
+                {WAIST_FILTER_OPTIONS.map((opt) => (
+                  <option
+                    key={opt.id}
+                    value={opt.id}
+                    className="bg-white text-[#181715] dark:bg-[#1C1B19] dark:text-white"
+                  >
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+
+          {/* Bag-specific: แบบสะพาย (สะพายข้าง / สะพายหลัง / ถือ / คาดอก) */}
+          {groupFilter === "bag" && (
+            <select
+              aria-label="เลือกรูปแบบกระเป๋า"
+              value={bagCarryFilter}
+              onChange={(e) => setBagCarryFilter(e.target.value)}
+              className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
+                bagCarryFilter !== "all"
+                  ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
+                  : "border-[#DCD5C9] bg-white text-stone-700 dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
+              }`}
+            >
+              <option value="all" className="bg-white text-[#181715] dark:bg-[#1C1B19] dark:text-white">
+                แบบสะพาย: ทุกแบบ
+              </option>
+              {BAG_CARRY_OPTIONS.map((opt) => (
+                <option
+                  key={opt.id}
+                  value={opt.id}
+                  className="bg-white text-[#181715] dark:bg-[#1C1B19] dark:text-white"
+                >
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {/* Category quick picker when a specific group is chosen */}
+          {groupFilter !== "all" && (
+            <select
+              aria-label="เลือกประเภทย่อย"
+              value={categoryFilter}
+              onChange={(e) => setCategoryFilter(e.target.value)}
+              className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
+                categoryFilter !== "all"
+                  ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
+                  : "border-[#DCD5C9] bg-white text-stone-700 dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
+              }`}
+            >
+              <option value="all" className="bg-white text-[#181715] dark:bg-[#1C1B19] dark:text-white">
+                ประเภท: ทั้งหมด
+              </option>
+              {availableCategories.map((cat) => (
+                <option
+                  key={cat}
+                  value={cat}
+                  className="bg-white text-[#181715] dark:bg-[#1C1B19] dark:text-white"
+                >
+                  {cat}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {/* Size dropdown (for all/shirt/bag — pants already has explicit waist dropdown above!) */}
+          {groupFilter !== "pants" && groupFilter !== "hat" && (
+            <select
+              aria-label="เลือกไซส์ด่วน"
+              value={sizeFilter}
+              onChange={(e) => setSizeFilter(e.target.value)}
+              className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
+                sizeFilter !== "all"
+                  ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
+                  : "border-[#DCD5C9] bg-white text-stone-700 dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
+              }`}
+            >
+              <option value="all" className="bg-white text-[#181715] dark:bg-[#1C1B19] dark:text-white">
+                {groupFilter === "bag" ? "ขนาด: ทุกขนาด" : "ไซส์: ทุกไซส์"}
+              </option>
+              {availableSizeOptions.map((opt) => (
+                <option
+                  key={opt.id}
+                  value={opt.id}
+                  className="bg-white text-[#181715] dark:bg-[#1C1B19] dark:text-white"
+                >
+                  {groupFilter === "bag" ? opt.label : `ไซส์: ${opt.label}`}
+                </option>
+              ))}
+            </select>
+          )}
 
           <select
             aria-label="เลือกสีด่วน"
@@ -944,6 +1135,101 @@ export function StorefrontClient({
                 </div>
               </div>
 
+              {/* Context-Aware Sub-Filters tailored to the selected group */}
+              {groupFilter === "shirt" && (
+                <div className="mt-3.5 rounded-2xl border border-[#EAE4D9] bg-[#FAF8F4] p-2.5 dark:border-[#2E2B27] dark:bg-[#22201D]">
+                  <p className="mb-1.5 text-[11px] font-extrabold text-[#233754] dark:text-[#D5C5B2]">
+                    ตัวกรองเฉพาะเสื้อ
+                  </p>
+                  <div className="flex flex-wrap gap-1">
+                    {[{ id: "all", label: "ทุกแขน" }, ...SHIRT_SLEEVE_OPTIONS].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setSleeveFilter(opt.id)}
+                        className={`rounded-lg px-2 py-1 text-[11px] font-bold transition ${
+                          sleeveFilter === opt.id
+                            ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                            : "bg-white text-stone-700 ring-1 ring-[#E2DCD1] dark:bg-[#191816] dark:text-stone-300 dark:ring-[#322F2B]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {groupFilter === "pants" && (
+                <div className="mt-3.5 space-y-2.5 rounded-2xl border border-[#EAE4D9] bg-[#FAF8F4] p-2.5 dark:border-[#2E2B27] dark:bg-[#22201D]">
+                  <p className="text-[11px] font-extrabold text-[#233754] dark:text-[#D5C5B2]">
+                    ตัวกรองเฉพาะกางเกง
+                  </p>
+                  <div>
+                    <label className="mb-1 block text-[10.5px] font-bold text-stone-500 dark:text-stone-400">
+                      ความยาวขา
+                    </label>
+                    <div className="flex flex-wrap gap-1">
+                      {[{ id: "all", label: "ทั้งหมด" }, ...PANTS_LENGTH_OPTIONS].map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setPantsLengthFilter(opt.id)}
+                          className={`rounded-lg px-2 py-1 text-[11px] font-bold transition ${
+                            pantsLengthFilter === opt.id
+                              ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                              : "bg-white text-stone-700 ring-1 ring-[#E2DCD1] dark:bg-[#191816] dark:text-stone-300 dark:ring-[#322F2B]"
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10.5px] font-bold text-stone-500 dark:text-stone-400">
+                      ขนาดรอบเอว (นิ้ว)
+                    </label>
+                    <select
+                      value={waistFilter}
+                      onChange={(e) => setWaistFilter(e.target.value)}
+                      className="w-full rounded-xl border border-[#E2DCD1] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#181715] dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-100"
+                    >
+                      <option value="all">ทุกรอบเอว</option>
+                      {WAIST_FILTER_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {groupFilter === "bag" && (
+                <div className="mt-3.5 rounded-2xl border border-[#EAE4D9] bg-[#FAF8F4] p-2.5 dark:border-[#2E2B27] dark:bg-[#22201D]">
+                  <p className="mb-1.5 text-[11px] font-extrabold text-[#233754] dark:text-[#D5C5B2]">
+                    รูปแบบการสะพายกระเป๋า
+                  </p>
+                  <div className="flex flex-wrap gap-1">
+                    {[{ id: "all", label: "ทุกแบบ" }, ...BAG_CARRY_OPTIONS].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setBagCarryFilter(opt.id)}
+                        className={`rounded-lg px-2 py-1 text-[11px] font-bold transition ${
+                          bagCarryFilter === opt.id
+                            ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                            : "bg-white text-stone-700 ring-1 ring-[#E2DCD1] dark:bg-[#191816] dark:text-stone-300 dark:ring-[#322F2B]"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Clean Main Dropdowns: สี · ไซส์ · LOT */}
               <div className="mt-4 space-y-2.5">
                 <div>
@@ -964,23 +1250,31 @@ export function StorefrontClient({
                   </select>
                 </div>
 
-                <div>
-                  <label className="mb-1 block text-[11px] font-bold text-stone-500 dark:text-stone-400">
-                    ไซส์ (เทียบจากเอว/อกจริง)
-                  </label>
-                  <select
-                    value={sizeFilter}
-                    onChange={(e) => setSizeFilter(e.target.value)}
-                    className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-2.5 py-2 text-xs font-medium text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
-                  >
-                    <option value="all">ทุกไซส์</option>
-                    {availableSizeOptions.map((opt) => (
-                      <option key={opt.id} value={opt.id}>
-                        {opt.label}
+                {groupFilter !== "hat" && (
+                  <div>
+                    <label className="mb-1 block text-[11px] font-bold text-stone-500 dark:text-stone-400">
+                      {groupFilter === "bag"
+                        ? "ขนาดกระเป๋า"
+                        : groupFilter === "pants"
+                        ? "ไซส์มาตรฐาน (S–XXL)"
+                        : "ไซส์ (เทียบจากอก/เอวจริง)"}
+                    </label>
+                    <select
+                      value={sizeFilter}
+                      onChange={(e) => setSizeFilter(e.target.value)}
+                      className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-2.5 py-2 text-xs font-medium text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                    >
+                      <option value="all">
+                        {groupFilter === "bag" ? "ทุกขนาด" : "ทุกไซส์"}
                       </option>
-                    ))}
-                  </select>
-                </div>
+                      {availableSizeOptions.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
 
                 {availableLots.length > 0 && (
                   <div>
@@ -1119,7 +1413,7 @@ export function StorefrontClient({
                   const isLocked = isSold || isReserved;
                   const photoCount = product.images?.length ?? 1;
                   const compactSize = product.shortSize || product.size;
-                  const thumbSrc = getThumbUrl(product.imageUrl, 360);
+                  const thumbSrc = getThumbUrl(product.imageUrl, 360, product.igPostId);
                   const isInCart = cartIdSet.has(product.id);
 
                   return (

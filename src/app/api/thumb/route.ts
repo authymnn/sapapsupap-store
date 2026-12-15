@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import sharp from "sharp";
+import { refreshCatalogImageUrlInDb } from "@/lib/web-orders";
 
 export const runtime = "nodejs";
 
@@ -18,7 +19,7 @@ async function fetchImageWithRetry(url: string): Promise<Response | null> {
       });
       if (res.ok) return res;
       if (res.status >= 400 && res.status < 500 && res.status !== 429) {
-        return res; // Do not retry permanent 4xx errors
+        return res; // Do not retry permanent 4xx errors (e.g. expired IG CDN signature)
       }
     } catch {
       // retry once on timeout/network blip
@@ -27,9 +28,62 @@ async function fetchImageWithRetry(url: string): Promise<Response | null> {
   return null;
 }
 
+/**
+ * Self-heals an expired Instagram CDN image URL for older LOT items stored in Supabase
+ * by querying Meta Graph API for the fresh media_url and persisting it back to catalog_products.
+ */
+async function resolveFreshIgImageUrl(igPostId: string): Promise<string | null> {
+  const token = process.env.IG_ACCESS_TOKEN?.trim();
+  if (!token || !igPostId) return null;
+
+  const baseHost = token.startsWith("EAA")
+    ? "https://graph.facebook.com/v22.0"
+    : "https://graph.instagram.com/v22.0";
+
+  const hatMatch = igPostId.match(/^(\d+)_hat_(\d+)$/);
+  const basePostId = hatMatch ? hatMatch[1] : igPostId;
+  const hatNum = hatMatch ? Number(hatMatch[2]) : null;
+  if (!/^\d{6,30}$/.test(basePostId)) return null;
+
+  try {
+    const fields = hatNum
+      ? "media_url,thumbnail_url,children{media_url,thumbnail_url}"
+      : "media_url,thumbnail_url";
+    const res = await fetch(
+      `${baseHost}/${encodeURIComponent(basePostId)}?fields=${encodeURIComponent(fields)}&access_token=${encodeURIComponent(token)}`,
+      { cache: "no-store", signal: AbortSignal.timeout(6000) }
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      media_url?: string;
+      thumbnail_url?: string;
+      children?: { data?: Array<{ media_url?: string; thumbnail_url?: string }> };
+    };
+
+    let freshUrl: string | null = null;
+    if (hatNum && json.children?.data && json.children.data.length > 0) {
+      const childUrls = json.children.data
+        .map((c) => c.media_url || c.thumbnail_url)
+        .filter((u): u is string => Boolean(u));
+      freshUrl = childUrls[hatNum] || childUrls[hatNum - 1] || childUrls[0] || null;
+    } else {
+      freshUrl = json.thumbnail_url || json.media_url || null;
+    }
+
+    if (freshUrl && freshUrl.startsWith("https://")) {
+      void refreshCatalogImageUrlInDb(igPostId, freshUrl);
+      return freshUrl;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const rawUrl = searchParams.get("u")?.trim();
+  const igPostId = searchParams.get("p")?.trim() || "";
   const widthParam = Number(searchParams.get("w") || "360");
   // Restrict to 2 tight cacheable widths: 360 (grid cards ~11KB) and 540 (modal slides ~24KB)
   const width = widthParam >= 480 ? 540 : 360;
@@ -50,19 +104,33 @@ export async function GET(req: Request) {
   }
 
   try {
-    const upstream = await fetchImageWithRetry(parsed.toString());
+    let upstream = await fetchImageWithRetry(parsed.toString());
+    let finalUrl = parsed.toString();
+
+    // Auto-refresh expired IG CDN signature via Graph API for older LOT items in Supabase!
+    if ((!upstream || !upstream.ok) && igPostId) {
+      const freshUrl = await resolveFreshIgImageUrl(igPostId);
+      if (freshUrl) {
+        const retried = await fetchImageWithRetry(freshUrl);
+        if (retried && retried.ok) {
+          upstream = retried;
+          finalUrl = freshUrl;
+        }
+      }
+    }
+
     if (!upstream || !upstream.ok) {
-      return NextResponse.redirect(parsed.toString(), 302);
+      return NextResponse.redirect(finalUrl, 302);
     }
 
     const contentType = (upstream.headers.get("content-type") || "").toLowerCase();
     if (contentType && !contentType.startsWith("image/")) {
-      return NextResponse.redirect(parsed.toString(), 302);
+      return NextResponse.redirect(finalUrl, 302);
     }
 
     const inputBuffer = Buffer.from(await upstream.arrayBuffer());
     if (inputBuffer.length === 0) {
-      return NextResponse.redirect(parsed.toString(), 302);
+      return NextResponse.redirect(finalUrl, 302);
     }
 
     const webpBuffer = await sharp(inputBuffer, { failOn: "none", limitInputPixels: false })

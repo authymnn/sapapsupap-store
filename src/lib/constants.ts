@@ -53,11 +53,15 @@ export const SHIRT_CATEGORIES = [
   "สเวตเตอร์",
   "เสื้อยืด",
   "เสื้อโปโล",
+  "เสื้อกั๊ก / แขนกุด",
 ] as const;
 
 export const PANTS_CATEGORIES = [
   "กางเกงขาบาน",
   "กางเกงทรงกระบอก",
+  "กางเกงขาสั้น",
+  "กางเกงยีนส์",
+  "กางเกงคาร์โก้",
   "กางเกงวินเทจ / อื่นๆ",
 ] as const;
 
@@ -67,6 +71,7 @@ export const BAG_CATEGORIES = [
   "กระเป๋าย่าม",
   "กระเป๋าเป้ / หูรูด",
   "กระเป๋าเมสเซนเจอร์",
+  "กระเป๋าคาดอก / เอว",
 ] as const;
 
 export const HAT_CATEGORIES = [
@@ -159,6 +164,25 @@ export const BAG_SIZE_FILTER_OPTIONS = [
   { id: "small", label: "ใบเล็ก (< 15\")", min: 0, max: 14.9 },
   { id: "medium", label: "ใบกลาง (15–18\")", min: 15, max: 18.9 },
   { id: "large", label: "ใบใหญ่ (19\" ขึ้นไป)", min: 19, max: 99 },
+] as const;
+
+export const SHIRT_SLEEVE_OPTIONS = [
+  { id: "แขนสั้น", label: "แขนสั้น" },
+  { id: "แขนยาว", label: "แขนยาว" },
+  { id: "แขนกุด", label: "แขนกุด / กั๊ก" },
+] as const;
+
+export const PANTS_LENGTH_OPTIONS = [
+  { id: "ขายาว", label: "ขายาว" },
+  { id: "ขาสั้น", label: "ขาสั้น" },
+  { id: "สามส่วน / ห้าส่วน", label: "สามส่วน / ห้าส่วน" },
+] as const;
+
+export const BAG_CARRY_OPTIONS = [
+  { id: "สะพายข้าง", label: "สะพายข้าง / สะพายไหล่" },
+  { id: "สะพายหลัง", label: "สะพายหลัง (เป้)" },
+  { id: "ถือ / โท้ท", label: "ถือ / โท้ท" },
+  { id: "คาดอก / เอว", label: "คาดอก / คาดเอว" },
 ] as const;
 
 export const ALL_STYLES = [

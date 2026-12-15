@@ -1580,7 +1580,7 @@ export function CartDrawer({
                           className="relative h-16 w-12 shrink-0 overflow-hidden rounded-xl bg-[#E5E3DE] dark:bg-[#2A2824]"
                         >
                           <img
-                            src={getThumbUrl(item.imageUrl, 360)}
+                            src={getThumbUrl(item.imageUrl, 360, item.igPostId)}
                             alt={item.title}
                             loading="lazy"
                             decoding="async"

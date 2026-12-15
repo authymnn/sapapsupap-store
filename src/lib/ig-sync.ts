@@ -6,8 +6,12 @@ import { expireStalePendingOrders } from "./order-expiry";
 import { readStore, writeStore } from "./store";
 import type { IgComment, ProductRecord, RawIgPost, StoreDatabase, SyncLogEntry } from "./types";
 import {
+  getCachedCatalogFromDb,
   getCachedProductOverrides,
   getCachedWebStockLocks,
+  listCatalogProductsFromDb,
+  updateCatalogSyncMeta,
+  upsertCatalogProductsToDb,
   type ProductOverrideRecord,
   type WebStockLock,
 } from "./web-orders";
@@ -274,7 +278,7 @@ function trimBoilerplateCaption(caption: string): string {
   return caption.slice(0, 460).trim();
 }
 
-export async function fetchLiveInstagramFeed(): Promise<{
+export async function fetchLiveInstagramFeed(maxPages = MAX_LIVE_IG_PAGES): Promise<{
   posts: RawIgPost[];
   totalScanned: number;
   skippedOldSold: number;
@@ -334,7 +338,7 @@ export async function fetchLiveInstagramFeed(): Promise<{
   let skippedOldSold = 0;
   const scanStart = Date.now();
 
-  for (let page = 1; page <= MAX_LIVE_IG_PAGES && nextUrl; page++) {
+  for (let page = 1; page <= maxPages && nextUrl; page++) {
     if (kept.length >= MAX_CATALOG_ITEMS) break;
     if (page > 1 && Date.now() - scanStart > LIVE_SCAN_TIME_BUDGET_MS) break;
 
@@ -583,6 +587,7 @@ export async function runInstagramSync(options?: {
     process.env.BEHOLD_FEED_URL?.trim();
   const apifyToken = options?.apifyToken?.trim() || process.env.APIFY_API_TOKEN?.trim();
 
+  let hasPersistentCatalog = false;
   if (options?.apifyToken?.trim()) {
     feed = await fetchApifyFeed({
       token: options.apifyToken.trim(),
@@ -599,7 +604,19 @@ export async function runInstagramSync(options?: {
     mode = "behold";
     details.push(`ดึงข้อมูลจาก Behold.so JSON Feed ได้ ${feed.length} โพสต์`);
   } else if (process.env.IG_ACCESS_TOKEN?.trim()) {
-    const live = await fetchLiveInstagramFeed();
+    // If Supabase already holds the full historical catalog, only delta-sync newest 3 pages (~300 posts) for blazing speed!
+    const existingDbCatalog = await listCatalogProductsFromDb({ limit: 3500 }).catch(() => null);
+    hasPersistentCatalog = Boolean(existingDbCatalog && existingDbCatalog.products.length > 0);
+    if (hasPersistentCatalog && existingDbCatalog) {
+      db.products = existingDbCatalog.products;
+      if (existingDbCatalog.meta.igTotalMediaCount > 0) {
+        db.config.igTotalMediaCount = existingDbCatalog.meta.igTotalMediaCount;
+      }
+      if (existingDbCatalog.meta.igHistoricalSoldCount > 0) {
+        db.config.igScannedSoldCount = existingDbCatalog.meta.igHistoricalSoldCount;
+      }
+    }
+    const live = await fetchLiveInstagramFeed(hasPersistentCatalog ? 3 : MAX_LIVE_IG_PAGES);
     if (live) {
       feed = live.posts;
       scannedTotal = live.totalScanned;
@@ -607,10 +624,14 @@ export async function runInstagramSync(options?: {
       if (live.igTotalMediaCount) {
         db.config.igTotalMediaCount = live.igTotalMediaCount;
       }
-      db.config.igScannedSoldCount = live.skippedOldSold;
+      if (!hasPersistentCatalog) {
+        db.config.igScannedSoldCount = live.skippedOldSold;
+      }
       mode = "live-ig";
       details.push(
-        `กวาดโพสต์ย้อนหลัง ${scannedTotal} โพสต์ (คัดเฉพาะตัวว่างจาก LOT เก่า · ข้ามตัวเก่าที่ขายแล้ว ${skippedOldSold} โพสต์)`
+        hasPersistentCatalog
+          ? `ซิงก์โพสต์ล่าสุด ${scannedTotal} โพสต์อัปเดตลงฐานข้อมูลสินค้า Supabase (เก็บล็อตเก่าที่ยังว่างครบทั้งหมด)`
+          : `กวาดโพสต์ย้อนหลัง ${scannedTotal} โพสต์ (คัดเฉพาะตัวว่างจาก LOT เก่า · ข้ามตัวเก่าที่ขายแล้ว ${skippedOldSold} โพสต์)`
       );
     }
   } else if (beholdUrl) {
@@ -632,7 +653,7 @@ export async function runInstagramSync(options?: {
     db.products.every(
       (p) => p.imageUrl.startsWith("/products/real/") || p.imageUrl === "/logo.jpg"
     );
-  if ((options?.replaceCatalog || isOnlyStaticSeed) && mode !== "demo-simulator") {
+  if (!hasPersistentCatalog && (options?.replaceCatalog || isOnlyStaticSeed) && mode !== "demo-simulator") {
     db.products = [];
   }
 
@@ -775,6 +796,9 @@ export async function runInstagramSync(options?: {
       bagWidth: ai.bagWidth,
       bagHeight: ai.bagHeight,
       bagStrap: ai.bagStrap,
+      sleeveLength: ai.sleeveLength,
+      pantsLength: ai.pantsLength,
+      bagCarryType: ai.bagCarryType,
       styles: ai.styles,
       price: ai.price,
 
@@ -831,10 +855,24 @@ export async function runInstagramSync(options?: {
   db.syncLogs.unshift(log);
   db.syncLogs = db.syncLogs.slice(0, 12);
 
+  // Persist newly synced / updated items into Supabase catalog_products so older LOTs stay permanently fast & intact!
+  if (mode === "live-ig") {
+    const touchedIds = new Set(feed.map((p) => `prod_${p.id}`));
+    const itemsToUpsert = db.products.filter((p) => touchedIds.has(p.id));
+    if (itemsToUpsert.length > 0) {
+      await upsertCatalogProductsToDb(itemsToUpsert).catch(() => {});
+    }
+    await updateCatalogSyncMeta({
+      igTotalMediaCount: db.config.igTotalMediaCount,
+      lastSyncAt: nowIso,
+    }).catch(() => {});
+  }
+
   if (!options?.skipWriteStore) {
     writeStore(db);
     try {
       revalidateTag("ig-catalog");
+      revalidateTag("supabase-catalog");
       revalidatePath("/");
     } catch {
       // safe outside request context
@@ -986,6 +1024,46 @@ export async function ensureLiveStoreFresh(): Promise<StoreDatabase> {
   );
   if (!hasLiveSource) {
     return applyOverridesAndLocks(readStore());
+  }
+
+  // Primary path: Load full persistent historical catalog from Supabase Postgres (all unsold LOTs from LOT 1..latest!)
+  try {
+    const supaCatalog = await getCachedCatalogFromDb();
+    if (supaCatalog && supaCatalog.products.length > 0) {
+      const lastSyncMs = supaCatalog.meta.lastSyncAt
+        ? Date.parse(supaCatalog.meta.lastSyncAt)
+        : 0;
+      const staleDelta = !lastSyncMs || Date.now() - lastSyncMs > 28 * 60 * 1000;
+
+      if (staleDelta && process.env.IG_ACCESS_TOKEN?.trim()) {
+        try {
+          const { db: deltaDb } = await runInstagramSync({ skipWriteStore: true });
+          if (deltaDb.products.length > 0) {
+            lastGoodLiveDb = deltaDb;
+            return applyOverridesAndLocks(deltaDb);
+          }
+        } catch (deltaErr) {
+          console.warn("[Live Auto-Sync] Fast 3-page delta sync skipped, serving Supabase snapshot:", deltaErr);
+        }
+      }
+
+      const dbFromSupa: StoreDatabase = {
+        config: {
+          ...DEFAULT_CONFIG,
+          igTotalMediaCount: supaCatalog.meta.igTotalMediaCount || DEFAULT_CONFIG.igTotalMediaCount,
+          igScannedSoldCount: supaCatalog.meta.igHistoricalSoldCount || 0,
+          lastSyncAt: supaCatalog.meta.lastSyncAt || new Date().toISOString(),
+        },
+        products: supaCatalog.products,
+        simulatedIgFeed: [],
+        pendingIgDrops: [],
+        syncLogs: [],
+      };
+      lastGoodLiveDb = dbFromSupa;
+      return applyOverridesAndLocks(dbFromSupa);
+    }
+  } catch (err) {
+    console.warn("[Live Auto-Sync] Supabase catalog read fallback:", err);
   }
 
   try {

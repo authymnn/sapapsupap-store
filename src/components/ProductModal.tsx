@@ -33,27 +33,29 @@ import type { ProductRecord } from "@/lib/types";
 
 function SlideImage({
   rawUrl,
+  igPostId,
   width = 540,
   instantPlaceholderUrl,
   className = "",
   eager = true,
 }: {
   rawUrl: string;
+  igPostId?: string;
   width?: 360 | 540;
   instantPlaceholderUrl?: string;
   className?: string;
   eager?: boolean;
 }) {
-  const thumbSrc = getThumbUrl(rawUrl, width);
+  const thumbSrc = getThumbUrl(rawUrl, width, igPostId);
   const [src, setSrc] = useState(thumbSrc);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    setSrc(getThumbUrl(rawUrl, width));
+    setSrc(getThumbUrl(rawUrl, width, igPostId));
     setLoaded(false);
     setFailed(false);
-  }, [rawUrl, width]);
+  }, [rawUrl, igPostId, width]);
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#DCD8D0] dark:bg-[#24221F]">
@@ -257,7 +259,7 @@ export function ProductModal({
   const effectiveStatus = liveStatusOverride ?? product.status;
   const effectiveEvidence = liveStatusEvidence ?? product.statusEvidence;
   const isReserved = effectiveStatus === "reserved";
-  const cachedGridThumb = getThumbUrl(product.imageUrl, 360);
+  const cachedGridThumb = getThumbUrl(product.imageUrl, 360, product.igPostId);
 
   const statusMeta = STATUS_LABELS[effectiveStatus];
   const dmUrl = isReserved
@@ -376,6 +378,7 @@ export function ProductModal({
                           {visualUrl ? (
                             <SlideImage
                               rawUrl={visualUrl}
+                              igPostId={idx === 0 ? product.igPostId : undefined}
                               width={540}
                               instantPlaceholderUrl={idx === 0 ? cachedGridThumb : undefined}
                               className={soldImgClass}

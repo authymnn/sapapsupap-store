@@ -417,3 +417,56 @@ export async function sendTelegramExpiredOrderAlert(
     };
   }
 }
+
+export async function sendTelegramInStoreSoldAlert(params: {
+  code: string;
+  title: string;
+  size: string;
+  price: number | null;
+  igPermalink: string;
+  igCommentPosted: boolean;
+  note?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  if (!token || !chatId) {
+    return { ok: false, error: "ยังไม่ได้ตั้งค่า TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID" };
+  }
+
+  const lines = [
+    `🏪 <b>ปิดการขายหน้าร้านแล้ว!</b> <code>[${escapeHtml(params.code)}]</code>`,
+    `• ${escapeHtml(params.title)}`,
+    `• ขนาด: ${escapeHtml(params.size)}${params.price ? ` · ราคา ฿${params.price.toLocaleString()}` : ""}`,
+    params.note?.trim() ? `• หมายเหตุ: ${escapeHtml(params.note.trim())}` : "",
+    ``,
+    `✅ ตัดสต็อก <b>SOLD</b> บนหน้าเว็บเรียบร้อย`,
+    params.igCommentPosted
+      ? `🤖 เม้นต์ <b>❌SOLD❌</b> ใต้โพสต์ IG อัตโนมัติแล้ว`
+      : `⚠️ ยังไม่ได้เม้นต์ IG อัตโนมัติ (กรุณาเช็กโพสต์อีกครั้ง)`,
+    `🔗 <a href="${escapeHtml(params.igPermalink)}">เปิดโพสต์บน Instagram</a>`,
+  ].filter(Boolean);
+
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        parse_mode: "HTML",
+        text: lines.join("\n"),
+        disable_web_page_preview: true,
+      }),
+      signal: AbortSignal.timeout(9000),
+    });
+    if (!res.ok) {
+      const txt = await res.text();
+      return { ok: false, error: `Telegram error (${res.status}): ${txt.slice(0, 160)}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "ส่งแจ้งเตือนขายหน้าร้านเข้า Telegram ไม่สำเร็จ",
+    };
+  }
+}

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   BarChart3,
+  Camera,
   Check,
   Eye,
   EyeOff,
@@ -17,6 +18,7 @@ import {
   Moon,
   PackageCheck,
   Pencil,
+  QrCode,
   RefreshCw,
   RotateCcw,
   Save,
@@ -53,7 +55,9 @@ import type {
 } from "@/lib/types";
 import { AdminAnalyticsPanel } from "./AdminAnalyticsPanel";
 import { AdminOrdersPanel } from "./AdminOrdersPanel";
+import { AdminQrTestPanel } from "./AdminQrTestPanel";
 import { AdminStorePreview } from "./AdminStorePreview";
+import { AdminVisualSearchPanel } from "./AdminVisualSearchPanel";
 
 interface RuntimeStatus {
   hasGemini: boolean;
@@ -73,15 +77,19 @@ interface AdminClientProps {
 
 type AdminTab =
   | "web-orders"
+  | "in-store-scan"
   | "analytics"
   | "catalog"
+  | "qr-test"
   | "filtered-logs"
   | "security";
 
 const TAB_TITLES: Record<AdminTab, { title: string; short: string }> = {
   "web-orders": { title: "ออเดอร์ & ลูกค้า", short: "ออเดอร์" },
+  "in-store-scan": { title: "สแกนขายหน้าร้าน (AI)", short: "หน้าร้าน" },
   analytics: { title: "สถิติเว็บ & ผู้เข้าชม", short: "สถิติเว็บ" },
   catalog: { title: "จัดการสินค้า", short: "สินค้า" },
+  "qr-test": { title: "สร้าง QR ระบุยอด (ถุงเงิน)", short: "QR ถุงเงิน" },
   "filtered-logs": { title: "โพสต์ประกาศ & ประวัติซิงก์", short: "โพสต์ซ่อน" },
   security: { title: "รหัสผ่าน & แชท IG", short: "ตั้งค่า" },
 };
@@ -111,6 +119,7 @@ export function AdminClient({
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [previewMode, setPreviewMode] = useState(false);
   const [analyticsMounted, setAnalyticsMounted] = useState(false);
+  const [visualScanMounted, setVisualScanMounted] = useState(false);
   const [onlineNowCount, setOnlineNowCount] = useState<number | null>(null);
   const [isDark, setIsDark] = useState(false);
 
@@ -206,6 +215,7 @@ export function AdminClient({
     setPreviewMode(false);
     setDrawerOpen(false);
     if (tab === "analytics") setAnalyticsMounted(true);
+    if (tab === "in-store-scan") setVisualScanMounted(true);
     if (typeof window !== "undefined") {
       window.scrollTo({ top: 0, behavior: "instant" });
     }
@@ -607,6 +617,13 @@ export function AdminClient({
       badgeTone: ordersSummary.pendingOrders > 0 ? "amber" : "neutral",
     },
     {
+      id: "in-store-scan",
+      label: "สแกนขายหน้าร้าน",
+      icon: Camera,
+      badge: "AI",
+      badgeTone: "emerald",
+    },
+    {
       id: "analytics",
       label: "สถิติเว็บ",
       icon: BarChart3,
@@ -631,6 +648,11 @@ export function AdminClient({
     icon: typeof Filter;
     badge?: number;
   }> = [
+    {
+      id: "qr-test",
+      label: "สร้าง QR ระบุยอด",
+      icon: QrCode,
+    },
     {
       id: "filtered-logs",
       label: "โพสต์ประกาศ & ประวัติซิงก์",
@@ -979,12 +1001,29 @@ export function AdminClient({
             />
           </div>
 
+          {/* ==================== TAB: IN-STORE AI VISUAL SEARCH & QUICK SELL ==================== */}
+          {visualScanMounted && (
+            <div className={activeTab === "in-store-scan" ? "block" : "hidden"}>
+              <AdminVisualSearchPanel
+                onProductSoldInStore={(soldProduct) => {
+                  setProducts((prev) =>
+                    prev.map((p) => (p.id === soldProduct.id ? soldProduct : p))
+                  );
+                  showToast(`ปิดการขายหน้าร้าน [${soldProduct.code}] บนเว็บ + IG เรียบร้อย!`);
+                }}
+              />
+            </div>
+          )}
+
           {/* ==================== TAB: WEB ANALYTICS DASHBOARD ==================== */}
           {analyticsMounted && (
             <div className={activeTab === "analytics" ? "block" : "hidden"}>
               <AdminAnalyticsPanel onOnlineCountChange={setOnlineNowCount} />
             </div>
           )}
+
+          {/* ==================== TAB: CUSTOM AMOUNT TUNG NGERN QR GENERATOR ==================== */}
+          {activeTab === "qr-test" && <AdminQrTestPanel />}
 
           {/* ==================== TAB: CATALOG ==================== */}
           {activeTab === "catalog" && (
@@ -1182,7 +1221,7 @@ export function AdminClient({
                           {/* Left: Thumbnail + Info */}
                           <div className="flex min-w-0 items-start gap-3">
                             <img
-                              src={getThumbUrl(item.imageUrl, 360)}
+                              src={getThumbUrl(item.imageUrl, 360, item.igPostId)}
                               alt={item.title}
                               loading="lazy"
                               decoding="async"
@@ -1708,12 +1747,12 @@ export function AdminClient({
       </div>
 
       {/* Mobile Sticky Bottom Quick Nav Bar */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-[#E6E0D5] bg-white/95 px-2 py-1.5 backdrop-blur-md lg:hidden dark:border-[#282623] dark:bg-[#161513]/95">
-        <div className="mx-auto grid max-w-md grid-cols-4 gap-1">
+      <nav className="fixed inset-x-0 bottom-0 z-30 border-t border-[#E6E0D5] bg-white/95 px-1.5 py-1.5 backdrop-blur-md lg:hidden dark:border-[#282623] dark:bg-[#161513]/95">
+        <div className="mx-auto grid max-w-md grid-cols-5 gap-1">
           <button
             type="button"
             onClick={() => navigateTab("web-orders")}
-            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10.5px] font-bold transition ${
+            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition ${
               activeTab === "web-orders"
                 ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                 : "text-stone-600 dark:text-stone-400"
@@ -1722,7 +1761,7 @@ export function AdminClient({
             <PackageCheck className="h-4 w-4" />
             <span>ออเดอร์</span>
             {ordersSummary.pendingOrders > 0 && (
-              <span className="absolute top-1 right-3 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-extrabold text-white">
+              <span className="absolute top-0.5 right-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-extrabold text-white">
                 {ordersSummary.pendingOrders}
               </span>
             )}
@@ -1730,17 +1769,30 @@ export function AdminClient({
 
           <button
             type="button"
+            onClick={() => navigateTab("in-store-scan")}
+            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition ${
+              activeTab === "in-store-scan"
+                ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                : "text-stone-600 dark:text-stone-400"
+            }`}
+          >
+            <Camera className="h-4 w-4" />
+            <span>หน้าร้าน</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => navigateTab("analytics")}
-            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10.5px] font-bold transition ${
+            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition ${
               activeTab === "analytics"
                 ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                 : "text-stone-600 dark:text-stone-400"
             }`}
           >
             <BarChart3 className="h-4 w-4" />
-            <span>สถิติเว็บ</span>
+            <span>สถิติ</span>
             {onlineNowCount !== null && onlineNowCount > 0 && (
-              <span className="absolute top-1 right-3 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1 text-[9px] font-extrabold text-white">
+              <span className="absolute top-0.5 right-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1 text-[9px] font-extrabold text-white">
                 {onlineNowCount}
               </span>
             )}
@@ -1749,7 +1801,7 @@ export function AdminClient({
           <button
             type="button"
             onClick={() => navigateTab("catalog")}
-            className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10.5px] font-bold transition ${
+            className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition ${
               activeTab === "catalog"
                 ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                 : "text-stone-600 dark:text-stone-400"
@@ -1762,8 +1814,9 @@ export function AdminClient({
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
-            className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10.5px] font-bold transition ${
+            className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition ${
               activeTab !== "web-orders" &&
+              activeTab !== "in-store-scan" &&
               activeTab !== "analytics" &&
               activeTab !== "catalog"
                 ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"

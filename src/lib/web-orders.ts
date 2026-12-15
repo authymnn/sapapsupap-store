@@ -5,6 +5,7 @@ import path from "node:path";
 import { get as blobGet, list as blobList, put as blobPut } from "@vercel/blob";
 import { revalidatePath, revalidateTag, unstable_cache } from "next/cache";
 import sharp from "sharp";
+import type { ProductRecord } from "./types";
 
 export const PENDING_ORDER_TTL_MS = 10 * 60 * 1000; // 10 minutes hold while waiting for slip
 
@@ -1773,3 +1774,120 @@ export async function getWebAnalyticsDashboard(
   }
   return null;
 }
+
+// ==================== PERSISTENT SUPABASE CATALOG PRODUCTS ====================
+
+export interface CatalogSyncMeta {
+  igTotalMediaCount: number;
+  igHistoricalSoldCount: number;
+  fullBackfillAt: string | null;
+  lastSyncAt: string | null;
+}
+
+interface RawCatalogListResponse {
+  products?: ProductRecord[];
+  meta?: {
+    ig_total_media_count?: number;
+    ig_historical_sold_count?: number;
+    full_backfill_at?: string | null;
+    last_sync_at?: string | null;
+  };
+}
+
+export async function listCatalogProductsFromDb(options?: {
+  limit?: number;
+  onlyUnsold?: boolean;
+}): Promise<{ products: ProductRecord[]; meta: CatalogSyncMeta } | null> {
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return null;
+
+  const limit = Math.min(Math.max(options?.limit ?? 3000, 1), 5000);
+  const rpc = await supaRpcCall<RawCatalogListResponse>("list_catalog_products", {
+    limit,
+    only_unsold: Boolean(options?.onlyUnsold),
+  });
+  if (!rpc.ok || !rpc.data || !Array.isArray(rpc.data.products)) {
+    return null;
+  }
+
+  return {
+    products: rpc.data.products,
+    meta: {
+      igTotalMediaCount: Number(rpc.data.meta?.ig_total_media_count) || 0,
+      igHistoricalSoldCount: Number(rpc.data.meta?.ig_historical_sold_count) || 0,
+      fullBackfillAt: rpc.data.meta?.full_backfill_at ?? null,
+      lastSyncAt: rpc.data.meta?.last_sync_at ?? null,
+    },
+  };
+}
+
+export async function upsertCatalogProductsToDb(
+  items: ProductRecord[]
+): Promise<{ ok: boolean; upserted: number }> {
+  if (items.length === 0) return { ok: true, upserted: 0 };
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return { ok: false, upserted: 0 };
+
+  let totalUpserted = 0;
+  for (let i = 0; i < items.length; i += 100) {
+    const chunk = items.slice(i, i + 100);
+    const rpc = await supaRpcCall<{ ok?: boolean; upserted?: number }>(
+      "upsert_catalog_products",
+      { items: chunk }
+    );
+    if (!rpc.ok) {
+      return { ok: false, upserted: totalUpserted };
+    }
+    totalUpserted += rpc.data?.upserted ?? chunk.length;
+  }
+  return { ok: true, upserted: totalUpserted };
+}
+
+export async function updateCatalogSyncMeta(meta: {
+  igTotalMediaCount?: number;
+  igHistoricalSoldCount?: number;
+  fullBackfillAt?: string;
+  lastSyncAt?: string;
+}): Promise<boolean> {
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return false;
+  const payload: Record<string, unknown> = {};
+  if (meta.igTotalMediaCount !== undefined) {
+    payload.ig_total_media_count = meta.igTotalMediaCount;
+  }
+  if (meta.igHistoricalSoldCount !== undefined) {
+    payload.ig_historical_sold_count = meta.igHistoricalSoldCount;
+  }
+  if (meta.fullBackfillAt !== undefined) {
+    payload.full_backfill_at = meta.fullBackfillAt;
+  }
+  if (meta.lastSyncAt !== undefined) {
+    payload.last_sync_at = meta.lastSyncAt;
+  }
+  const rpc = await supaRpcCall("update_catalog_meta", payload);
+  return rpc.ok;
+}
+
+export async function refreshCatalogImageUrlInDb(
+  igPostId: string,
+  imageUrl: string
+): Promise<void> {
+  if (!igPostId || !imageUrl) return;
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return;
+  await supaRpcCall("refresh_catalog_image_url", {
+    ig_post_id: igPostId,
+    image_url: imageUrl,
+  }).catch(() => {});
+}
+
+export const getCachedCatalogFromDb = unstable_cache(
+  async (): Promise<{ products: ProductRecord[]; meta: CatalogSyncMeta } | null> => {
+    return listCatalogProductsFromDb({ limit: 3500 });
+  },
+  ["sapapsupap-supabase-catalog-v1"],
+  {
+    revalidate: 1800,
+    tags: ["ig-catalog", "supabase-catalog"],
+  }
+);

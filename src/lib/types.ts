@@ -30,6 +30,10 @@ export interface RawIgPost {
   visualColorHint?: { color: string; colorHex: string };
 }
 
+export type SleeveLength = "แขนสั้น" | "แขนยาว" | "แขนกุด";
+export type PantsLength = "ขายาว" | "ขาสั้น" | "สามส่วน / ห้าส่วน";
+export type BagCarryType = "สะพายข้าง" | "สะพายหลัง" | "ถือ / โท้ท" | "คาดอก / เอว";
+
 export interface StructuredMeasurements {
   lotCode?: string; // e.g. "L238", "L237"
   standardSizes?: string[]; // AI-computed filterable size buckets e.g. ["S","M","L","XL","Freesize"] or ["กลาง (M)"]
@@ -40,6 +44,9 @@ export interface StructuredMeasurements {
   bagWidth?: number; // inches, e.g. 17
   bagHeight?: number; // inches, e.g. 17
   bagStrap?: number; // inches, e.g. 37
+  sleeveLength?: SleeveLength;
+  pantsLength?: PantsLength;
+  bagCarryType?: BagCarryType;
 }
 
 export interface AiClassificationResult extends StructuredMeasurements {
