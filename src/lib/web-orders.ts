@@ -1821,6 +1821,18 @@ export async function listCatalogProductsFromDb(options?: {
   };
 }
 
+const SUPA_CATALOG_MEM_TTL_MS = 5 * 60 * 1000;
+let supaCatalogMemCache: {
+  data: { products: ProductRecord[]; meta: CatalogSyncMeta };
+  expiresAt: number;
+} | null = null;
+let supaCatalogInflight: Promise<{ products: ProductRecord[]; meta: CatalogSyncMeta } | null> | null =
+  null;
+
+export function invalidateSupabaseCatalogMemoryCache(): void {
+  supaCatalogMemCache = null;
+}
+
 export async function upsertCatalogProductsToDb(
   items: ProductRecord[]
 ): Promise<{ ok: boolean; upserted: number }> {
@@ -1840,6 +1852,7 @@ export async function upsertCatalogProductsToDb(
     }
     totalUpserted += rpc.data?.upserted ?? chunk.length;
   }
+  invalidateSupabaseCatalogMemoryCache();
   return { ok: true, upserted: totalUpserted };
 }
 
@@ -1865,6 +1878,7 @@ export async function updateCatalogSyncMeta(meta: {
     payload.last_sync_at = meta.lastSyncAt;
   }
   const rpc = await supaRpcCall("update_catalog_meta", payload);
+  if (rpc.ok) invalidateSupabaseCatalogMemoryCache();
   return rpc.ok;
 }
 
@@ -1879,15 +1893,35 @@ export async function refreshCatalogImageUrlInDb(
     ig_post_id: igPostId,
     image_url: imageUrl,
   }).catch(() => {});
+  invalidateSupabaseCatalogMemoryCache();
 }
 
-export const getCachedCatalogFromDb = unstable_cache(
-  async (): Promise<{ products: ProductRecord[]; meta: CatalogSyncMeta } | null> => {
-    return listCatalogProductsFromDb({ limit: 3500 });
-  },
-  ["sapapsupap-supabase-catalog-v1"],
-  {
-    revalidate: 1800,
-    tags: ["ig-catalog", "supabase-catalog"],
+/**
+ * In-memory server cache (5 min TTL) over Supabase catalog_products.
+ * Avoids Next.js unstable_cache's 2MB item limit now that all historical unsold LOTs (~1,800+ items) live in Postgres!
+ */
+export async function getCachedCatalogFromDb(): Promise<{
+  products: ProductRecord[];
+  meta: CatalogSyncMeta;
+} | null> {
+  const now = Date.now();
+  if (supaCatalogMemCache && supaCatalogMemCache.expiresAt > now) {
+    return supaCatalogMemCache.data;
   }
-);
+  if (!supaCatalogInflight) {
+    supaCatalogInflight = listCatalogProductsFromDb({ limit: 4000 })
+      .then((res) => {
+        if (res && res.products.length > 0) {
+          supaCatalogMemCache = {
+            data: res,
+            expiresAt: Date.now() + SUPA_CATALOG_MEM_TTL_MS,
+          };
+        }
+        return res;
+      })
+      .finally(() => {
+        supaCatalogInflight = null;
+      });
+  }
+  return supaCatalogInflight;
+}
