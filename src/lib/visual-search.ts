@@ -62,7 +62,8 @@ async function callVisionJson(params: {
 
   if (apiKey) {
     const client = new GoogleGenAI({ apiKey });
-    const models = ["gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
+    // Put ultra-fast, high-throughput models first so in-store scans complete in 4-6s without 503 hangs
+    const models = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-4-hydrogen"];
 
     for (const model of models) {
       try {
@@ -76,15 +77,20 @@ async function callVisionJson(params: {
         }));
         input.push({ type: "text" as const, text: params.prompt });
 
-        const interaction = await client.interactions.create({
-          model,
-          input,
-          response_format: {
-            type: "text",
-            mime_type: "application/json",
-          },
-          store: false,
-        });
+        const interaction = await Promise.race([
+          client.interactions.create({
+            model,
+            input,
+            response_format: {
+              type: "text",
+              mime_type: "application/json",
+            },
+            store: false,
+          }),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error(`Timeout after 12s on ${model}`)), 12000)
+          ),
+        ]);
 
         const text = interaction.output_text;
         if (text && text.trim()) {
