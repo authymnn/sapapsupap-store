@@ -61,48 +61,42 @@ async function callVisionJson(params: {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
 
   if (apiKey) {
-    const isVertexExpress = apiKey.startsWith("AQ.");
-    const attempts: Array<{ client: GoogleGenAI; model: string; label: string }> = isVertexExpress
-      ? [
-          { client: new GoogleGenAI({ vertexai: true, apiKey }), model: "gemini-2.5-flash", label: "vertex:gemini-2.5-flash" },
-          { client: new GoogleGenAI({ vertexai: true, apiKey }), model: "gemini-2.0-flash", label: "vertex:gemini-2.0-flash" },
-          { client: new GoogleGenAI({ apiKey }), model: "gemini-2.5-flash", label: "gemini:gemini-2.5-flash" },
-        ]
-      : [
-          { client: new GoogleGenAI({ apiKey }), model: "gemini-2.5-flash", label: "gemini:gemini-2.5-flash" },
-          { client: new GoogleGenAI({ apiKey }), model: "gemini-2.0-flash", label: "gemini:gemini-2.0-flash" },
-        ];
+    const client = new GoogleGenAI({ apiKey });
+    const models = ["gemini-4-hydrogen", "gemini-3.5-flash-lite", "gemini-3.1-flash-lite"];
 
-    for (const attempt of attempts) {
+    for (const model of models) {
       try {
-        const parts: Array<
-          | { inlineData: { mimeType: string; data: string } }
-          | { text: string }
+        const input: Array<
+          | { type: "image"; mime_type: string; data: string }
+          | { type: "text"; text: string }
         > = params.imagesBase64.map((b64) => ({
-          inlineData: { mimeType: "image/jpeg", data: b64 },
+          type: "image" as const,
+          mime_type: "image/jpeg",
+          data: b64,
         }));
-        parts.push({ text: params.prompt });
+        input.push({ type: "text" as const, text: params.prompt });
 
-        const resp = await attempt.client.models.generateContent({
-          model: attempt.model,
-          contents: [{ role: "user", parts }],
-          config: {
-            temperature: 0.1,
-            responseMimeType: "application/json",
+        const interaction = await client.interactions.create({
+          model,
+          input,
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
           },
+          store: false,
         });
 
-        const text = resp.text;
+        const text = interaction.output_text;
         if (text && text.trim()) {
           return {
             json: parseJsonLoose(text),
-            engine: attempt.label,
+            engine: `gemini:${model}`,
           };
         }
       } catch (err) {
         console.warn(
-          `[VisualSearch] Direct ${attempt.label} failed:`,
-          err instanceof Error ? err.message.slice(0, 140) : err
+          `[VisualSearch] Direct ${model} failed:`,
+          err instanceof Error ? err.message.slice(0, 160) : err
         );
       }
     }
@@ -116,8 +110,8 @@ async function callVisionJson(params: {
 
   if (gatewayToken) {
     const gatewayModels = [
-      process.env.AI_GATEWAY_MODEL?.trim() || "google/gemini-2.5-flash",
-      "google/gemini-3-flash",
+      process.env.AI_GATEWAY_MODEL?.trim() || "google/gemini-3-flash",
+      "google/gemini-3.1-flash-lite",
     ];
     for (const model of Array.from(new Set(gatewayModels))) {
       try {
