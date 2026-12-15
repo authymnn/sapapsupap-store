@@ -13,7 +13,10 @@ import {
   RefreshCw,
   ShoppingBag,
   Smartphone,
+  Sparkles,
   TrendingUp,
+  UserCheck,
+  UserPlus,
   Users,
 } from "lucide-react";
 import type {
@@ -33,14 +36,33 @@ interface OrderStatsSummary {
   rangeRevenue: number;
 }
 
+interface IgFollowBreakdown {
+  total: number;
+  followers: number;
+  nonFollowers: number;
+  unknown: number;
+}
+
 interface IgProfileInsights {
   connected: boolean;
   username: string;
   followersCount: number | null;
   mediaCount: number | null;
   insightsAvailable: boolean;
-  igProfileViewsToday: number | null;
-  igProfileViews7d: number | null;
+  rangeDays: number;
+  profileViewsToday: number | null;
+  profileViewsRange: number | null;
+  profileViewsSupported: boolean;
+  profileLinksTapsRange: number | null;
+  accountsEngagedRange: number | null;
+  newFollowersRange: number | null;
+  unfollowsRange: number | null;
+  reachToday: IgFollowBreakdown | null;
+  reachRange: IgFollowBreakdown | null;
+  viewsToday: IgFollowBreakdown | null;
+  viewsRange: IgFollowBreakdown | null;
+  dailyReachSeries: Array<{ date: string; reach: number }>;
+  missingPermission: boolean;
   note: string;
 }
 
@@ -54,7 +76,7 @@ interface AnalyticsApiResponse {
 }
 
 type RangeMode = "today" | "7" | "14" | "30";
-type ChartMetric = "visitors" | "cart" | "profile";
+type ChartMetric = "visitors" | "cart" | "profile" | "ig_reach";
 
 interface ChartBarItem {
   key: string;
@@ -93,6 +115,63 @@ function formatThaiShortDate(yyyyMmDd: string): string {
 function getCurrentBkkHour(): number {
   const bkk = new Date(Date.now() + 7 * 60 * 60 * 1000);
   return bkk.getUTCHours();
+}
+
+function FollowSplitBar({
+  label,
+  data,
+  unit,
+}: {
+  label: string;
+  data: IgFollowBreakdown;
+  unit: string;
+}) {
+  const knownSum = data.followers + data.nonFollowers;
+  const followerPct =
+    knownSum > 0 ? Math.round((data.followers / knownSum) * 100) : 0;
+  const nonFollowerPct = knownSum > 0 ? 100 - followerPct : 0;
+
+  return (
+    <div className="rounded-xl border border-[#ECE6DC] bg-[#FAF8F4] p-3 dark:border-[#2E2B27] dark:bg-[#22201D]">
+      <div className="flex items-baseline justify-between gap-2">
+        <span className="text-[11px] font-bold text-stone-600 dark:text-stone-300">
+          {label}
+        </span>
+        <span className="font-display text-base font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+          {data.total.toLocaleString()}{" "}
+          <span className="text-[10.5px] font-semibold text-stone-500">{unit}</span>
+        </span>
+      </div>
+
+      {knownSum > 0 && (
+        <>
+          <div className="mt-2 flex h-2 w-full overflow-hidden rounded-full bg-stone-200 dark:bg-[#322F2B]">
+            <div
+              style={{ width: `${followerPct}%` }}
+              className="h-full bg-gradient-to-r from-violet-500 to-indigo-500"
+              title={`ผู้ติดตาม ${followerPct}%`}
+            />
+            <div
+              style={{ width: `${nonFollowerPct}%` }}
+              className="h-full bg-gradient-to-r from-pink-500 to-rose-400"
+              title={`ไม่ติดตาม ${nonFollowerPct}%`}
+            />
+          </div>
+
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-bold">
+            <span className="inline-flex items-center gap-1 text-indigo-700 dark:text-indigo-300">
+              <UserCheck className="h-3 w-3" />
+              ผู้ติดตาม: {data.followers.toLocaleString()} ({followerPct}%)
+            </span>
+            <span className="inline-flex items-center gap-1 text-pink-700 dark:text-pink-300">
+              <UserPlus className="h-3 w-3" />
+              ไม่ติดตาม: {data.nonFollowers.toLocaleString()} ({nonFollowerPct}%)
+            </span>
+          </div>
+        </>
+      )}
+    </div>
+  );
 }
 
 export function AdminAnalyticsPanel({
@@ -159,11 +238,19 @@ export function AdminAnalyticsPanel({
   const orderStats = data?.orderStats;
   const igInsights = data?.igInsights;
 
+  const igReachByDate = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const pt of igInsights?.dailyReachSeries || []) {
+      map.set(pt.date, pt.reach);
+    }
+    return map;
+  }, [igInsights]);
+
   const chartBars: ChartBarItem[] = useMemo(() => {
     if (!analytics) return [];
     const currentHour = getCurrentBkkHour();
 
-    if (rangeMode === "today") {
+    if (rangeMode === "today" && metric !== "ig_reach") {
       const hourMap = new Map<number, AnalyticsHourPoint>();
       for (const h of analytics.todayHourly || []) {
         hourMap.set(h.hour, h);
@@ -219,12 +306,15 @@ export function AdminAnalyticsPanel({
         idx === 0 ||
         idx === totalLen - 1 ||
         idx % (totalLen <= 14 ? 2 : 5) === 0;
+      const igReachVal = igReachByDate.get(day.date) ?? 0;
 
       const primaryValue =
         metric === "visitors"
           ? day.uniqueVisitors
           : metric === "cart"
           ? day.cartItemsAdded
+          : metric === "ig_reach"
+          ? igReachVal
           : day.profileClicks + day.productViews;
       const secondaryValue =
         metric === "visitors"
@@ -243,13 +333,15 @@ export function AdminAnalyticsPanel({
         detailLines: [
           { label: "คนเข้าเว็บ", value: `${day.uniqueVisitors} คน (${day.pageViews} ครั้ง)` },
           { label: "หยิบใส่ตะกร้า", value: `${day.cartItemsAdded} ตัว (${day.cartUsers} คน)` },
-          { label: "ดูโปรไฟล์ IG", value: `${day.profileVisitors} คน (${day.profileClicks} คลิก)` },
+          { label: "ดูโปรไฟล์ IG (เว็บ)", value: `${day.profileVisitors} คน (${day.profileClicks} คลิก)` },
+          ...(igInsights?.insightsAvailable
+            ? [{ label: "IG Reach (แอป)", value: `${igReachVal.toLocaleString()} บัญชี` }]
+            : []),
           { label: "เปิดดูสินค้า", value: `${day.productViews} ครั้ง` },
-          { label: "เริ่มสั่งซื้อ", value: `${day.checkoutStarts} ครั้ง` },
         ],
       };
     });
-  }, [analytics, rangeMode, metric]);
+  }, [analytics, rangeMode, metric, igReachByDate, igInsights?.insightsAvailable]);
 
   // Reset selected bar when switching range
   useEffect(() => {
@@ -296,8 +388,18 @@ export function AdminAnalyticsPanel({
           "bg-amber-50 text-amber-800 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/70",
       };
     }
+    if (metric === "ig_reach") {
+      return {
+        title: "ยอดเข้าถึงบัญชี IG ในแอป (Reach รายวัน — ผู้ติดตาม & ไม่ติดตาม)",
+        unit: "บัญชี",
+        barClass: "from-fuchsia-500 to-pink-500",
+        barActiveClass: "from-fuchsia-600 to-pink-600",
+        badgeClass:
+          "bg-fuchsia-50 text-fuchsia-800 border-fuchsia-200 dark:bg-fuchsia-950/50 dark:text-fuchsia-300 dark:border-fuchsia-800/70",
+      };
+    }
     return {
-      title: "ยอดคลิกดูโปรไฟล์ IG + เปิดดูสินค้า (ครั้ง)",
+      title: "ยอดคลิกดูโปรไฟล์ IG + เปิดดูสินค้าบนเว็บ (ครั้ง)",
       unit: "ครั้ง",
       barClass: "from-pink-500 to-violet-500",
       barActiveClass: "from-pink-600 to-violet-600",
@@ -401,24 +503,54 @@ export function AdminAnalyticsPanel({
           </p>
         </div>
 
-        {/* Card 2: Profile & Product Views Today */}
+        {/* Card 2: Profile & IG App Today */}
         <div className="rounded-2xl border border-pink-200/80 bg-white p-3.5 shadow-2xs dark:border-pink-900/50 dark:bg-[#191816]">
           <div className="flex items-center justify-between">
             <span className="text-[11px] font-bold text-stone-500 dark:text-stone-400">
-              ดูโปรไฟล์ IG วันนี้
+              {igInsights?.insightsAvailable && igInsights.profileViewsSupported
+                ? "ดูโปรไฟล์แอป IG วันนี้"
+                : igInsights?.insightsAvailable && igInsights.reachToday
+                ? "เข้าถึงแอป IG วันนี้"
+                : "ดูโปรไฟล์ IG วันนี้"}
             </span>
             <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-pink-50 text-pink-600 dark:bg-pink-950/60 dark:text-pink-300">
               <Instagram className="h-3.5 w-3.5" />
             </span>
           </div>
-          <p className="mt-1.5 font-display text-2xl font-extrabold text-[#181715] sm:text-3xl dark:text-[#F5F2EB]">
-            {(analytics?.today.profileVisitors ?? 0).toLocaleString()}
-            <span className="ml-1 text-xs font-bold text-stone-500 dark:text-stone-400">คน</span>
-          </p>
-          <p className="mt-1 text-[11px] text-stone-500 dark:text-stone-400">
-            คลิกโปรไฟล์ {(analytics?.today.profileClicks ?? 0).toLocaleString()} ครั้ง · ดูสินค้า{" "}
-            {(analytics?.today.productViews ?? 0).toLocaleString()} ครั้ง
-          </p>
+          {igInsights?.insightsAvailable && igInsights.profileViewsSupported ? (
+            <>
+              <p className="mt-1.5 font-display text-2xl font-extrabold text-[#181715] sm:text-3xl dark:text-[#F5F2EB]">
+                {(igInsights.profileViewsToday ?? 0).toLocaleString()}
+                <span className="ml-1 text-xs font-bold text-stone-500 dark:text-stone-400">ครั้ง</span>
+              </p>
+              <p className="mt-1 text-[11px] text-stone-500 dark:text-stone-400">
+                คลิกจากเว็บ {(analytics?.today.profileClicks ?? 0).toLocaleString()} · ดูสินค้า{" "}
+                {(analytics?.today.productViews ?? 0).toLocaleString()}
+              </p>
+            </>
+          ) : igInsights?.insightsAvailable && igInsights.reachToday ? (
+            <>
+              <p className="mt-1.5 font-display text-2xl font-extrabold text-[#181715] sm:text-3xl dark:text-[#F5F2EB]">
+                {igInsights.reachToday.total.toLocaleString()}
+                <span className="ml-1 text-xs font-bold text-stone-500 dark:text-stone-400">บัญชี</span>
+              </p>
+              <p className="mt-1 text-[11px] text-stone-500 dark:text-stone-400">
+                ติดตาม {igInsights.reachToday.followers.toLocaleString()} · ไม่ติดตาม{" "}
+                {igInsights.reachToday.nonFollowers.toLocaleString()}
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="mt-1.5 font-display text-2xl font-extrabold text-[#181715] sm:text-3xl dark:text-[#F5F2EB]">
+                {(analytics?.today.profileVisitors ?? 0).toLocaleString()}
+                <span className="ml-1 text-xs font-bold text-stone-500 dark:text-stone-400">คน</span>
+              </p>
+              <p className="mt-1 text-[11px] text-stone-500 dark:text-stone-400">
+                คลิกโปรไฟล์ {(analytics?.today.profileClicks ?? 0).toLocaleString()} ครั้ง · ดูสินค้า{" "}
+                {(analytics?.today.productViews ?? 0).toLocaleString()} ครั้ง
+              </p>
+            </>
+          )}
         </div>
 
         {/* Card 3: Cart Metrics Today (Items + Users) */}
@@ -482,7 +614,7 @@ export function AdminAnalyticsPanel({
               </h2>
             </div>
             <p className="mt-0.5 text-[11px] text-stone-500 dark:text-stone-400">
-              {metricMeta.title} · แตะที่แท่งกราฟเพื่อดูรายละเอียดแต่ละช่วงเวลา (เก็บถาวรใน Supabase)
+              {metricMeta.title} · แตะที่แท่งกราฟเพื่อดูรายละเอียดแต่ละช่วงเวลา
             </p>
           </div>
 
@@ -518,7 +650,10 @@ export function AdminAnalyticsPanel({
             [
               { id: "visitors", label: "คนเข้าเว็บ", icon: Users },
               { id: "cart", label: "หยิบใส่ตะกร้า", icon: ShoppingBag },
-              { id: "profile", label: "ดูโปรไฟล์ & สินค้า", icon: Eye },
+              { id: "profile", label: "ดูโปรไฟล์ & สินค้า (เว็บ)", icon: Eye },
+              ...(igInsights?.insightsAvailable && igInsights.dailyReachSeries.length > 0
+                ? [{ id: "ig_reach" as const, label: "IG Reach (แอป)", icon: Instagram }]
+                : []),
             ] as const
           ).map((m) => {
             const Icon = m.icon;
@@ -527,7 +662,12 @@ export function AdminAnalyticsPanel({
               <button
                 key={m.id}
                 type="button"
-                onClick={() => setMetric(m.id)}
+                onClick={() => {
+                  setMetric(m.id);
+                  if (m.id === "ig_reach" && rangeMode === "today") {
+                    setRangeMode("14");
+                  }
+                }}
                 className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition ${
                   active
                     ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
@@ -576,8 +716,8 @@ export function AdminAnalyticsPanel({
                 const tickVal = Math.round(maxBarValue * ratio);
                 return (
                   <div key={ratio} className="flex items-center gap-2">
-                    <span className="w-7 shrink-0 text-right font-display text-[10px] font-semibold text-stone-400 dark:text-stone-500">
-                      {tickVal}
+                    <span className="w-8 shrink-0 text-right font-display text-[10px] font-semibold text-stone-400 dark:text-stone-500">
+                      {tickVal.toLocaleString()}
                     </span>
                     <div className="h-px flex-1 border-b border-dashed border-[#ECE6DC] dark:border-[#2C2A26]" />
                   </div>
@@ -586,7 +726,7 @@ export function AdminAnalyticsPanel({
             </div>
 
             {/* Bars Row */}
-            <div className="relative z-10 flex h-48 items-end gap-1 pt-2 pb-7 pl-9 sm:h-56 sm:gap-1.5">
+            <div className="relative z-10 flex h-48 items-end gap-1 pt-2 pb-7 pl-10 sm:h-56 sm:gap-1.5">
               {chartBars.map((bar) => {
                 const heightPct =
                   bar.primaryValue > 0
@@ -603,7 +743,6 @@ export function AdminAnalyticsPanel({
                     aria-label={`${bar.label}: ${bar.primaryValue} ${metricMeta.unit}`}
                     className="group relative flex h-full flex-1 flex-col items-center justify-end focus:outline-none"
                   >
-                    {/* Value badge above bar when selected or non-zero on short ranges */}
                     {(isSelected || (chartBars.length <= 14 && bar.primaryValue > 0)) && (
                       <span
                         className={`mb-1 font-display text-[9.5px] font-extrabold transition ${
@@ -612,11 +751,12 @@ export function AdminAnalyticsPanel({
                             : "text-stone-400 dark:text-stone-500"
                         }`}
                       >
-                        {bar.primaryValue}
+                        {bar.primaryValue >= 1000
+                          ? `${(bar.primaryValue / 1000).toFixed(1)}k`
+                          : bar.primaryValue}
                       </span>
                     )}
 
-                    {/* Column */}
                     <div
                       style={{ height: `${heightPct}%` }}
                       className={`w-full max-w-[34px] rounded-t-md bg-gradient-to-t transition-all duration-200 ${
@@ -628,7 +768,6 @@ export function AdminAnalyticsPanel({
                       }`}
                     />
 
-                    {/* X-axis label */}
                     <span
                       className={`absolute -bottom-6 whitespace-nowrap text-[9.5px] font-semibold ${
                         bar.isCurrent
@@ -646,21 +785,21 @@ export function AdminAnalyticsPanel({
         </div>
       </div>
 
-      {/* ==================== INSTAGRAM PROFILE & FUNNEL SECTION ==================== */}
+      {/* ==================== INSTAGRAM APP INSIGHTS + TOP CART PRODUCTS ==================== */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        {/* IG Profile Views Card */}
-        <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs lg:col-span-5 dark:border-[#2C2A26] dark:bg-[#191816]">
-          <div className="flex items-center justify-between gap-2">
+        {/* IG App & Profile Views Card */}
+        <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs lg:col-span-6 dark:border-[#2C2A26] dark:bg-[#191816]">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-[#833AB4] via-[#E1306C] to-[#F77737] text-white">
                 <Instagram className="h-4 w-4" />
               </span>
               <div>
                 <h3 className="text-sm font-extrabold text-[#181715] dark:text-[#F5F2EB]">
-                  โปรไฟล์ @{igInsights?.username || "sapapsupap.store"}
+                  โปรไฟล์ @{igInsights?.username || "sapapsupap.store"} (แอป IG + เว็บ)
                 </h3>
                 <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                  ติดตามการเข้าดูโปรไฟล์ & การเปิดดูสินค้า
+                  นับทั้งคนค้นหาในแอป IG (ผู้ติดตาม & ไม่ติดตาม) และคลิกจากเว็บ
                 </p>
               </div>
             </div>
@@ -671,81 +810,136 @@ export function AdminAnalyticsPanel({
             )}
           </div>
 
-          <div className="mt-3.5 grid grid-cols-2 gap-2">
-            <div className="rounded-xl border border-[#ECE6DC] bg-[#FAF8F4] p-3 dark:border-[#2E2B27] dark:bg-[#22201D]">
-              <p className="text-[10.5px] font-semibold text-stone-500 dark:text-stone-400">
-                คลิกไปโปรไฟล์ IG (วันนี้)
-              </p>
-              <p className="mt-0.5 font-display text-xl font-extrabold text-[#181715] dark:text-[#F5F2EB]">
-                {(analytics?.today.profileVisitors ?? 0).toLocaleString()}{" "}
-                <span className="text-xs font-semibold text-stone-500">คน</span>
-              </p>
-              <p className="text-[10.5px] text-stone-500 dark:text-stone-400">
-                รวม {(analytics?.today.profileClicks ?? 0).toLocaleString()} คลิก
-              </p>
-            </div>
+          {/* Live IG App Insights when permission is granted */}
+          {igInsights?.insightsAvailable ? (
+            <div className="mt-3.5 space-y-2.5">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                {igInsights.profileViewsSupported && (
+                  <div className="rounded-xl border border-pink-200/80 bg-pink-50/70 p-2.5 dark:border-pink-900/50 dark:bg-pink-950/30">
+                    <p className="text-[10px] font-bold text-pink-700 dark:text-pink-300">
+                      ดูโปรไฟล์ในแอป ({igInsights.rangeDays} วัน)
+                    </p>
+                    <p className="mt-0.5 font-display text-lg font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                      {(igInsights.profileViewsRange ?? 0).toLocaleString()}
+                    </p>
+                    <p className="text-[10px] text-stone-500 dark:text-stone-400">
+                      วันนี้ {(igInsights.profileViewsToday ?? 0).toLocaleString()} ครั้ง
+                    </p>
+                  </div>
+                )}
 
-            <div className="rounded-xl border border-[#ECE6DC] bg-[#FAF8F4] p-3 dark:border-[#2E2B27] dark:bg-[#22201D]">
-              <p className="text-[10.5px] font-semibold text-stone-500 dark:text-stone-400">
-                คลิกไปโปรไฟล์ ({queryDays} วัน)
-              </p>
-              <p className="mt-0.5 font-display text-xl font-extrabold text-[#181715] dark:text-[#F5F2EB]">
-                {(analytics?.rangeTotals.profileVisitors ?? 0).toLocaleString()}{" "}
-                <span className="text-xs font-semibold text-stone-500">คน</span>
-              </p>
-              <p className="text-[10.5px] text-stone-500 dark:text-stone-400">
-                รวม {(analytics?.rangeTotals.profileClicks ?? 0).toLocaleString()} คลิก
-              </p>
-            </div>
+                <div className="rounded-xl border border-[#ECE6DC] bg-[#FAF8F4] p-2.5 dark:border-[#2E2B27] dark:bg-[#22201D]">
+                  <p className="text-[10px] font-bold text-stone-500 dark:text-stone-400">
+                    กดลิงก์หน้าโปรไฟล์ ({igInsights.rangeDays} วัน)
+                  </p>
+                  <p className="mt-0.5 font-display text-lg font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                    {(igInsights.profileLinksTapsRange ?? 0).toLocaleString()}
+                  </p>
+                  <p className="text-[10px] text-stone-500 dark:text-stone-400">
+                    Bio Link Taps บนแอป IG
+                  </p>
+                </div>
 
-            <div className="rounded-xl border border-[#ECE6DC] bg-[#FAF8F4] p-3 dark:border-[#2E2B27] dark:bg-[#22201D]">
-              <p className="text-[10.5px] font-semibold text-stone-500 dark:text-stone-400">
-                เปิดดูรายละเอียดสินค้า (วันนี้)
-              </p>
-              <p className="mt-0.5 font-display text-xl font-extrabold text-[#181715] dark:text-[#F5F2EB]">
-                {(analytics?.today.productViews ?? 0).toLocaleString()}{" "}
-                <span className="text-xs font-semibold text-stone-500">ครั้ง</span>
-              </p>
-              <p className="text-[10.5px] text-stone-500 dark:text-stone-400">
-                จาก {(analytics?.today.productViewers ?? 0).toLocaleString()} คน
-              </p>
-            </div>
+                <div className="rounded-xl border border-[#ECE6DC] bg-[#FAF8F4] p-2.5 dark:border-[#2E2B27] dark:bg-[#22201D]">
+                  <p className="text-[10px] font-bold text-stone-500 dark:text-stone-400">
+                    บัญชีที่มีส่วนร่วม ({igInsights.rangeDays} วัน)
+                  </p>
+                  <p className="mt-0.5 font-display text-lg font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                    {(igInsights.accountsEngagedRange ?? 0).toLocaleString()}
+                  </p>
+                  <p className="text-[10px] text-stone-500 dark:text-stone-400">
+                    {igInsights.newFollowersRange !== null
+                      ? `ผู้ติดตามใหม่ +${igInsights.newFollowersRange.toLocaleString()}`
+                      : "Accounts Engaged"}
+                  </p>
+                </div>
+              </div>
 
-            <div className="rounded-xl border border-[#ECE6DC] bg-[#FAF8F4] p-3 dark:border-[#2E2B27] dark:bg-[#22201D]">
-              <p className="text-[10.5px] font-semibold text-stone-500 dark:text-stone-400">
-                แอป IG Profile Views
-              </p>
-              {igInsights?.insightsAvailable ? (
-                <>
-                  <p className="mt-0.5 font-display text-xl font-extrabold text-pink-700 dark:text-pink-300">
-                    {(igInsights.igProfileViewsToday ?? 0).toLocaleString()}
-                  </p>
-                  <p className="text-[10.5px] text-stone-500 dark:text-stone-400">
-                    7 วันล่าสุด {(igInsights.igProfileViews7d ?? 0).toLocaleString()} ครั้ง
-                  </p>
-                </>
-              ) : (
-                <>
-                  <p className="mt-1 text-xs font-bold text-stone-600 dark:text-stone-300">
-                    ยังไม่เปิดสิทธิ์ Insights
-                  </p>
-                  <p className="text-[10px] leading-snug text-stone-500 dark:text-stone-400">
-                    ใช้ยอดคลิกโปรไฟล์จากเว็บแทนแบบเรียลไทม์
-                  </p>
-                </>
+              {/* Follower vs Non-Follower Split Bars */}
+              {igInsights.reachRange && (
+                <FollowSplitBar
+                  label={`คนเข้าถึงบัญชี IG (Reach · ${igInsights.rangeDays} วันล่าสุด)`}
+                  data={igInsights.reachRange}
+                  unit="บัญชี"
+                />
+              )}
+              {igInsights.viewsRange && (
+                <FollowSplitBar
+                  label={`ยอดรับชมรวมบนแอป IG (Views · ${igInsights.rangeDays} วันล่าสุด)`}
+                  data={igInsights.viewsRange}
+                  unit="ครั้ง"
+                />
               )}
             </div>
-          </div>
-
-          {igInsights?.note && (
-            <p className="mt-3 rounded-xl bg-[#FAF8F4] px-3 py-2 text-[11px] leading-relaxed text-stone-500 dark:bg-[#22201D] dark:text-stone-400">
-              {igInsights.note}
-            </p>
+          ) : (
+            <div className="mt-3.5 rounded-xl border border-dashed border-pink-200 bg-pink-50/40 p-3 dark:border-pink-900/50 dark:bg-pink-950/20">
+              <div className="flex items-start gap-2">
+                <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-pink-600 dark:text-pink-400" />
+                <div className="text-[11px] leading-relaxed text-stone-700 dark:text-stone-300">
+                  <p className="font-bold text-[#181715] dark:text-white">
+                    พร้อมดึงสถิติจากแอป IG (แยกผู้ติดตาม & ไม่ติดตาม) ทันทีเมื่อเพิ่มสิทธิ์
+                  </p>
+                  <p className="mt-0.5 text-stone-500 dark:text-stone-400">
+                    เพิ่มสิทธิ์{" "}
+                    <code className="rounded bg-white px-1.5 py-0.5 font-bold text-pink-700 dark:bg-[#191816] dark:text-pink-300">
+                      instagram_manage_insights
+                    </code>{" "}
+                    ใน Meta Token แล้วอัปเดต{" "}
+                    <code className="rounded bg-white px-1 py-0.5 font-semibold dark:bg-[#191816]">
+                      IG_ACCESS_TOKEN
+                    </code>{" "}
+                    — หน้านี้จะแสดงยอดค้นหา/เข้าชมในแอป IG แยกผู้ติดตามกับไม่ติดตามอัตโนมัติทันที
+                  </p>
+                </div>
+              </div>
+            </div>
           )}
+
+          {/* Web -> IG Click & Product View Counters (Always Live) */}
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            <div className="rounded-xl border border-[#ECE6DC] bg-[#FAF8F4] p-2.5 dark:border-[#2E2B27] dark:bg-[#22201D]">
+              <p className="text-[10px] font-semibold text-stone-500 dark:text-stone-400">
+                เว็บ → โปรไฟล์ (วันนี้)
+              </p>
+              <p className="mt-0.5 font-display text-lg font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                {(analytics?.today.profileVisitors ?? 0).toLocaleString()}{" "}
+                <span className="text-[10px] font-semibold text-stone-500">คน</span>
+              </p>
+              <p className="text-[10px] text-stone-500 dark:text-stone-400">
+                {(analytics?.today.profileClicks ?? 0).toLocaleString()} คลิก
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-[#ECE6DC] bg-[#FAF8F4] p-2.5 dark:border-[#2E2B27] dark:bg-[#22201D]">
+              <p className="text-[10px] font-semibold text-stone-500 dark:text-stone-400">
+                เว็บ → โปรไฟล์ ({queryDays} วัน)
+              </p>
+              <p className="mt-0.5 font-display text-lg font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                {(analytics?.rangeTotals.profileVisitors ?? 0).toLocaleString()}{" "}
+                <span className="text-[10px] font-semibold text-stone-500">คน</span>
+              </p>
+              <p className="text-[10px] text-stone-500 dark:text-stone-400">
+                {(analytics?.rangeTotals.profileClicks ?? 0).toLocaleString()} คลิก
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-[#ECE6DC] bg-[#FAF8F4] p-2.5 dark:border-[#2E2B27] dark:bg-[#22201D]">
+              <p className="text-[10px] font-semibold text-stone-500 dark:text-stone-400">
+                เปิดดูสินค้า (วันนี้)
+              </p>
+              <p className="mt-0.5 font-display text-lg font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                {(analytics?.today.productViews ?? 0).toLocaleString()}{" "}
+                <span className="text-[10px] font-semibold text-stone-500">ครั้ง</span>
+              </p>
+              <p className="text-[10px] text-stone-500 dark:text-stone-400">
+                {(analytics?.today.productViewers ?? 0).toLocaleString()} คน
+              </p>
+            </div>
+          </div>
         </div>
 
         {/* Top Cart Products Card */}
-        <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs lg:col-span-7 dark:border-[#2C2A26] dark:bg-[#191816]">
+        <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs lg:col-span-6 dark:border-[#2C2A26] dark:bg-[#191816]">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
@@ -847,13 +1041,16 @@ export function AdminAnalyticsPanel({
         </div>
 
         <div className="mt-3 overflow-x-auto">
-          <table className="w-full min-w-[540px] border-collapse text-left text-xs">
+          <table className="w-full min-w-[560px] border-collapse text-left text-xs">
             <thead>
               <tr className="border-b border-[#ECE6DC] text-[11px] font-bold text-stone-500 dark:border-[#2C2A26] dark:text-stone-400">
                 <th className="py-2 pr-3">วันที่</th>
                 <th className="px-2 py-2 text-right">คนเข้าเว็บ</th>
                 <th className="px-2 py-2 text-right">เปิดหน้าเว็บ</th>
-                <th className="px-2 py-2 text-right">ดูโปรไฟล์ IG</th>
+                <th className="px-2 py-2 text-right">ดูโปรไฟล์ (เว็บ)</th>
+                {igInsights?.insightsAvailable && (
+                  <th className="px-2 py-2 text-right">IG Reach (แอป)</th>
+                )}
                 <th className="px-2 py-2 text-right">ดูสินค้า</th>
                 <th className="px-2 py-2 text-right">ใส่ตะกร้า (ตัว/คน)</th>
                 <th className="py-2 pl-2 text-right">กดชำระเงิน</th>
@@ -862,6 +1059,7 @@ export function AdminAnalyticsPanel({
             <tbody className="divide-y divide-[#F2EDE4] dark:divide-[#262421]">
               {reversedDailyHistory.map((row) => {
                 const isToday = row.date === analytics?.todayDate;
+                const reachDay = igReachByDate.get(row.date);
                 return (
                   <tr
                     key={row.date}
@@ -889,6 +1087,11 @@ export function AdminAnalyticsPanel({
                       {row.profileVisitors.toLocaleString()}{" "}
                       <span className="text-[10px] text-stone-400">({row.profileClicks})</span>
                     </td>
+                    {igInsights?.insightsAvailable && (
+                      <td className="px-2 py-2 text-right font-display font-bold text-fuchsia-700 dark:text-fuchsia-300">
+                        {reachDay !== undefined ? reachDay.toLocaleString() : "-"}
+                      </td>
+                    )}
                     <td className="px-2 py-2 text-right font-display text-stone-600 dark:text-stone-300">
                       {row.productViews.toLocaleString()}
                     </td>
