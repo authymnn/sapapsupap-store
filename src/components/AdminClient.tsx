@@ -3,10 +3,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  AlertCircle,
   BarChart3,
   Check,
-  CheckCircle2,
   Eye,
   EyeOff,
   Filter,
@@ -19,8 +17,6 @@ import {
   Moon,
   PackageCheck,
   Pencil,
-  Plus,
-  QrCode,
   RefreshCw,
   RotateCcw,
   Save,
@@ -29,11 +25,9 @@ import {
   Shirt,
   ShoppingBag,
   Smartphone,
-  Sparkles,
   Sun,
   Trash2,
   Unlock,
-  Wand2,
   X,
 } from "lucide-react";
 import type { AdminAuthMeta } from "@/lib/admin-auth";
@@ -50,7 +44,6 @@ import {
 } from "@/lib/constants";
 import { getThumbUrl } from "@/lib/image-url";
 import type {
-  AiClassificationResult,
   ProductGroup,
   ProductRecord,
   RawIgPost,
@@ -60,7 +53,6 @@ import type {
 } from "@/lib/types";
 import { AdminAnalyticsPanel } from "./AdminAnalyticsPanel";
 import { AdminOrdersPanel } from "./AdminOrdersPanel";
-import { AdminQrTestPanel } from "./AdminQrTestPanel";
 import { AdminStorePreview } from "./AdminStorePreview";
 
 interface RuntimeStatus {
@@ -79,66 +71,11 @@ interface AdminClientProps {
   initialAuthMeta: AdminAuthMeta;
 }
 
-const SAMPLE_IMAGES = [
-  { label: "L238.46 กระเป๋าหูรูดลายทาง", url: "/products/real/L238-46.jpg" },
-  { label: "L238.45 กระเป๋าย่ามชมพู-แดง", url: "/products/real/L238-45.jpg" },
-  { label: "L238.44 กระเป๋าโท้ทหนังดำ", url: "/products/real/L238-44.jpg" },
-  { label: "L238.43 กระเป๋าสะพายดำ", url: "/products/real/L238-43.jpg" },
-  { label: "L238.39 กางเกงทรงกระบอกเบจ", url: "/products/real/L238-39.jpg" },
-  { label: "L238.36 กางเกงขาบานพลีทน้ำตาล", url: "/products/real/L238-36.jpg" },
-  { label: "L238.35 กางเกงลายสก๊อต", url: "/products/real/L238-35.jpg" },
-  { label: "ตัวอย่างเสื้อเชิ้ตฟ้า", url: "/products/oxford-blue-shirt.jpg" },
-  { label: "ตัวอย่างแจ็คเก็ตน้ำตาล", url: "/products/brown-work-jacket.jpg" },
-];
-
-const CAPTION_PRESETS = [
-  {
-    label: "ตัวอย่างเสื้อ",
-    imageUrl: "/products/oxford-blue-shirt.jpg",
-    ownerComment: "",
-    caption: `L239.01 Oxford เสื้อเชิ้ตแขนยาวสีฟ้าอ่อน ผ้านุ่มทรงสวย
-▪️Size: 46/29 ( รอบอก / ยาว ) | แบบสูง176cm.
-▪️ตำหนิ: 
-▪️ราคา: 280฿
-🌐 ค่าส่งเหมา 40฿`,
-  },
-  {
-    label: "ตัวอย่างกระเป๋า",
-    imageUrl: "/products/real/L238-44.jpg",
-    ownerComment: "",
-    caption: `L238.44 DEODORANT NAME กระเป๋าทรงโท้ทสะพายไหล่ สีดำ
-▪️Size:  16*11/21
-( กระเป๋า / สายพร้อมกระเป๋า ) | แบบสูง176cm.
-▪️ตำหนิ: 
-▪️ราคา: 250฿`,
-  },
-  {
-    label: "ตัวอย่างขายแล้ว",
-    imageUrl: "/products/real/L238-40.jpg",
-    ownerComment: "",
-    caption: `L238.40 hama กระเป๋าสะพานทรงสวย สายปรับได้ สีเขียว
-▪️Size:  14*10 / 30
-▪️ตำหนิ: ขาดด้านใน
-▪️ราคา❌SOLD❌`,
-  },
-  {
-    label: "โพสต์แจ้งจัดส่ง",
-    imageUrl: "/logo.jpg",
-    ownerComment: "",
-    caption: `จัดส่งให้แล้วครับ📮
-เช็คเลขแทรคได้ที่ LINE OPENCHAT ส่งไปในทางแชทเรียบร้อยครับ
-🤎ขอบคุณที่อุดหนุนกันนะครับ SAPAPSUPAP.STORE`,
-  },
-];
-
 type AdminTab =
   | "web-orders"
   | "analytics"
   | "catalog"
   | "filtered-logs"
-  | "ai-tester"
-  | "qr-test"
-  | "ig-api-guide"
   | "security";
 
 const TAB_TITLES: Record<AdminTab, { title: string; short: string }> = {
@@ -146,9 +83,6 @@ const TAB_TITLES: Record<AdminTab, { title: string; short: string }> = {
   analytics: { title: "สถิติเว็บ & ผู้เข้าชม", short: "สถิติเว็บ" },
   catalog: { title: "จัดการสินค้า", short: "สินค้า" },
   "filtered-logs": { title: "โพสต์ประกาศ & ประวัติซิงก์", short: "โพสต์ซ่อน" },
-  "ai-tester": { title: "ทดสอบแคปชัน IG", short: "ทดสอบแคปชัน" },
-  "qr-test": { title: "เทสโอน QR ถุงเงิน", short: "เทส QR" },
-  "ig-api-guide": { title: "เชื่อมต่อ IG API", short: "เชื่อมต่อ IG" },
   security: { title: "รหัสผ่าน & แชท IG", short: "ตั้งค่า" },
 };
 
@@ -176,7 +110,6 @@ export function AdminClient({
   const [activeTab, setActiveTab] = useState<AdminTab>("web-orders");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [previewMode, setPreviewMode] = useState(false);
-  const [qrPanelMounted, setQrPanelMounted] = useState(false);
   const [analyticsMounted, setAnalyticsMounted] = useState(false);
   const [onlineNowCount, setOnlineNowCount] = useState<number | null>(null);
   const [isDark, setIsDark] = useState(false);
@@ -232,19 +165,6 @@ export function AdminClient({
     text: string;
   } | null>(null);
 
-  // Caption Tester state
-  const [testCaption, setTestCaption] = useState(CAPTION_PRESETS[0].caption);
-  const [testOwnerComment, setTestOwnerComment] = useState("");
-  const [testImageUrl, setTestImageUrl] = useState(CAPTION_PRESETS[0].imageUrl);
-  const [aiPreview, setAiPreview] = useState<AiClassificationResult | null>(null);
-  const [isTestingAi, setIsTestingAi] = useState(false);
-
-  // Third-Party Feed Connector state (Behold.so & Apify)
-  const [beholdUrl, setBeholdUrl] = useState(initialConfig.beholdFeedUrl || "");
-  const [apifyToken, setApifyToken] = useState("");
-  const [apifyLimit, setApifyLimit] = useState<number>(60);
-  const [replaceOnImport, setReplaceOnImport] = useState<boolean>(false);
-
   // Sync theme state on mount
   useEffect(() => {
     setIsDark(document.documentElement.classList.contains("dark"));
@@ -285,7 +205,6 @@ export function AdminClient({
     setActiveTab(tab);
     setPreviewMode(false);
     setDrawerOpen(false);
-    if (tab === "qr-test") setQrPanelMounted(true);
     if (tab === "analytics") setAnalyticsMounted(true);
     if (typeof window !== "undefined") {
       window.scrollTo({ top: 0, behavior: "instant" });
@@ -659,39 +578,6 @@ export function AdminClient({
     }
   };
 
-  const handleRunAiTest = async (commitToStore: boolean) => {
-    if (!testCaption.trim()) return;
-    setIsTestingAi(true);
-    try {
-      const res = await fetch("/api/ai-classify", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          caption: testCaption,
-          ownerComment: testOwnerComment,
-          imageUrl: testImageUrl,
-          commitToStore,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        showToast(data.error || "วิเคราะห์ไม่สำเร็จ");
-        return;
-      }
-      setAiPreview(data.classification);
-      if (commitToStore && data.product) {
-        setProducts((prev) => [data.product, ...prev]);
-        showToast(
-          data.classification.isProduct
-            ? `เพิ่ม [${data.product.code}] ขึ้นหน้าร้านแล้ว`
-            : "โพสต์นี้ไม่ใช่สินค้า ระบบเก็บไว้ในรายการโพสต์ประกาศแล้ว"
-        );
-      }
-    } finally {
-      setIsTestingAi(false);
-    }
-  };
-
   // ==================== IN-APP STOREFRONT PREVIEW MODE ====================
   if (previewMode) {
     return (
@@ -751,9 +637,6 @@ export function AdminClient({
       icon: Filter,
       badge: filteredOutItems.length > 0 ? filteredOutItems.length : undefined,
     },
-    { id: "ai-tester", label: "ทดสอบแคปชัน IG", icon: Wand2 },
-    { id: "qr-test", label: "เทสโอน QR ถุงเงิน", icon: QrCode },
-    { id: "ig-api-guide", label: "เชื่อมต่อ IG API", icon: Instagram },
     { id: "security", label: "รหัสผ่าน & แชท IG", icon: KeyRound },
   ];
 
@@ -1634,303 +1517,6 @@ export function AdminClient({
             </section>
           )}
 
-          {/* ==================== TAB: CAPTION TESTER ==================== */}
-          {activeTab === "ai-tester" && (
-            <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-              <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs sm:p-5 lg:col-span-7 dark:border-[#2C2A26] dark:bg-[#191816]">
-                <div className="flex items-center gap-2">
-                  <Sparkles className="h-4 w-4 text-amber-500" />
-                  <h2 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
-                    ทดสอบอ่านแคปชัน IG
-                  </h2>
-                </div>
-                <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
-                  วางแคปชันจากโพสต์ร้านเพื่อเช็กว่าระบบแยกหมวด สี ไซส์ ราคา และสถานะได้ตรงไหม
-                </p>
-
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {CAPTION_PRESETS.map((preset) => (
-                    <button
-                      key={preset.label}
-                      type="button"
-                      onClick={() => {
-                        setTestCaption(preset.caption);
-                        setTestOwnerComment(preset.ownerComment);
-                        setTestImageUrl(preset.imageUrl);
-                        setAiPreview(null);
-                      }}
-                      className="rounded-full border border-[#E2DCD1] bg-[#FAF8F4] px-2.5 py-1 text-[11px] font-semibold text-stone-700 hover:border-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-300"
-                    >
-                      {preset.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="mt-3 space-y-3">
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-stone-700 dark:text-stone-300">
-                      แคปชัน IG
-                    </label>
-                    <textarea
-                      rows={5}
-                      value={testCaption}
-                      onChange={(e) => setTestCaption(e.target.value)}
-                      placeholder="วางแคปชันโพสต์ IG ที่นี่..."
-                      className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] p-2.5 text-xs text-[#181715] focus:border-[#181715] focus:outline-none sm:text-sm dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-stone-700 dark:text-stone-300">
-                        คอมเมนต์ร้าน (ถ้ามี)
-                      </label>
-                      <input
-                        type="text"
-                        value={testOwnerComment}
-                        onChange={(e) => setTestOwnerComment(e.target.value)}
-                        placeholder="เช่น ⚠️1คิวDM⚠️ หรือ SOLD"
-                        className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-3 py-2 text-xs text-[#181715] focus:border-[#181715] focus:outline-none dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
-                      />
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs font-semibold text-stone-700 dark:text-stone-300">
-                        รูปตัวอย่าง
-                      </label>
-                      <select
-                        value={testImageUrl}
-                        onChange={(e) => setTestImageUrl(e.target.value)}
-                        className="w-full rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-3 py-2 text-xs text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
-                      >
-                        {SAMPLE_IMAGES.map((img) => (
-                          <option key={img.url} value={img.url}>
-                            {img.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap gap-2 pt-1">
-                    <button
-                      type="button"
-                      disabled={isTestingAi}
-                      onClick={() => handleRunAiTest(false)}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-[#181715] bg-white px-3.5 py-2 text-xs font-bold text-[#181715] disabled:opacity-50 dark:border-[#F3EFE8] dark:bg-[#22201D] dark:text-stone-100"
-                    >
-                      <Sparkles className="h-3.5 w-3.5" />
-                      <span>{isTestingAi ? "กำลังวิเคราะห์..." : "ทดสอบอ่านแคปชัน"}</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={isTestingAi}
-                      onClick={() => handleRunAiTest(true)}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#181715] px-3.5 py-2 text-xs font-bold text-white disabled:opacity-50 dark:bg-[#F3EFE8] dark:text-[#111110]"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span>เพิ่มลงแค็ตตาล็อก</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs sm:p-5 lg:col-span-5 dark:border-[#2C2A26] dark:bg-[#191816]">
-                <h3 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
-                  ผลการแยกข้อมูล
-                </h3>
-                {!aiPreview ? (
-                  <div className="mt-4 rounded-xl border border-dashed border-[#DFD8CC] bg-[#FAF8F4] px-4 py-10 text-center dark:border-[#34312D] dark:bg-[#22201D]">
-                    <Wand2 className="mx-auto h-7 w-7 text-stone-400" />
-                    <p className="mt-2 text-xs font-semibold text-stone-600 dark:text-stone-400">
-                      กด &ldquo;ทดสอบอ่านแคปชัน&rdquo; เพื่อดูผลลัพธ์
-                    </p>
-                  </div>
-                ) : (
-                  <div className="mt-3 space-y-2.5">
-                    <div
-                      className={`flex items-start gap-2 rounded-xl border p-3 text-xs ${
-                        aiPreview.isProduct
-                          ? "border-emerald-200 bg-emerald-50 text-emerald-950 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-200"
-                          : "border-rose-200 bg-rose-50 text-rose-950 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-200"
-                      }`}
-                    >
-                      {aiPreview.isProduct ? (
-                        <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                      ) : (
-                        <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
-                      )}
-                      <div>
-                        <p className="font-bold">
-                          {aiPreview.isProduct ? "เป็นโพสต์ขายสินค้า" : "ซ่อนอัตโนมัติ (ไม่ใช่สินค้า)"}
-                        </p>
-                        <p className="mt-0.5 opacity-90">{aiPreview.reason}</p>
-                      </div>
-                    </div>
-
-                    {aiPreview.isProduct && (
-                      <div className="grid grid-cols-2 gap-2 text-xs">
-                        <div className="col-span-2 rounded-xl bg-[#FAF8F4] p-2.5 dark:bg-[#22201D]">
-                          <span className="text-[10.5px] text-stone-500 dark:text-stone-400">ชื่อสินค้า</span>
-                          <p className="mt-0.5 font-bold text-[#181715] dark:text-[#F5F2EB]">
-                            {aiPreview.title}
-                          </p>
-                        </div>
-                        <div className="rounded-xl bg-[#FAF8F4] p-2.5 dark:bg-[#22201D]">
-                          <span className="text-[10.5px] text-stone-500 dark:text-stone-400">หมวด</span>
-                          <p className="mt-0.5 font-bold text-[#181715] dark:text-[#F5F2EB]">
-                            {aiPreview.category}
-                          </p>
-                        </div>
-                        <div className="rounded-xl bg-[#FAF8F4] p-2.5 dark:bg-[#22201D]">
-                          <span className="text-[10.5px] text-stone-500 dark:text-stone-400">สี</span>
-                          <p className="mt-0.5 flex items-center gap-1.5 font-bold text-[#181715] dark:text-[#F5F2EB]">
-                            <span
-                              className="h-2.5 w-2.5 rounded-full border border-stone-300"
-                              style={{ backgroundColor: aiPreview.colorHex }}
-                            />
-                            สี{aiPreview.color}
-                          </p>
-                        </div>
-                        <div className="rounded-xl bg-[#FAF8F4] p-2.5 dark:bg-[#22201D]">
-                          <span className="text-[10.5px] text-stone-500 dark:text-stone-400">ขนาด</span>
-                          <p className="mt-0.5 font-bold text-[#181715] dark:text-[#F5F2EB]">
-                            {aiPreview.size}
-                          </p>
-                        </div>
-                        <div className="rounded-xl bg-[#FAF8F4] p-2.5 dark:bg-[#22201D]">
-                          <span className="text-[10.5px] text-stone-500 dark:text-stone-400">ราคา & สถานะ</span>
-                          <p className="mt-0.5 font-bold text-[#181715] dark:text-[#F5F2EB]">
-                            {aiPreview.price ? `฿${aiPreview.price.toLocaleString()}` : "-"} ·{" "}
-                            {STATUS_LABELS[aiPreview.status].label}
-                          </p>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </section>
-          )}
-
-          {/* ==================== TAB: IG API CONNECTORS ==================== */}
-          {activeTab === "ig-api-guide" && (
-            <section className="space-y-4">
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 text-xs dark:border-emerald-800/70 dark:bg-emerald-950/40">
-                <p className="font-extrabold text-emerald-900 dark:text-emerald-200">
-                  สถานะปัจจุบัน: {runtime.igMode}
-                </p>
-                <p className="mt-1 text-emerald-800 dark:text-emerald-300">
-                  เว็บเชื่อมต่อกับ Meta Instagram Graph API โดยตรงแล้ว (ดึงโพสต์ + คอมเมนต์ + ซิงก์ SOLD อัตโนมัติ) ส่วนด้านล่างเป็นช่องทางสำรอง (Behold.so / Apify)
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                {/* Behold.so */}
-                <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs dark:border-[#2C2A26] dark:bg-[#191816]">
-                  <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-sm font-extrabold text-[#181715] dark:text-[#F5F2EB]">
-                      Behold.so (JSON Feed)
-                    </h2>
-                    <a
-                      href="https://behold.so"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="rounded-full border border-[#DFD8CC] px-2.5 py-1 text-[11px] font-bold text-[#181715] dark:border-[#34312D] dark:text-stone-200"
-                    >
-                      เปิดเว็บ →
-                    </a>
-                  </div>
-                  <div className="mt-3 space-y-2">
-                    <input
-                      type="url"
-                      value={beholdUrl}
-                      onChange={(e) => setBeholdUrl(e.target.value)}
-                      placeholder="https://feeds.behold.so/xxxxxxxxxxxx"
-                      className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2 text-xs text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
-                    />
-                    <button
-                      type="button"
-                      disabled={isSyncing || !beholdUrl.trim()}
-                      onClick={() =>
-                        handleSync(false, {
-                          beholdFeedUrl: beholdUrl.trim(),
-                          replaceCatalog: replaceOnImport,
-                        })
-                      }
-                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-45"
-                    >
-                      <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`} />
-                      <span>ดึงจาก Behold.so</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Apify */}
-                <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs dark:border-[#2C2A26] dark:bg-[#191816]">
-                  <div className="flex items-center justify-between gap-2">
-                    <h2 className="text-sm font-extrabold text-[#181715] dark:text-[#F5F2EB]">
-                      Apify (ดึงหลาย LOT)
-                    </h2>
-                    <a
-                      href="https://console.apify.com/settings/integrations"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="rounded-full border border-[#DFD8CC] px-2.5 py-1 text-[11px] font-bold text-[#181715] dark:border-[#34312D] dark:text-stone-200"
-                    >
-                      Token →
-                    </a>
-                  </div>
-                  <div className="mt-3 space-y-2">
-                    <div className="flex gap-2">
-                      <input
-                        type="password"
-                        value={apifyToken}
-                        onChange={(e) => setApifyToken(e.target.value)}
-                        placeholder="apify_api_xxxx"
-                        className="min-w-0 flex-1 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2 text-xs text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
-                      />
-                      <select
-                        aria-label="จำนวนโพสต์"
-                        value={apifyLimit}
-                        onChange={(e) => setApifyLimit(Number(e.target.value))}
-                        className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2 py-2 text-xs font-bold text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
-                      >
-                        <option value={30}>30 โพสต์</option>
-                        <option value={60}>60 โพสต์</option>
-                        <option value={100}>100 โพสต์</option>
-                      </select>
-                    </div>
-                    <label className="flex cursor-pointer items-center gap-1.5 text-[11px] text-stone-600 dark:text-stone-400">
-                      <input
-                        type="checkbox"
-                        checked={replaceOnImport}
-                        onChange={(e) => setReplaceOnImport(e.target.checked)}
-                        className="accent-[#181715]"
-                      />
-                      <span>ล้างรายการเก่าแล้วแทนที่ทั้งหมด</span>
-                    </label>
-                    <button
-                      type="button"
-                      disabled={isSyncing || !apifyToken.trim()}
-                      onClick={() =>
-                        handleSync(false, {
-                          apifyToken: apifyToken.trim(),
-                          apifyResultsLimit: apifyLimit,
-                          replaceCatalog: replaceOnImport,
-                        })
-                      }
-                      className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-700 px-4 py-2 text-xs font-bold text-white disabled:opacity-45"
-                    >
-                      <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`} />
-                      <span>ดึง {apifyLimit} โพสต์จาก Apify</span>
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </section>
-          )}
-
           {/* ==================== TAB: SECURITY & IG WEBHOOK ==================== */}
           {activeTab === "security" && (
             <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
@@ -2117,13 +1703,6 @@ export function AdminClient({
                 )}
               </div>
             </section>
-          )}
-
-          {/* ==================== TAB: QR TEST LAB (Lazy-Mounted, Kept Alive!) ==================== */}
-          {qrPanelMounted && (
-            <div className={activeTab === "qr-test" ? "block" : "hidden"}>
-              <AdminQrTestPanel />
-            </div>
           )}
         </main>
       </div>
