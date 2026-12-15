@@ -403,7 +403,11 @@ export function extractRealMeasurements(
           fitOrCapacity: isTwoSided
             ? `ใส่ได้สองด้าน · ${modelNote}`
             : `หมวกวินเทจคัดสรร · ${modelNote}`,
-          numeric: { standardSizes: ["Freesize"] },
+          numeric: {
+            headMinCm: minCm,
+            headMaxCm: maxCm ?? minCm,
+            standardSizes: ["Freesize"],
+          },
         };
       }
     }

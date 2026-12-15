@@ -122,6 +122,8 @@ export function toLeanStorefrontProduct(p: ProductRecord): ProductRecord {
     ...(p.bagWidth !== undefined ? { bagWidth: p.bagWidth } : {}),
     ...(p.bagHeight !== undefined ? { bagHeight: p.bagHeight } : {}),
     ...(p.bagStrap !== undefined ? { bagStrap: p.bagStrap } : {}),
+    ...(p.headMinCm !== undefined ? { headMinCm: p.headMinCm } : {}),
+    ...(p.headMaxCm !== undefined ? { headMaxCm: p.headMaxCm } : {}),
     ...(p.sleeveLength ? { sleeveLength: p.sleeveLength } : {}),
     ...(p.pantsLength ? { pantsLength: p.pantsLength } : {}),
     ...(p.bagCarryType ? { bagCarryType: p.bagCarryType } : {}),

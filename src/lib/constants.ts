@@ -185,6 +185,21 @@ export const BAG_CARRY_OPTIONS = [
   { id: "คาดอก / เอว", label: "คาดอก / คาดเอว" },
 ] as const;
 
+export const HAT_TYPE_OPTIONS = [
+  { id: "หมวกบักเก็ต", label: "หมวกบักเก็ต", short: "บักเก็ต" },
+  { id: "หมวกแก๊ป / แฟลตแคป", label: "หมวกแก๊ป / แฟลตแคป", short: "แก๊ป / แฟลตแคป" },
+  { id: "หมวกเบเร่ต์ / ฟักทอง", label: "หมวกเบเร่ต์ / ฟักทอง", short: "เบเร่ต์ / ฟักทอง" },
+  { id: "หมวกไหมพรม", label: "หมวกไหมพรม", short: "ไหมพรม" },
+  { id: "หมวกวินเทจ / อื่นๆ", label: "หมวกวินเทจ / อื่นๆ", short: "วินเทจ / อื่นๆ" },
+] as const;
+
+export const HAT_HEAD_SIZE_OPTIONS = [
+  { id: "52-55", label: "รอบหัว ≤ 55 cm (เล็ก)", min: 46, max: 55 },
+  { id: "56-57", label: "รอบหัว 56–57 cm (กลาง)", min: 56, max: 57 },
+  { id: "58-59", label: "รอบหัว 58–59 cm (ใหญ่)", min: 58, max: 59 },
+  { id: "60+", label: "รอบหัว 60+ cm (ใหญ่พิเศษ)", min: 60, max: 68 },
+] as const;
+
 export const ALL_STYLES = [
   "วินเทจ",
   "มินิมอล",

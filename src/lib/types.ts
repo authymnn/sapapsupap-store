@@ -44,6 +44,8 @@ export interface StructuredMeasurements {
   bagWidth?: number; // inches, e.g. 17
   bagHeight?: number; // inches, e.g. 17
   bagStrap?: number; // inches, e.g. 37
+  headMinCm?: number; // cm, e.g. 54
+  headMaxCm?: number; // cm, e.g. 56
   sleeveLength?: SleeveLength;
   pantsLength?: PantsLength;
   bagCarryType?: BagCarryType;

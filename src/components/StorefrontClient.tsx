@@ -24,7 +24,9 @@ import {
   BAG_SIZE_OPTIONS,
   CLOTHING_SIZE_OPTIONS,
   HAT_CATEGORIES,
+  HAT_HEAD_SIZE_OPTIONS,
   HAT_SIZE_OPTIONS,
+  HAT_TYPE_OPTIONS,
   MAIN_COLOR_FILTER_OPTIONS,
   MAIN_COLOR_NAMES,
   PANTS_CATEGORIES,
@@ -120,6 +122,7 @@ export function StorefrontClient({
   const [pantsLengthFilter, setPantsLengthFilter] = useState<string>("all");
   const [waistFilter, setWaistFilter] = useState<string>("all");
   const [bagCarryFilter, setBagCarryFilter] = useState<string>("all");
+  const [headSizeFilter, setHeadSizeFilter] = useState<string>("all");
   const [styleFilter, setStyleFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<"all" | StockStatus>(
     initialConfig.hideSoldByDefault ? "available" : "all"
@@ -378,6 +381,24 @@ export function StorefrontClient({
         if (groupFilter === "bag" && bagCarryFilter !== "all") {
           if (p.bagCarryType !== bagCarryFilter) return false;
         }
+        if (groupFilter === "hat" && headSizeFilter !== "all") {
+          const hOpt = HAT_HEAD_SIZE_OPTIONS.find((h) => h.id === headSizeFilter);
+          if (hOpt) {
+            let hMin = p.headMinCm;
+            let hMax = p.headMaxCm;
+            if (hMin === undefined && hMax === undefined) {
+              const cmMatch = `${p.size} ${p.measurements}`.match(/(\d{2})(?:\s*[-–~]\s*(\d{2}))?\s*cm/i);
+              if (cmMatch) {
+                hMin = Number(cmMatch[1]);
+                hMax = cmMatch[2] ? Number(cmMatch[2]) : hMin;
+              }
+            }
+            if (hMin === undefined && hMax === undefined) return false;
+            const lo = hMin ?? hMax ?? 0;
+            const hi = hMax ?? hMin ?? 0;
+            if (lo > hOpt.max || hi < hOpt.min) return false;
+          }
+        }
         if (styleFilter !== "all" && !p.styles.includes(styleFilter)) return false;
         if (statusFilter !== "all" && p.status !== statusFilter) return false;
         if (q) {
@@ -402,6 +423,7 @@ export function StorefrontClient({
     pantsLengthFilter,
     waistFilter,
     bagCarryFilter,
+    headSizeFilter,
     styleFilter,
     statusFilter,
     searchQuery,
@@ -421,6 +443,7 @@ export function StorefrontClient({
         pantsLengthFilter !== "all" ||
         waistFilter !== "all" ||
         bagCarryFilter !== "all" ||
+        headSizeFilter !== "all" ||
         styleFilter !== "all" ||
         statusFilter !== (initialConfig.hideSoldByDefault ? "available" : "all") ||
         searchQuery.trim() !== "" ||
@@ -438,6 +461,7 @@ export function StorefrontClient({
     pantsLengthFilter,
     waistFilter,
     bagCarryFilter,
+    headSizeFilter,
     styleFilter,
     statusFilter,
     searchQuery,
@@ -479,6 +503,7 @@ export function StorefrontClient({
     pantsLengthFilter !== "all",
     waistFilter !== "all",
     bagCarryFilter !== "all",
+    headSizeFilter !== "all",
     searchQuery.trim() !== "",
     sortBy !== "newest",
   ].filter(Boolean).length;
@@ -493,6 +518,7 @@ export function StorefrontClient({
     pantsLengthFilter !== "all" ||
     waistFilter !== "all" ||
     bagCarryFilter !== "all" ||
+    headSizeFilter !== "all" ||
     styleFilter !== "all" ||
     statusFilter !== "all" ||
     searchQuery.trim() !== "";
@@ -507,6 +533,7 @@ export function StorefrontClient({
     setPantsLengthFilter("all");
     setWaistFilter("all");
     setBagCarryFilter("all");
+    setHeadSizeFilter("all");
     setStyleFilter("all");
     setStatusFilter("all");
     setSortBy("newest");
@@ -521,6 +548,7 @@ export function StorefrontClient({
     setPantsLengthFilter("all");
     setWaistFilter("all");
     setBagCarryFilter("all");
+    setHeadSizeFilter("all");
   };
 
   const handleDirectIgOrder = async (e: React.MouseEvent, product: ProductRecord) => {
@@ -829,8 +857,61 @@ export function StorefrontClient({
             </select>
           )}
 
-          {/* Category quick picker when a specific group is chosen */}
-          {groupFilter !== "all" && (
+          {/* Hat-specific: ทรงหมวก + รอบหัว (cm) */}
+          {groupFilter === "hat" && (
+            <>
+              <select
+                aria-label="เลือกทรงหมวก"
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
+                  categoryFilter !== "all"
+                    ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
+                    : "border-[#DCD5C9] bg-white text-stone-700 dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
+                }`}
+              >
+                <option value="all" className="bg-white text-[#181715] dark:bg-[#1C1B19] dark:text-white">
+                  ทรงหมวก: ทุกทรง
+                </option>
+                {HAT_TYPE_OPTIONS.map((opt) => (
+                  <option
+                    key={opt.id}
+                    value={opt.id}
+                    className="bg-white text-[#181715] dark:bg-[#1C1B19] dark:text-white"
+                  >
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="เลือกขนาดรอบหัว"
+                value={headSizeFilter}
+                onChange={(e) => setHeadSizeFilter(e.target.value)}
+                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
+                  headSizeFilter !== "all"
+                    ? "border-[#233754] bg-[#233754] text-white"
+                    : "border-[#DCD5C9] bg-white text-stone-700 dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
+                }`}
+              >
+                <option value="all" className="bg-white text-[#181715] dark:bg-[#1C1B19] dark:text-white">
+                  รอบหัว: ทุกขนาด
+                </option>
+                {HAT_HEAD_SIZE_OPTIONS.map((opt) => (
+                  <option
+                    key={opt.id}
+                    value={opt.id}
+                    className="bg-white text-[#181715] dark:bg-[#1C1B19] dark:text-white"
+                  >
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+
+          {/* Category quick picker when a specific group (other than hat) is chosen */}
+          {groupFilter !== "all" && groupFilter !== "hat" && (
             <select
               aria-label="เลือกประเภทย่อย"
               value={categoryFilter}
@@ -1226,6 +1307,55 @@ export function StorefrontClient({
                         {opt.label}
                       </button>
                     ))}
+                  </div>
+                </div>
+              )}
+
+              {groupFilter === "hat" && (
+                <div className="mt-3.5 space-y-2.5 rounded-2xl border border-[#EAE4D9] bg-[#FAF8F4] p-2.5 dark:border-[#2E2B27] dark:bg-[#22201D]">
+                  <p className="text-[11px] font-extrabold text-[#233754] dark:text-[#D5C5B2]">
+                    ตัวกรองเฉพาะหมวก
+                  </p>
+                  <div>
+                    <label className="mb-1 block text-[10.5px] font-bold text-stone-500 dark:text-stone-400">
+                      ทรงหมวก
+                    </label>
+                    <div className="flex flex-wrap gap-1">
+                      {[
+                        { id: "all", short: "ทุกทรง" },
+                        ...HAT_TYPE_OPTIONS.map((h) => ({ id: h.id, short: h.short })),
+                      ].map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setCategoryFilter(opt.id)}
+                          className={`rounded-lg px-2 py-1 text-[11px] font-bold transition ${
+                            categoryFilter === opt.id
+                              ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                              : "bg-white text-stone-700 ring-1 ring-[#E2DCD1] dark:bg-[#191816] dark:text-stone-300 dark:ring-[#322F2B]"
+                          }`}
+                        >
+                          {opt.short}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-[10.5px] font-bold text-stone-500 dark:text-stone-400">
+                      ขนาดรอบหัว (cm)
+                    </label>
+                    <select
+                      value={headSizeFilter}
+                      onChange={(e) => setHeadSizeFilter(e.target.value)}
+                      className="w-full rounded-xl border border-[#E2DCD1] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#181715] dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-100"
+                    >
+                      <option value="all">ทุกรอบหัว</option>
+                      {HAT_HEAD_SIZE_OPTIONS.map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
               )}
