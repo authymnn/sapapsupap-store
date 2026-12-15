@@ -329,8 +329,9 @@ export function extractIgDmOrderSpent(
       continue;
     }
 
+    // Pattern C: Explicit order total (including shop's signature "ยอดเป็น 380฿✅", "เป็น320฿", "280+300+ส่ง40=620", "รวมส่ง 320")
     const totM = txt.match(
-      /(?:ยอดรวม|ยอดโอน|ยอดชำระ|ยอดสุทธิ|ยอดทั้งหมด|ยอด|รวมส่ง|ทั้งหมด|สุทธิ)\s*[:：]?\s*(\d{2,5}(?:,\d{3})?)\s*(?:฿|บาท)?/i
+      /(?:ยอดเป็น|ยอดรวม|ยอดโอน|ยอดชำระ|ยอดสุทธิ|ยอดทั้งหมด|ยอด|รวมส่ง|ทั้งหมด|สุทธิ|ลดเหลือ|เหลือ)\s*[:：]?\s*(\d{2,5}(?:,\d{3})?)\s*(?:฿|บาท)?/i
     );
     if (totM) {
       const n = cleanNum(totM[1]);
@@ -338,9 +339,35 @@ export function extractIgDmOrderSpent(
       continue;
     }
 
-    const plainM = txt.match(/^(?:ราคา\s*)?(\d{2,5}(?:,\d{3})?)\s*(?:฿|บาท)(?:\s|$|ครับ|ค่ะ|คะ|✅|รวมส่ง)/i);
+    // Pattern C2: Formula total ("280+300+ส่ง40=620", "340-50=290")
+    const eqM = txt.match(/=\s*(\d{2,5}(?:,\d{3})?)\s*(?:฿|บาท)?(?:\s|$|ครับ|ค่ะ|คะ|✅)/i);
+    if (eqM) {
+      const n = cleanNum(eqM[1]);
+      if (n > 0) cluster.quotes.push({ kind: "total", amount: n, timeMs: ts });
+      continue;
+    }
+
+    // Pattern C3: "เป็น320฿", "ให้ 330฿ ครับ", "ตัวนี้ให้ 300฿"
+    const asM = txt.match(/(?:เป็น|ให้)\s*(\d{2,5}(?:,\d{3})?)\s*(?:฿|บาท)/i);
+    if (asM) {
+      const n = cleanNum(asM[1]);
+      if (n > 0) cluster.quotes.push({ kind: "total", amount: n, timeMs: ts });
+      continue;
+    }
+
+    // Pattern D: Explicit currency short quote from shop (e.g. "220฿ ครับ✅", "290฿ รสครับ", "600฿ รวมส่งให้ครับ", "530฿ ครับ", "300 พอ")
+    const plainM = txt.match(
+      /^(?:ราคา\s*)?(\d{2,5}(?:,\d{3})?)\s*(?:฿|บาท)(?:\s|$|ครับ|ค่ะ|คะ|✅|รวมส่ง|รส)/i
+    );
     if (plainM) {
       const n = cleanNum(plainM[1]);
+      if (n > 0) cluster.quotes.push({ kind: "plain", amount: n, timeMs: ts });
+      continue;
+    }
+
+    const shortOkM = txt.match(/^(\d{2,4})\s*(?:พอ|รส|รวมส่ง|บาท|฿)(?:\s|$|ครับ|ค่ะ|คะ|✅)/i);
+    if (shortOkM) {
+      const n = cleanNum(shortOkM[1]);
       if (n > 0) cluster.quotes.push({ kind: "plain", amount: n, timeMs: ts });
     }
   }
