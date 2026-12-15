@@ -38,7 +38,7 @@ export async function GET(req: Request) {
   try {
     const [orders, customers, totalCustomers] = await Promise.all([
       listWebOrders(100),
-      listCustomers(2000),
+      listCustomers(4000),
       countTotalCustomers(),
     ]);
     return NextResponse.json({

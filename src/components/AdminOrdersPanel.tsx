@@ -126,6 +126,7 @@ export function AdminOrdersPanel({
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [batchModalOpen, setBatchModalOpen] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerProfile | null>(null);
+  const [customerSort, setCustomerSort] = useState<"orders" | "spent" | "recent">("orders");
   const [customerVisibleCount, setCustomerVisibleCount] = useState(40);
 
   const reportSummary = useCallback(
@@ -411,12 +412,27 @@ export function AdminOrdersPanel({
 
   const filteredCustomers = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return customers;
-    return customers.filter((c) => {
-      const hay = `${c.phone} ${c.name} ${c.address} ${c.postalCode || ""} ${c.igHandle || ""} ${(c.igItemCodes || []).join(" ")}`.toLowerCase();
-      return hay.includes(q);
-    });
-  }, [customers, query]);
+    const base = !q
+      ? [...customers]
+      : customers.filter((c) => {
+          const hay = `${c.phone} ${c.name} ${c.address} ${c.postalCode || ""} ${c.igHandle || ""} ${(c.igItemCodes || []).join(" ")}`.toLowerCase();
+          return hay.includes(q);
+        });
+
+    const getSpent = (c: CustomerProfile) => (c.webTotalSpent ?? 0) + (c.igTotalSpent ?? 0);
+    if (customerSort === "spent") {
+      base.sort((a, b) => getSpent(b) - getSpent(a) || b.orderCount - a.orderCount);
+    } else if (customerSort === "recent") {
+      base.sort(
+        (a, b) =>
+          new Date(b.lastOrderAt || b.updatedAt || 0).getTime() -
+          new Date(a.lastOrderAt || a.updatedAt || 0).getTime()
+      );
+    } else {
+      base.sort((a, b) => b.orderCount - a.orderCount || getSpent(b) - getSpent(a));
+    }
+    return base;
+  }, [customers, query, customerSort]);
 
   const handleCustomerUpdated = (updated: CustomerProfile) => {
     setCustomers((prev) => prev.map((c) => (c.phone === updated.phone ? updated : c)));
@@ -1004,10 +1020,40 @@ export function AdminOrdersPanel({
         </div>
       ) : (
         <div className="space-y-3">
+          {/* Customer Sort Chips */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { id: "orders", label: "ซื้อบ่อยสุด" },
+                  { id: "spent", label: "ยอดซื้อสูงสุด (฿)" },
+                  { id: "recent", label: "สั่งล่าสุด" },
+                ] as const
+              ).map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => setCustomerSort(s.id)}
+                  className={`rounded-full px-3 py-1 transition ${
+                    customerSort === s.id
+                      ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                      : "bg-white text-stone-600 ring-1 ring-[#E6E0D5] dark:bg-[#191816] dark:text-stone-300 dark:ring-[#2C2A26]"
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+            <span className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
+              แสดง {Math.min(customerVisibleCount, filteredCustomers.length)} / {filteredCustomers.length.toLocaleString()} ราย
+            </span>
+          </div>
+
           <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
             {filteredCustomers.slice(0, customerVisibleCount).map((c) => {
               const addrFull = `${c.address}${c.postalCode ? ` ${c.postalCode}.` : ""}`;
               const copyAddr = `${c.name}\n${addrFull}  ${c.phone}`;
+              const totalSpent = (c.webTotalSpent ?? 0) + (c.igTotalSpent ?? 0);
               return (
                 <div
                   key={c.phone}
@@ -1043,9 +1089,16 @@ export function AdminOrdersPanel({
                         {c.igHandle ? ` · @${c.igHandle}` : ""}
                       </p>
                     </div>
-                    <span className="shrink-0 rounded-full bg-[#FAF8F4] px-2.5 py-0.5 text-[10.5px] font-extrabold text-[#181715] ring-1 ring-[#E6E0D5] dark:bg-[#24221F] dark:text-stone-200 dark:ring-[#34312D]">
-                      {c.orderCount} ครั้ง · {c.itemCount ?? c.orderCount} ตัว
-                    </span>
+                    <div className="flex shrink-0 flex-col items-end gap-1">
+                      <span className="rounded-full bg-[#FAF8F4] px-2.5 py-0.5 text-[10.5px] font-extrabold text-[#181715] ring-1 ring-[#E6E0D5] dark:bg-[#24221F] dark:text-stone-200 dark:ring-[#34312D]">
+                        {c.orderCount} ครั้ง · {c.itemCount ?? c.orderCount} ตัว
+                      </span>
+                      {totalSpent > 0 && (
+                        <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-display text-[11px] font-black text-emerald-800 ring-1 ring-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-800/70">
+                          ฿{totalSpent.toLocaleString()}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <p className="mt-1.5 leading-snug text-stone-600 dark:text-stone-300">
                     {addrFull}

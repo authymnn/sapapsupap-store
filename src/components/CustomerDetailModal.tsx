@@ -24,7 +24,9 @@ interface CustomerIgHistory {
     codes: string[];
     confirmedAt: string;
     snippet: string;
+    amount?: number;
   }>;
+  igTotalSpent?: number;
 }
 
 interface CustomerDetailModalProps {
@@ -60,6 +62,7 @@ export function CustomerDetailModal({
   const [igHistory, setIgHistory] = useState<CustomerIgHistory>({
     itemCodes: customer.igItemCodes ?? [],
     sessions: customer.igOrderHistory ?? [],
+    igTotalSpent: customer.igTotalSpent ?? 0,
   });
 
   // Editable form state
@@ -67,6 +70,9 @@ export function CustomerDetailModal({
   const [address, setAddress] = useState(customer.address);
   const [postalCode, setPostalCode] = useState(customer.postalCode || "");
   const [igHandle, setIgHandle] = useState(customer.igHandle || "");
+  const [igTotalSpentInput, setIgTotalSpentInput] = useState<string>(
+    String(customer.igTotalSpent ?? 0)
+  );
   const [saving, setSaving] = useState(false);
   const [sendingTg, setSendingTg] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -85,7 +91,12 @@ export function CustomerDetailModal({
         if (!active) return;
         if (res.ok && data?.ok) {
           setWebOrders(Array.isArray(data.webOrders) ? data.webOrders : []);
-          if (data.igHistory) setIgHistory(data.igHistory);
+          if (data.igHistory) {
+            setIgHistory(data.igHistory);
+            if (typeof data.igHistory.igTotalSpent === "number") {
+              setIgTotalSpentInput(String(data.igHistory.igTotalSpent));
+            }
+          }
         }
       } catch {
         // non-fatal
@@ -115,10 +126,16 @@ export function CustomerDetailModal({
       if (res.ok && data?.ok) {
         if (data.igHistory) {
           setIgHistory(data.igHistory);
+          const nextSpent =
+            typeof data.igHistory.igTotalSpent === "number"
+              ? data.igHistory.igTotalSpent
+              : customer.igTotalSpent ?? 0;
+          setIgTotalSpentInput(String(nextSpent));
           onUpdated({
             ...customer,
             igItemCodes: data.igHistory.itemCodes,
             igOrderHistory: data.igHistory.sessions,
+            igTotalSpent: nextSpent,
           });
         }
         setFeedback({ type: "ok", text: "อัปเดตประวัติแชท IG ล่าสุดลง Supabase แล้ว" });
@@ -144,6 +161,7 @@ export function CustomerDetailModal({
           address,
           postalCode,
           igHandle,
+          igTotalSpent: Number(igTotalSpentInput || 0),
         }),
       });
       const data = await res.json().catch(() => null);
@@ -151,7 +169,9 @@ export function CustomerDetailModal({
         setFeedback({ type: "err", text: data?.error || "บันทึกไม่สำเร็จ" });
         return;
       }
-      onUpdated(data.customer as CustomerProfile);
+      const savedCust = data.customer as CustomerProfile;
+      setIgHistory((prev) => ({ ...prev, igTotalSpent: savedCust.igTotalSpent ?? 0 }));
+      onUpdated(savedCust);
       setFeedback({ type: "ok", text: "บันทึกข้อมูลลูกค้าเรียบร้อยแล้ว (รอบหน้ากรอกเบอร์จะขึ้นข้อมูลใหม่ทันที)" });
     } catch {
       setFeedback({ type: "err", text: "เชื่อมต่อไม่สำเร็จ" });
@@ -196,6 +216,19 @@ export function CustomerDetailModal({
     }
   };
 
+  const paidWebOrders = webOrders.filter(
+    (o) =>
+      o.status === "confirmed" ||
+      o.status === "paid_verified" ||
+      o.status === "paid_pending_review"
+  );
+  const webSpentTotal =
+    webOrders.length > 0
+      ? paidWebOrders.reduce((sum, o) => sum + (o.grandTotal || 0), 0)
+      : customer.webTotalSpent ?? 0;
+  const igSpentTotal = igHistory.igTotalSpent ?? customer.igTotalSpent ?? 0;
+  const grandTotalSpent = webSpentTotal + igSpentTotal;
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 p-0 backdrop-blur-xs sm:items-center sm:p-4"
@@ -215,6 +248,11 @@ export function CustomerDetailModal({
               <span className="rounded-full bg-[#FAF8F4] px-2 py-0.5 text-[10.5px] font-extrabold text-[#181715] ring-1 ring-[#E6E0D5] dark:bg-[#24221F] dark:text-stone-200 dark:ring-[#34312D]">
                 {customer.orderCount} ครั้ง · {customer.itemCount ?? customer.orderCount} ตัว
               </span>
+              {grandTotalSpent > 0 && (
+                <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-display text-[10.5px] font-black text-emerald-800 ring-1 ring-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-800/70">
+                  รวม ฿{grandTotalSpent.toLocaleString()}
+                </span>
+              )}
             </div>
             <p className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-xs font-bold text-emerald-700 dark:text-emerald-400">
               <Phone className="h-3 w-3" />
@@ -286,6 +324,33 @@ export function CustomerDetailModal({
 
           {tab === "history" ? (
             <div className="space-y-3">
+              {/* Total Spent Summary Card */}
+              <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/70 p-3 text-xs dark:border-emerald-800/60 dark:bg-emerald-950/30">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <p className="text-[10.5px] font-bold text-emerald-800 dark:text-emerald-300">
+                      ยอดซื้อและจ่ายเงินสะสมทั้งหมด
+                    </p>
+                    <p className="mt-0.5 font-display text-xl font-black text-emerald-900 dark:text-emerald-200">
+                      ฿{grandTotalSpent.toLocaleString()}
+                    </p>
+                  </div>
+                  <div className="flex flex-col items-end gap-1 text-[10.5px] font-bold">
+                    <span className="rounded-full bg-white/90 px-2.5 py-0.5 text-emerald-800 ring-1 ring-emerald-200 dark:bg-[#191816] dark:text-emerald-300 dark:ring-emerald-800/70">
+                      หน้าเว็บ ฿{webSpentTotal.toLocaleString()} ({paidWebOrders.length})
+                    </span>
+                    <span className="rounded-full bg-white/90 px-2.5 py-0.5 text-pink-700 ring-1 ring-pink-200 dark:bg-[#191816] dark:text-pink-300 dark:ring-pink-800/70">
+                      แชท IG ฿{igSpentTotal.toLocaleString()}
+                    </span>
+                  </div>
+                </div>
+                {igSpentTotal === 0 && (igHistory.itemCodes.length > 0 || customer.source === "ig_dm") && (
+                  <p className="mt-1.5 text-[10.5px] text-emerald-800/80 dark:text-emerald-300/80">
+                    แชทเก่าบางรายลูกค้าโอนตามราคาโพสต์โดยไม่ได้พิมพ์ยอดเงินในแชท · กด &quot;อัปเดตจาก IG&quot; หรือ &quot;แก้ไขชื่อ / ที่อยู่&quot; เพื่อระบุยอดสะสมได้
+                  </p>
+                )}
+              </div>
+
               {/* Current Address Quick Box */}
               <div className="rounded-2xl border border-[#E6E0D5] bg-[#FAF8F4] p-3 text-xs dark:border-[#2C2A26] dark:bg-[#22201D]">
                 <p className="text-[10.5px] font-bold text-stone-500 dark:text-stone-400">
@@ -437,10 +502,17 @@ export function CustomerDetailModal({
                                 className="rounded-xl bg-[#FAF8F4] px-3 py-2 text-[11px] dark:bg-[#22201D]"
                               >
                                 <div className="flex items-center justify-between gap-2">
-                                  <strong className="text-[#233754] dark:text-[#D5C5B2]">
-                                    {s.codes.join(", ")}
-                                  </strong>
-                                  <span className="text-stone-400">
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <strong className="text-[#233754] dark:text-[#D5C5B2]">
+                                      {s.codes.join(", ")}
+                                    </strong>
+                                    {typeof s.amount === "number" && s.amount > 0 && (
+                                      <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 font-display text-[10px] font-black text-emerald-800 ring-1 ring-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-800/70">
+                                        ฿{s.amount.toLocaleString()}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className="shrink-0 text-stone-400">
                                     {formatDateTime(s.confirmedAt)}
                                   </span>
                                 </div>
@@ -524,6 +596,24 @@ export function CustomerDetailModal({
                     className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2 text-xs text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
                   />
                 </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block font-bold text-stone-700 dark:text-stone-300">
+                  ยอดซื้อสะสมจากแชท IG (บาท)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={igTotalSpentInput}
+                  onChange={(e) => setIgTotalSpentInput(e.target.value.replace(/[^\d]/g, ""))}
+                  placeholder="0"
+                  className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2 font-mono text-xs text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                />
+                <p className="mt-1 text-[10.5px] text-stone-500 dark:text-stone-400">
+                  ยอดจากหน้าเว็บ (฿{webSpentTotal.toLocaleString()}) จะถูกรวมให้อัตโนมัติแยกต่างหาก
+                </p>
               </div>
 
               <div className="flex justify-end gap-2 pt-2">

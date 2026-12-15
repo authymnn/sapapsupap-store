@@ -16,6 +16,7 @@ export interface ParsedDmCustomer {
   itemCount: number;
   igItemCodes: string[];
   igOrderHistory: CustomerIgOrderSession[];
+  igTotalSpent: number;
   lastOrderAt: string;
 }
 
@@ -235,6 +236,176 @@ function extractShippingFromMessages(msgs: GraphDmMessage[]): {
 }
 
 /**
+ * Extracts confirmed baht amounts quoted by @sapapsupap.store inside IG DM messages,
+ * strictly tied to confirmed order sessions (excluding refunds, measurements, boilerplate, and unbought quotes).
+ */
+export function extractIgDmOrderSpent(
+  msgs: GraphDmMessage[],
+  ownerHandle: string,
+  igUserId: string
+): {
+  totalSpent: number;
+  sessionAmounts: Array<{ timeMs: number; amount: number }>;
+} {
+  if (!msgs.length) return { totalSpent: 0, sessionAmounts: [] };
+
+  const chrono = [...msgs].sort(
+    (a, b) => new Date(a.created_time || 0).getTime() - new Date(b.created_time || 0).getTime()
+  );
+
+  const isOwner = (m: GraphDmMessage) =>
+    m.from?.username?.replace(/^@/, "").toLowerCase() === ownerHandle || m.from?.id === igUserId;
+
+  const confirmedTimes: number[] = [];
+  for (const m of chrono) {
+    if (!isOwner(m) || !m.message || !m.created_time) continue;
+    const txt = m.message;
+    const isConfirm =
+      /รับยอดเรียบร้อย|รับยอดครับ|ขอบคุณที่อุดหนุน|จัดส่งให้แล้ว|ฝากถุง\s*✅|ฝาก\s*✅/.test(txt) ||
+      Boolean(parseThaiShippingFromDmText(txt));
+    if (isConfirm) {
+      const ts = new Date(m.created_time).getTime();
+      if (Number.isFinite(ts)) confirmedTimes.push(ts);
+    }
+  }
+
+  if (confirmedTimes.length === 0) {
+    return { totalSpent: 0, sessionAmounts: [] };
+  }
+
+  const clusters: Array<{
+    startMs: number;
+    endMs: number;
+    quotes: Array<{ kind: "total" | "add" | "deposit" | "balance" | "plain"; amount: number; timeMs: number }>;
+  }> = [];
+  for (const ts of confirmedTimes) {
+    const prev = clusters[clusters.length - 1];
+    if (prev && ts - prev.endMs <= 36 * 3600 * 1000) {
+      prev.endMs = ts;
+    } else {
+      clusters.push({ startMs: ts, endMs: ts, quotes: [] });
+    }
+  }
+
+  const EXCLUDE_AMOUNT_RE =
+    /(?:คืนเงิน|โอนคืน|เปลี่ยนเป็นตัวอื่น|ค่าส่งเหมา|สละสิทธิ์|อก\s*\d|เอว\s*\d|ยาว\s*\d|รอบหัว|หมู่\s*\d|ซอย\s*\d)/i;
+
+  for (const m of chrono) {
+    if (!isOwner(m) || !m.message || !m.created_time) continue;
+    const txt = m.message.trim();
+    if (!txt || txt.length > 260) continue;
+    if (SKIP_BOILERPLATE_RE.test(txt) || EXCLUDE_AMOUNT_RE.test(txt)) continue;
+    if (parseThaiShippingFromDmText(txt)) continue;
+
+    const ts = new Date(m.created_time).getTime();
+    if (!Number.isFinite(ts)) continue;
+
+    const cluster = clusters.find(
+      (c) => ts >= c.startMs - 72 * 3600 * 1000 && ts <= c.endMs + 12 * 3600 * 1000
+    );
+    if (!cluster) continue;
+
+    const cleanNum = (s: string) => {
+      const n = Number(s.replace(/,/g, ""));
+      return Number.isFinite(n) && n >= 40 && n <= 25000 ? Math.round(n) : 0;
+    };
+
+    const depM = txt.match(/มัดจำ\s*[:：]?\s*(\d{2,4}(?:,\d{3})?)\s*(?:฿|บาท)?/i);
+    const balM = txt.match(/(?:คงเหลือ|ยอดเหลือ|เหลือ)\s*[:：]?\s*(\d{2,5}(?:,\d{3})?)\s*(?:฿|บาท)?/i);
+    if (depM) {
+      const n = cleanNum(depM[1]);
+      if (n > 0) cluster.quotes.push({ kind: "deposit", amount: n, timeMs: ts });
+    }
+    if (balM) {
+      const n = cleanNum(balM[1]);
+      if (n > 0) cluster.quotes.push({ kind: "balance", amount: n, timeMs: ts });
+    }
+    if (depM || balM) continue;
+
+    const addM = txt.match(/(?:ยอดเพิ่ม|เพิ่มอีก|โอนเพิ่ม)\s*[:：]?\s*(\d{2,5}(?:,\d{3})?)\s*(?:฿|บาท)?/i);
+    if (addM) {
+      const n = cleanNum(addM[1]);
+      if (n > 0) cluster.quotes.push({ kind: "add", amount: n, timeMs: ts });
+      continue;
+    }
+
+    const totM = txt.match(
+      /(?:ยอดรวม|ยอดโอน|ยอดชำระ|ยอดสุทธิ|ยอดทั้งหมด|ยอด|รวมส่ง|ทั้งหมด|สุทธิ)\s*[:：]?\s*(\d{2,5}(?:,\d{3})?)\s*(?:฿|บาท)?/i
+    );
+    if (totM) {
+      const n = cleanNum(totM[1]);
+      if (n > 0) cluster.quotes.push({ kind: "total", amount: n, timeMs: ts });
+      continue;
+    }
+
+    const plainM = txt.match(/^(?:ราคา\s*)?(\d{2,5}(?:,\d{3})?)\s*(?:฿|บาท)(?:\s|$|ครับ|ค่ะ|คะ|✅|รวมส่ง)/i);
+    if (plainM) {
+      const n = cleanNum(plainM[1]);
+      if (n > 0) cluster.quotes.push({ kind: "plain", amount: n, timeMs: ts });
+    }
+  }
+
+  let totalSpent = 0;
+  const sessionAmounts: Array<{ timeMs: number; amount: number }> = [];
+
+  for (const c of clusters) {
+    if (c.quotes.length === 0) continue;
+    const totals = c.quotes.filter((q) => q.kind === "total");
+    const plains = c.quotes.filter((q) => q.kind === "plain");
+    const adds = c.quotes.filter((q) => q.kind === "add");
+    const deps = c.quotes.filter((q) => q.kind === "deposit");
+    const bals = c.quotes.filter((q) => q.kind === "balance");
+
+    let sessionSum = 0;
+    if (deps.length > 0 && bals.length > 0) {
+      sessionSum = deps[deps.length - 1].amount + bals[bals.length - 1].amount;
+    } else if (totals.length > 0) {
+      sessionSum = totals[totals.length - 1].amount;
+    } else if (plains.length > 0) {
+      sessionSum = plains[plains.length - 1].amount;
+    }
+
+    for (const a of adds) {
+      sessionSum += a.amount;
+    }
+
+    if (sessionSum > 0) {
+      totalSpent += sessionSum;
+      sessionAmounts.push({ timeMs: c.endMs, amount: sessionSum });
+    }
+  }
+
+  return { totalSpent, sessionAmounts };
+}
+
+function attachSessionAmounts(
+  sessions: CustomerIgOrderSession[],
+  sessionAmounts: Array<{ timeMs: number; amount: number }>
+): CustomerIgOrderSession[] {
+  if (!sessions.length || !sessionAmounts.length) return sessions;
+  const used = new Set<number>();
+  return sessions.map((s) => {
+    const sTs = new Date(s.confirmedAt || 0).getTime();
+    if (!Number.isFinite(sTs)) return s;
+    let bestIdx = -1;
+    let bestDiff = 48 * 3600 * 1000;
+    for (let i = 0; i < sessionAmounts.length; i++) {
+      if (used.has(i)) continue;
+      const diff = Math.abs(sessionAmounts[i].timeMs - sTs);
+      if (diff <= bestDiff) {
+        bestDiff = diff;
+        bestIdx = i;
+      }
+    }
+    if (bestIdx >= 0) {
+      used.add(bestIdx);
+      return { ...s, amount: sessionAmounts[bestIdx].amount };
+    }
+    return s;
+  });
+}
+
+/**
  * Scans @sapapsupap.store Instagram DM conversations and imports extracted customers into Supabase.
  */
 export async function importCustomersFromIgDms(options?: {
@@ -375,6 +546,9 @@ export async function importCustomersFromIgDms(options?: {
           }
         }
 
+        const spentInfo = extractIgDmOrderSpent(msgs, ownerHandle, igUserId);
+        const enrichedSessions = attachSessionAmounts(sessions, spentInfo.sessionAmounts);
+
         const extracted = extractShippingFromMessages(msgs);
         if (!extracted) continue;
 
@@ -387,8 +561,8 @@ export async function importCustomersFromIgDms(options?: {
           new Set([...(existing?.igItemCodes ?? []), ...Array.from(itemCodes)])
         );
         const mergedSessions =
-          sessions.length >= (existing?.igOrderHistory?.length ?? 0)
-            ? sessions.slice(0, 20)
+          enrichedSessions.length >= (existing?.igOrderHistory?.length ?? 0)
+            ? enrichedSessions.slice(0, 20)
             : existing?.igOrderHistory ?? [];
         if (
           !existing ||
@@ -405,6 +579,7 @@ export async function importCustomersFromIgDms(options?: {
             itemCount: Math.max(existing?.itemCount ?? 0, estItems),
             igItemCodes: mergedCodes,
             igOrderHistory: mergedSessions,
+            igTotalSpent: Math.max(existing?.igTotalSpent ?? 0, spentInfo.totalSpent),
             lastOrderAt: foundAt,
           });
         }
@@ -597,15 +772,16 @@ export interface CustomerIgDmOrderItem {
   codes: string[];
   confirmedAt: string;
   snippet: string;
+  amount?: number;
 }
 
 /**
  * Looks up a specific customer's IG DM thread (via their igScopedId) and extracts past ordered
- * item codes (L239.xx / HAT #xx) & confirmation dates for display inside the Admin Customer Modal.
+ * item codes (L239.xx / HAT #xx), confirmation dates, and total baht spent for display inside the Admin Customer Modal.
  */
 export async function fetchCustomerIgDmHistory(
   igScopedId?: string | null
-): Promise<{ itemCodes: string[]; sessions: CustomerIgDmOrderItem[] }> {
+): Promise<{ itemCodes: string[]; sessions: CustomerIgDmOrderItem[]; igTotalSpent: number }> {
   const token = process.env.IG_ACCESS_TOKEN?.trim();
   const igUserId = process.env.IG_USER_ID?.trim() || "17841464540746251";
   const ownerHandle = (process.env.IG_USERNAME || "sapapsupap.store")
@@ -613,7 +789,7 @@ export async function fetchCustomerIgDmHistory(
     .toLowerCase();
 
   if (!token || !igScopedId?.trim()) {
-    return { itemCodes: [], sessions: [] };
+    return { itemCodes: [], sessions: [], igTotalSpent: 0 };
   }
 
   const baseHost = token.startsWith("EAA")
@@ -631,10 +807,10 @@ export async function fetchCustomerIgDmHistory(
       cache: "no-store",
       signal: AbortSignal.timeout(7000),
     });
-    if (!convRes.ok) return { itemCodes: [], sessions: [] };
+    if (!convRes.ok) return { itemCodes: [], sessions: [], igTotalSpent: 0 };
     const convJson = (await convRes.json()) as { data?: Array<{ id: string }> };
     const convId = convJson.data?.[0]?.id;
-    if (!convId) return { itemCodes: [], sessions: [] };
+    if (!convId) return { itemCodes: [], sessions: [], igTotalSpent: 0 };
 
     const msgRes = await fetch(
       `${baseHost}/${encodeURIComponent(
@@ -644,7 +820,7 @@ export async function fetchCustomerIgDmHistory(
       )}`,
       { cache: "no-store", signal: AbortSignal.timeout(8000) }
     );
-    if (!msgRes.ok) return { itemCodes: [], sessions: [] };
+    if (!msgRes.ok) return { itemCodes: [], sessions: [], igTotalSpent: 0 };
     const msgJson = (await msgRes.json()) as { data?: GraphDmMessage[] };
     const msgs = msgJson.data ?? [];
 
@@ -671,11 +847,15 @@ export async function fetchCustomerIgDmHistory(
       }
     }
 
+    const spentInfo = extractIgDmOrderSpent(msgs, ownerHandle, igUserId);
+    const enrichedSessions = attachSessionAmounts(sessions, spentInfo.sessionAmounts);
+
     return {
       itemCodes: Array.from(allCodes),
-      sessions: sessions.slice(0, 15),
+      sessions: enrichedSessions.slice(0, 15),
+      igTotalSpent: spentInfo.totalSpent,
     };
   } catch {
-    return { itemCodes: [], sessions: [] };
+    return { itemCodes: [], sessions: [], igTotalSpent: 0 };
   }
 }

@@ -9,6 +9,7 @@ export interface CustomerIgOrderSession {
   codes: string[];
   confirmedAt: string;
   snippet: string;
+  amount?: number;
 }
 
 export interface CustomerProfile {
@@ -23,6 +24,8 @@ export interface CustomerProfile {
   itemCount: number;
   igItemCodes?: string[];
   igOrderHistory?: CustomerIgOrderSession[];
+  igTotalSpent?: number;
+  webTotalSpent?: number;
   lastOrderAt: string;
   updatedAt: string;
 }
@@ -133,6 +136,8 @@ interface RawCustomerRow {
   item_count?: number;
   ig_item_codes?: string[] | null;
   ig_order_history?: CustomerIgOrderSession[] | null;
+  ig_total_spent?: number | null;
+  web_total_spent?: number | null;
   last_order_at?: string;
   updated_at?: string;
 }
@@ -355,6 +360,8 @@ function mapCustomerRow(row: RawCustomerRow): CustomerProfile {
     itemCount: row.item_count ?? row.order_count ?? 0,
     igItemCodes: Array.isArray(row.ig_item_codes) ? row.ig_item_codes : [],
     igOrderHistory: Array.isArray(row.ig_order_history) ? row.ig_order_history : [],
+    igTotalSpent: Math.max(0, Number(row.ig_total_spent ?? 0) || 0),
+    webTotalSpent: Math.max(0, Number(row.web_total_spent ?? 0) || 0),
     lastOrderAt: row.last_order_at || row.updated_at || new Date().toISOString(),
     updatedAt: row.updated_at || new Date().toISOString(),
   };
@@ -560,6 +567,8 @@ export async function upsertCustomerProfile(input: {
   incrementItemCount?: number;
   igItemCodes?: string[];
   igOrderHistory?: CustomerIgOrderSession[];
+  igTotalSpent?: number;
+  igTotalSpentExact?: boolean;
 }): Promise<CustomerProfile> {
   const phone = normalizeThaiPhone(input.phone);
   if (!phone) {
@@ -581,6 +590,14 @@ export async function upsertCustomerProfile(input: {
       ? input.igOrderHistory
       : existing?.igOrderHistory ?? [];
 
+  const nextIgTotalSpent =
+    input.igTotalSpentExact && typeof input.igTotalSpent === "number"
+      ? Math.max(0, Math.round(input.igTotalSpent))
+      : Math.max(
+          existing?.igTotalSpent ?? 0,
+          typeof input.igTotalSpent === "number" ? Math.max(0, Math.round(input.igTotalSpent)) : 0
+        );
+
   const profile: CustomerProfile = {
     phone,
     name: input.name.trim().slice(0, 120),
@@ -593,6 +610,8 @@ export async function upsertCustomerProfile(input: {
     itemCount: (existing?.itemCount ?? 0) + (input.incrementItemCount ?? 0),
     igItemCodes: mergedCodes,
     igOrderHistory: nextHistory,
+    igTotalSpent: nextIgTotalSpent,
+    webTotalSpent: existing?.webTotalSpent ?? 0,
     lastOrderAt: input.incrementOrderCount ? nowIso : existing?.lastOrderAt || nowIso,
     updatedAt: nowIso,
   };
@@ -611,6 +630,8 @@ export async function upsertCustomerProfile(input: {
     item_count: profile.itemCount,
     ig_item_codes: profile.igItemCodes ?? [],
     ig_order_history: profile.igOrderHistory ?? [],
+    ig_total_spent: profile.igTotalSpent ?? 0,
+    ...(input.igTotalSpentExact ? { ig_total_spent_exact: true } : {}),
     last_order_at: profile.lastOrderAt,
     updated_at: profile.updatedAt,
   };
@@ -618,13 +639,15 @@ export async function upsertCustomerProfile(input: {
   const supa = getSupabaseConfig();
   if (supa?.mode === "rpc_bridge") {
     const rpc = await supaRpcCall<RawCustomerRow>("upsert_customer", rowPayload);
-    if (rpc.ok) return profile;
+    if (rpc.ok) return rpc.data ? mapCustomerRow(rpc.data) : profile;
   } else if (supa?.mode === "service_role") {
     try {
+      const { ig_total_spent_exact: _ignoreExact, ...directPayload } = rowPayload as Record<string, unknown>;
+      void _ignoreExact;
       const res = await supaDirectFetch("customers?on_conflict=phone", {
         method: "POST",
         headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-        body: JSON.stringify(rowPayload),
+        body: JSON.stringify(directPayload),
       });
       if (res?.ok) return profile;
     } catch (err) {
@@ -640,7 +663,7 @@ export async function upsertCustomerProfile(input: {
 }
 
 export async function listCustomers(limit = 500): Promise<CustomerProfile[]> {
-  const safeLimit = Math.min(limit, 3000);
+  const safeLimit = Math.min(limit, 4000);
   const supa = getSupabaseConfig();
 
   if (supa?.mode === "rpc_bridge") {
@@ -748,6 +771,7 @@ export async function bulkImportIgCustomers(
     itemCount?: number;
     igItemCodes?: string[];
     igOrderHistory?: CustomerIgOrderSession[];
+    igTotalSpent?: number;
     lastOrderAt?: string;
   }>
 ): Promise<{ imported: number }> {
@@ -765,6 +789,7 @@ export async function bulkImportIgCustomers(
     item_count: Math.max(1, r.itemCount ?? r.orderCount ?? 1),
     ig_item_codes: Array.isArray(r.igItemCodes) ? r.igItemCodes.slice(0, 120) : [],
     ig_order_history: Array.isArray(r.igOrderHistory) ? r.igOrderHistory.slice(0, 25) : [],
+    ig_total_spent: Math.max(0, Math.round(Number(r.igTotalSpent ?? 0) || 0)),
     last_order_at: r.lastOrderAt || nowIso,
     updated_at: r.lastOrderAt || nowIso,
   }));

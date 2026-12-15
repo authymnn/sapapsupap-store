@@ -40,6 +40,7 @@ export async function GET(req: Request) {
     let igHistory = {
       itemCodes: customer.igItemCodes ?? [],
       sessions: customer.igOrderHistory ?? [],
+      igTotalSpent: customer.igTotalSpent ?? 0,
       source: "supabase" as "supabase" | "live_ig",
     };
 
@@ -49,12 +50,14 @@ export async function GET(req: Request) {
       const mergedCodes = Array.from(new Set([...igHistory.itemCodes, ...fresh.itemCodes]));
       const mergedSessions =
         fresh.sessions.length > 0 ? fresh.sessions : igHistory.sessions;
+      const mergedSpent = Math.max(igHistory.igTotalSpent, fresh.igTotalSpent);
       igHistory = {
         itemCodes: mergedCodes,
         sessions: mergedSessions,
+        igTotalSpent: mergedSpent,
         source: "live_ig",
       };
-      if (mergedCodes.length > 0 || mergedSessions.length > 0) {
+      if (mergedCodes.length > 0 || mergedSessions.length > 0 || mergedSpent > 0) {
         await upsertCustomerProfile({
           phone: customer.phone,
           name: customer.name,
@@ -65,13 +68,27 @@ export async function GET(req: Request) {
           source: customer.source,
           igItemCodes: mergedCodes,
           igOrderHistory: mergedSessions,
+          igTotalSpent: mergedSpent,
         }).catch(() => {});
       }
     }
 
+    const webPaidTotal = webOrders
+      .filter(
+        (o) =>
+          o.status === "confirmed" ||
+          o.status === "paid_verified" ||
+          o.status === "paid_pending_review"
+      )
+      .reduce((sum, o) => sum + (o.grandTotal || 0), 0);
+
     return NextResponse.json({
       ok: true,
-      customer,
+      customer: {
+        ...customer,
+        igTotalSpent: igHistory.igTotalSpent,
+        webTotalSpent: webPaidTotal,
+      },
       webOrders,
       igHistory,
     });
@@ -95,6 +112,7 @@ export async function PATCH(req: Request) {
       address?: string;
       postalCode?: string;
       igHandle?: string;
+      igTotalSpent?: number | string | null;
     };
 
     const phone = normalizeThaiPhone(body.phone || "");
@@ -103,6 +121,11 @@ export async function PATCH(req: Request) {
     const rawPostal = String(body.postalCode || "").trim();
     const postalCode = rawPostal ? normalizeThaiPostalCode(rawPostal) : null;
     const igHandle = String(body.igHandle || "").trim().replace(/^@/, "");
+    const hasManualSpent =
+      body.igTotalSpent !== undefined &&
+      body.igTotalSpent !== null &&
+      String(body.igTotalSpent).trim() !== "";
+    const parsedManualSpent = hasManualSpent ? Math.round(Number(body.igTotalSpent)) : undefined;
 
     if (!phone) {
       return NextResponse.json({ ok: false, error: "เบอร์โทรศัพท์ไม่ถูกต้อง" }, { status: 400 });
@@ -116,6 +139,12 @@ export async function PATCH(req: Request) {
     if (rawPostal && !postalCode) {
       return NextResponse.json({ ok: false, error: "รหัสไปรษณีย์ต้องเป็นตัวเลข 5 หลัก" }, { status: 400 });
     }
+    if (
+      hasManualSpent &&
+      (parsedManualSpent === undefined || !Number.isFinite(parsedManualSpent) || parsedManualSpent < 0)
+    ) {
+      return NextResponse.json({ ok: false, error: "ยอดซื้อสะสมต้องเป็นตัวเลข 0 ขึ้นไป" }, { status: 400 });
+    }
 
     const existing = await getCustomerByPhone(phone);
     const updated = await upsertCustomerProfile({
@@ -128,6 +157,9 @@ export async function PATCH(req: Request) {
       source: existing?.source || "web",
       incrementOrderCount: false,
       incrementItemCount: 0,
+      ...(hasManualSpent && parsedManualSpent !== undefined
+        ? { igTotalSpent: parsedManualSpent, igTotalSpentExact: true }
+        : {}),
     });
 
     return NextResponse.json({

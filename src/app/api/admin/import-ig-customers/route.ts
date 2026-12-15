@@ -30,6 +30,8 @@ interface DirectImportRecord {
   ig_item_codes?: string[];
   igOrderHistory?: CustomerIgOrderSession[];
   ig_order_history?: CustomerIgOrderSession[];
+  igTotalSpent?: number;
+  ig_total_spent?: number;
   lastOrderAt?: string;
   last_order_at?: string;
 }
@@ -70,9 +72,15 @@ export async function POST(req: Request) {
                   codes: h.codes.map((c) => String(c).trim().toUpperCase()).slice(0, 20),
                   confirmedAt: String(h.confirmedAt || ""),
                   snippet: String(h.snippet || "").slice(0, 120),
+                  ...(typeof h.amount === "number" && h.amount > 0
+                    ? { amount: Math.round(h.amount) }
+                    : {}),
                 }))
                 .slice(0, 25)
             : [];
+
+          const rawSpent = Number(r.igTotalSpent ?? r.ig_total_spent ?? 0);
+          const igTotalSpent = Number.isFinite(rawSpent) && rawSpent > 0 ? Math.round(rawSpent) : 0;
 
           return {
             phone,
@@ -86,6 +94,7 @@ export async function POST(req: Request) {
             itemCount: Math.max(1, Number(r.itemCount ?? r.item_count ?? 1)),
             igItemCodes,
             igOrderHistory,
+            igTotalSpent,
             lastOrderAt: r.lastOrderAt || r.last_order_at || undefined,
           };
         })
