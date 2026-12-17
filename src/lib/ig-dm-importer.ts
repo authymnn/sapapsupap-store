@@ -172,7 +172,7 @@ export function parseThaiShippingFromDmText(rawText: string): {
   name = name
     .replace(/^(?:คุณ\s*)/, "")
     .replace(/(?:ที่อยู่|จัดส่ง)\s*[:：]?.*$/i, "")
-    .replace(/[:：,]+$/, "")
+    .replace(/[:：,|/\-–—\s]+$/, "")
     .trim();
 
   address = address

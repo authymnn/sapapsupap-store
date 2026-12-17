@@ -148,8 +148,102 @@ async function fetchImageBytesWithHeal(
   return null;
 }
 
-function escapeXml(text: string): string {
-  return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+// Font-free geometric vector stroke glyphs (viewBox unit height = 14)
+// Guarantees razor-sharp rendering on Vercel Amazon Linux / librsvg where zero system fonts exist!
+const VECTOR_GLYPHS: Record<string, { w: number; d: string }> = {
+  "0": { w: 10, d: "M 5 1 C 2 1 1.5 3.5 1.5 7 C 1.5 10.5 2 13 5 13 C 8 13 8.5 10.5 8.5 7 C 8.5 3.5 8 1 5 1 Z" },
+  "1": { w: 8.5, d: "M 2 3.5 L 5 1 L 5 13 M 2 13 L 8 13" },
+  "2": { w: 10, d: "M 1.5 3.8 C 1.8 1.5 3.2 1 5 1 C 7.2 1 8.5 2.2 8.5 4.2 C 8.5 6.4 6.5 8 1.5 13 L 8.8 13" },
+  "3": { w: 10, d: "M 1.8 2.8 C 2.3 1.4 3.6 1 5.2 1 C 7.2 1 8.4 2.1 8.4 3.8 C 8.4 5.5 7.2 6.6 4.8 6.8 C 7.5 7 8.8 8.2 8.8 10.1 C 8.8 12 7.2 13 5 13 C 3.1 13 2 12.2 1.5 11" },
+  "4": { w: 10.5, d: "M 7.2 13 L 7.2 1 L 1.4 9.2 L 9.2 9.2" },
+  "5": { w: 10, d: "M 8.2 1 L 2.2 1 L 1.8 6.4 C 2.8 5.6 4 5.3 5.2 5.3 C 7.4 5.3 8.7 6.8 8.7 9.1 C 8.7 11.6 7.2 13 4.9 13 C 3 13 1.9 12.2 1.5 11.1" },
+  "6": { w: 10, d: "M 7.8 2.4 C 7 1.3 6 1 4.9 1 C 2.4 1 1.5 3.5 1.5 7.2 C 1.5 11 2.7 13 5.2 13 C 7.4 13 8.6 11.4 8.6 9.3 C 8.6 7.1 7.3 5.8 5.2 5.8 C 3.3 5.8 2.1 6.7 1.6 8" },
+  "7": { w: 10, d: "M 1.5 1 L 8.8 1 L 4 13" },
+  "8": { w: 10, d: "M 5 6.6 C 2.8 6.6 2 5.4 2 3.7 C 2 2 3.1 1 5 1 C 6.9 1 8 2 8 3.7 C 8 5.4 7.2 6.6 5 6.6 Z M 5 6.6 C 2.5 6.6 1.5 8 1.5 9.9 C 1.5 11.9 2.9 13 5 13 C 7.1 13 8.5 11.9 8.5 9.9 C 8.5 8 7.5 6.6 5 6.6 Z" },
+  "9": { w: 10, d: "M 2.2 11.6 C 3 12.7 4 13 5.1 13 C 7.6 13 8.5 10.5 8.5 6.8 C 8.5 3 7.3 1 4.8 1 C 2.6 1 1.4 2.6 1.4 4.7 C 1.4 6.9 2.7 8.2 4.8 8.2 C 6.7 8.2 7.9 7.3 8.4 6" },
+  "#": { w: 10.5, d: "M 3.8 1.5 L 2.5 12.5 M 7.8 1.5 L 6.5 12.5 M 1 4.8 L 9.5 4.8 M 0.5 9.2 L 9 9.2" },
+  ".": { w: 4.5, d: "M 2.2 12.2 L 2.2 12.3" },
+  "/": { w: 8.5, d: "M 7 1 L 1.8 13" },
+  "-": { w: 8, d: "M 1.5 7 L 6.5 7" },
+  "(": { w: 6.5, d: "M 5.2 0.8 C 2.5 3.5 2 5.5 2 7 C 2 8.5 2.5 10.5 5.2 13.2" },
+  ")": { w: 6.5, d: "M 1.3 0.8 C 4 3.5 4.5 5.5 4.5 7 C 4.5 8.5 4 10.5 1.3 13.2" },
+  " ": { w: 5.2, d: "" },
+  A: { w: 10, d: "M 1.2 13 L 5 1 L 8.8 13 M 2.5 9.2 L 7.5 9.2" },
+  B: { w: 10, d: "M 2 1 L 2 13 M 2 1 L 6 1 C 8 1 8.5 2.3 8.5 3.9 C 8.5 5.5 7.5 6.8 5.8 6.8 L 2 6.8 M 5.8 6.8 C 7.9 6.8 8.8 8.1 8.8 9.9 C 8.8 11.8 7.8 13 5.8 13 L 2 13" },
+  C: { w: 10, d: "M 8.5 3.2 C 7.6 1.6 6.4 1 5 1 C 2.5 1 1.5 3.4 1.5 7 C 1.5 10.6 2.5 13 5 13 C 6.4 13 7.6 12.4 8.5 10.8" },
+  D: { w: 10, d: "M 2 1 L 2 13 L 5.2 13 C 7.8 13 8.8 10.6 8.8 7 C 8.8 3.4 7.8 1 5.2 1 Z" },
+  E: { w: 9.2, d: "M 8 1 L 2 1 L 2 13 L 8 13 M 2 6.8 L 7 6.8" },
+  F: { w: 9, d: "M 8 1 L 2 1 L 2 13 M 2 6.8 L 7 6.8" },
+  G: { w: 10.5, d: "M 8.5 3.2 C 7.6 1.6 6.4 1 5 1 C 2.5 1 1.5 3.4 1.5 7 C 1.5 10.6 2.5 13 5.2 13 C 7.4 13 8.8 11.5 8.8 9 L 8.8 7.5 L 5.5 7.5" },
+  H: { w: 10, d: "M 2 1 L 2 13 M 8.5 1 L 8.5 13 M 2 6.8 L 8.5 6.8" },
+  I: { w: 6.5, d: "M 3.2 1 L 3.2 13 M 1.5 1 L 5 1 M 1.5 13 L 5 13" },
+  J: { w: 9, d: "M 7 1 L 7 9.5 C 7 11.8 5.8 13 4 13 C 2.5 13 1.5 12 1.2 10.6" },
+  K: { w: 10, d: "M 2 1 L 2 13 M 8.5 1 L 2.2 7.2 L 8.8 13" },
+  L: { w: 9, d: "M 2 1 L 2 13 L 8.2 13" },
+  M: { w: 11.5, d: "M 1.5 13 L 1.5 1 L 5.8 9 L 10 1 L 10 13" },
+  N: { w: 10, d: "M 2 13 L 2 1 L 8.5 13 L 8.5 1" },
+  O: { w: 10.5, d: "M 5.2 1 C 2.4 1 1.5 3.5 1.5 7 C 1.5 10.5 2.4 13 5.2 13 C 8 13 8.9 10.5 8.9 7 C 8.9 3.5 8 1 5.2 1 Z" },
+  P: { w: 9.8, d: "M 2 13 L 2 1 L 5.8 1 C 7.9 1 8.8 2.4 8.8 4.2 C 8.8 6 7.9 7.4 5.8 7.4 L 2 7.4" },
+  Q: { w: 10.5, d: "M 5.2 1 C 2.4 1 1.5 3.5 1.5 7 C 1.5 10.5 2.4 13 5.2 13 C 8 13 8.9 10.5 8.9 7 C 8.9 3.5 8 1 5.2 1 Z M 6.4 10.4 L 9.2 13.4" },
+  R: { w: 10, d: "M 2 13 L 2 1 L 5.8 1 C 7.9 1 8.8 2.4 8.8 4.2 C 8.8 6 7.9 7.2 5.8 7.2 L 2 7.2 M 5.8 7.2 L 8.8 13" },
+  S: { w: 10, d: "M 8.2 3 C 7.6 1.5 6.4 1 4.8 1 C 2.6 1 1.6 2.2 1.6 3.8 C 1.6 5.8 3.2 6.4 5.2 7 C 7.4 7.6 8.6 8.5 8.6 10.3 C 8.6 12.1 7.2 13 4.9 13 C 3.1 13 2 12.2 1.4 10.8" },
+  T: { w: 9.8, d: "M 1.2 1 L 8.6 1 M 4.9 1 L 4.9 13" },
+  U: { w: 10, d: "M 2 1 L 2 9 C 2 11.6 3.2 13 5.2 13 C 7.2 13 8.5 11.6 8.5 9 L 8.5 1" },
+  V: { w: 10, d: "M 1.4 1 L 5 13 L 8.6 1" },
+  W: { w: 12, d: "M 1.2 1 L 3.4 13 L 6 5.5 L 8.6 13 L 10.8 1" },
+  X: { w: 10, d: "M 1.6 1 L 8.4 13 M 8.4 1 L 1.6 13" },
+  Y: { w: 10, d: "M 1.5 1 L 5 7.2 L 8.5 1 M 5 7.2 L 5 13" },
+  Z: { w: 9.8, d: "M 1.6 1 L 8.4 1 L 1.6 13 L 8.4 13" },
+};
+
+function measureVectorText(text: string, heightPx: number, letterSpacing = 1.6): number {
+  const scale = heightPx / 14;
+  const upper = text.toUpperCase();
+  let units = 0;
+  for (let i = 0; i < upper.length; i++) {
+    const g = VECTOR_GLYPHS[upper[i]] || VECTOR_GLYPHS[" "];
+    units += g.w + (i < upper.length - 1 ? letterSpacing : 0);
+  }
+  return units * scale;
+}
+
+function renderVectorTextSvg(opts: {
+  text: string;
+  x: number;
+  y: number;
+  height: number;
+  color: string;
+  strokeWidth?: number;
+  align?: "left" | "center" | "right";
+  letterSpacing?: number;
+}): string {
+  const scale = opts.height / 14;
+  const letterSpacing = opts.letterSpacing ?? 1.6;
+  const totalWidth = measureVectorText(opts.text, opts.height, letterSpacing);
+  const startX =
+    opts.align === "center"
+      ? opts.x - totalWidth / 2
+      : opts.align === "right"
+        ? opts.x - totalWidth
+        : opts.x;
+  const strokeW = opts.strokeWidth ?? 2.05;
+  const upper = opts.text.toUpperCase();
+  let cursor = 0;
+  const parts: string[] = [];
+
+  for (let i = 0; i < upper.length; i++) {
+    const g = VECTOR_GLYPHS[upper[i]] || VECTOR_GLYPHS[" "];
+    if (g.d) {
+      const gx = startX + cursor * scale;
+      parts.push(
+        `<g transform="translate(${gx.toFixed(2)},${opts.y.toFixed(2)}) scale(${scale.toFixed(
+          4
+        )})"><path d="${g.d}" fill="none" stroke="${opts.color}" stroke-width="${strokeW}" stroke-linecap="round" stroke-linejoin="round"/></g>`
+      );
+    }
+    cursor += g.w + letterSpacing;
+  }
+  return parts.join("");
 }
 
 /**
@@ -276,18 +370,55 @@ export async function generatePackingPhotoSheets(
       const top = pad + row * (cellH + gap);
 
       const multiTag =
-        tile.totalItemsInOrder > 1 ? ` (${tile.itemIndexInOrder}/${tile.totalItemsInOrder})` : "";
-      const codeAscii = escapeXml(`${tile.code}${multiTag}`);
-      const orderNumAscii = escapeXml(`#${tile.orderNumber}`);
+        tile.totalItemsInOrder > 1 ? `(${tile.itemIndexInOrder}/${tile.totalItemsInOrder})` : "";
+      const orderNumLabel = `#${tile.orderNumber}`;
+      const badgeWidth = Math.max(64, Math.ceil(measureVectorText(orderNumLabel, 22, 1.5)) + 24);
+      const codeX = 12 + badgeWidth + 14;
+      const maxCodeWidth = cellW - codeX - (multiTag ? 76 : 14);
+      const rawCodeWidth = measureVectorText(tile.code, 22, 1.5);
+      const codeHeight = rawCodeWidth > maxCodeWidth ? Math.max(15, (22 * maxCodeWidth) / rawCodeWidth) : 22;
+      const codeY = Math.round((headerBarH - codeHeight) / 2);
 
-      // Crisp dark header strip on top of each garment showing BIG #OrderNumber + Lot Code!
+      // Crisp dark header strip rendered with font-free vector paths (zero tofu on Vercel Linux!)
       const headerSvg = Buffer.from(
         `<svg width="${cellW}" height="${headerBarH}" xmlns="http://www.w3.org/2000/svg">
           <rect x="0" y="0" width="${cellW}" height="${headerBarH}" rx="12" ry="12" fill="#181715"/>
           <rect x="0" y="34" width="${cellW}" height="20" fill="#181715"/>
-          <rect x="10" y="9" width="66" height="36" rx="10" fill="#10B981"/>
-          <text x="43" y="34" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="22" font-weight="bold" fill="#FFFFFF">${orderNumAscii}</text>
-          <text x="90" y="35" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="23" font-weight="bold" fill="#FAF8F4">${codeAscii}</text>
+          <rect x="10" y="9" width="${badgeWidth}" height="36" rx="10" fill="#10B981"/>
+          ${renderVectorTextSvg({
+            text: orderNumLabel,
+            x: 10 + badgeWidth / 2,
+            y: 16,
+            height: 22,
+            color: "#FFFFFF",
+            strokeWidth: 2.15,
+            align: "center",
+            letterSpacing: 1.4,
+          })}
+          ${renderVectorTextSvg({
+            text: tile.code,
+            x: codeX,
+            y: codeY,
+            height: codeHeight,
+            color: "#FAF8F4",
+            strokeWidth: 2.1,
+            align: "left",
+            letterSpacing: 1.5,
+          })}
+          ${
+            multiTag
+              ? renderVectorTextSvg({
+                  text: multiTag,
+                  x: cellW - 12,
+                  y: 19,
+                  height: 16,
+                  color: "#FCD34D",
+                  strokeWidth: 2.0,
+                  align: "right",
+                  letterSpacing: 1.2,
+                })
+              : ""
+          }
         </svg>`
       );
       composites.push({ input: headerSvg, left, top });
@@ -311,8 +442,24 @@ export async function generatePackingPhotoSheets(
       const placeholderSvg = Buffer.from(
         `<svg width="${cellW}" height="${photoH}" xmlns="http://www.w3.org/2000/svg">
           <rect x="0" y="0" width="${cellW}" height="${photoH}" fill="#EAE4D9"/>
-          <text x="${cellW / 2}" y="${photoH / 2 - 10}" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="26" font-weight="bold" fill="#233754">${codeAscii}</text>
-          <text x="${cellW / 2}" y="${photoH / 2 + 24}" text-anchor="middle" font-family="DejaVu Sans, Liberation Sans, Arial, sans-serif" font-size="15" fill="#78716C">No photo found (check IG)</text>
+          ${renderVectorTextSvg({
+            text: tile.code,
+            x: cellW / 2,
+            y: photoH / 2 - 26,
+            height: 28,
+            color: "#233754",
+            strokeWidth: 2.2,
+            align: "center",
+          })}
+          ${renderVectorTextSvg({
+            text: "NO PHOTO",
+            x: cellW / 2,
+            y: photoH / 2 + 16,
+            height: 16,
+            color: "#78716C",
+            strokeWidth: 1.9,
+            align: "center",
+          })}
         </svg>`
       );
       composites.push({ input: placeholderSvg, left, top: top + headerBarH });
