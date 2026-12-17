@@ -100,6 +100,73 @@ function rebuildPackingBlockWithCodes(entry: ShippingBatchEntry, codes: string[]
   return `${head}\n\n${codeLine}`;
 }
 
+function buildLocalShippedMessage(params: {
+  orderRef?: string;
+  itemCodes?: string[];
+  trackingNumber?: string;
+  carrier?: string;
+  customBody?: string;
+}): string {
+  const baseBody = (params.customBody || "").trim() || DEFAULT_SHIPPED_TEMPLATE;
+  const infoLines: string[] = [];
+
+  const cleanRef = (params.orderRef || "").trim();
+  const codes = (params.itemCodes || [])
+    .map((c) => c.trim())
+    .filter((c) => Boolean(c) && !c.includes("ดูรหัส"));
+
+  if (cleanRef && /^#?\d+$/.test(cleanRef.replace(/^#/, ""))) {
+    const refStr = cleanRef.startsWith("#") ? cleanRef : `#${cleanRef}`;
+    infoLines.push(
+      codes.length > 0 ? `ออเดอร์ ${refStr} (${codes.join(", ")})` : `ออเดอร์ ${refStr}`
+    );
+  } else if (codes.length > 0) {
+    infoLines.push(`รหัสสินค้า: ${codes.join(", ")}`);
+  }
+
+  const tracking = (params.trackingNumber || "").trim();
+  if (tracking) {
+    const carrierStr = params.carrier?.trim() ? ` (${params.carrier.trim()})` : "";
+    infoLines.push(`📦 เลขพัสดุ${carrierStr}: ${tracking}`);
+  }
+
+  if (infoLines.length === 0) return baseBody;
+
+  const lines = baseBody.split(/\r?\n/);
+  if (lines.length >= 2 && lines[0].includes("จัดส่ง")) {
+    return [lines[0], ...infoLines, ...lines.slice(1)].join("\n");
+  }
+  return `${infoLines.join("\n")}\n\n${baseBody}`;
+}
+
+function getIgDirectChatUrl(igHandle?: string): string | null {
+  const clean = (igHandle || "").trim().replace(/^@/, "");
+  if (!clean) return null;
+  return `https://ig.me/m/${encodeURIComponent(clean)}`;
+}
+
+async function copyTextReliable(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
 export function AdminShippingConfirmPanel() {
   const [subTab, setSubTab] = useState<"pending" | "shipped">("pending");
   const [hours, setHours] = useState(48);
@@ -250,12 +317,35 @@ export function AdminShippingConfirmPanel() {
   };
 
   const handleCopy = async (key: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
+    const ok = await copyTextReliable(text);
+    if (ok) {
       setCopiedKey(key);
       setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2200);
-    } catch {
-      // ignore
+    }
+  };
+
+  const handleCopyAndOpenIgChat = (
+    key: string,
+    igHandle: string | undefined,
+    messageText: string
+  ) => {
+    // Trigger clipboard copy + window.open synchronously inside click gesture so iOS Safari never blocks popup!
+    void copyTextReliable(messageText);
+    setCopiedKey(key);
+    setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2800);
+
+    const chatUrl = getIgDirectChatUrl(igHandle);
+    if (chatUrl) {
+      window.open(chatUrl, "_blank", "noopener,noreferrer");
+      setFeedback({
+        type: "ok",
+        text: `คัดลอกข้อความแล้ว + กำลังเปิดแชท @${igHandle?.replace(/^@/, "")} บน IG (กดวางแล้วส่งได้เลยครับ)`,
+      });
+    } else {
+      setFeedback({
+        type: "ok",
+        text: "คัดลอกข้อความแจ้งจัดส่งแล้ว (ออเดอร์นี้ยังไม่มีชื่อ @IG — เปิดแอป IG กดวางส่งลูกค้าได้เลยครับ)",
+      });
     }
   };
 
@@ -656,11 +746,36 @@ export function AdminShippingConfirmPanel() {
                 </div>
 
                 {!r.sent && r.messageText && (
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleCopyAndOpenIgChat(
+                          `dm_open_${r.entryId}`,
+                          r.igHandle,
+                          r.messageText
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-2.5 py-1 text-[11px] font-bold text-white shadow-2xs"
+                    >
+                      {copiedKey === `dm_open_${r.entryId}` ? (
+                        <>
+                          <Check className="h-3 w-3" />
+                          <span>ก๊อปแล้ว · เปิดแชท</span>
+                        </>
+                      ) : (
+                        <>
+                          <Instagram className="h-3 w-3" />
+                          <span>
+                            {r.igHandle ? "ก๊อป + เปิดแชท IG" : "ก๊อปข้อความส่งเอง"}
+                          </span>
+                        </>
+                      )}
+                    </button>
                     <button
                       type="button"
                       onClick={() => void handleCopy(`dm_${r.entryId}`, r.messageText)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#181715] px-2.5 py-1 text-[11px] font-bold text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                      className="inline-flex items-center gap-1 rounded-lg bg-[#181715] px-2 py-1 text-[11px] font-bold text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                     >
                       {copiedKey === `dm_${r.entryId}` ? (
                         <>
@@ -670,21 +785,10 @@ export function AdminShippingConfirmPanel() {
                       ) : (
                         <>
                           <Copy className="h-3 w-3" />
-                          <span>ก๊อปข้อความ</span>
+                          <span>ก๊อปอย่างเดียว</span>
                         </>
                       )}
                     </button>
-                    {r.igHandle && (
-                      <a
-                        href={`https://www.instagram.com/${r.igHandle}/`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 rounded-lg bg-pink-600 px-2.5 py-1 text-[11px] font-bold text-white"
-                      >
-                        <ExternalLink className="h-3 w-3" />
-                        <span>เปิด IG</span>
-                      </a>
-                    )}
                   </div>
                 )}
               </div>
@@ -1110,24 +1214,61 @@ export function AdminShippingConfirmPanel() {
                               </select>
                             </div>
 
-                            <button
-                              type="button"
-                              disabled={isSingleBusy || confirmingAll}
-                              onClick={() =>
-                                void handleConfirmShipOrders(
-                                  [{ entry, orderNumber: seqNum ?? 1 }],
-                                  entry.id
-                                )
-                              }
-                              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white transition hover:bg-emerald-700 disabled:opacity-50"
-                            >
-                              {isSingleBusy ? (
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              ) : (
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                              )}
-                              <span>ยืนยันจัดส่ง + แจ้ง IG</span>
-                            </button>
+                            <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
+                              <button
+                                type="button"
+                                disabled={isSingleBusy || confirmingAll}
+                                onClick={() =>
+                                  void handleConfirmShipOrders(
+                                    [{ entry, orderNumber: seqNum ?? 1 }],
+                                    entry.id
+                                  )
+                                }
+                                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white transition hover:bg-emerald-700 disabled:opacity-50 sm:flex-none"
+                              >
+                                {isSingleBusy ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                ) : (
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                )}
+                                <span>ยืนยันจัดส่ง + แจ้ง IG</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                title={
+                                  entry.igHandle
+                                    ? `คัดลอกข้อความแจ้งส่งและเปิดแชท @${entry.igHandle} บน IG`
+                                    : "คัดลอกข้อความแจ้งจัดส่ง"
+                                }
+                                onClick={() =>
+                                  void handleCopyAndOpenIgChat(
+                                    `card_open_${entry.id}`,
+                                    entry.igHandle,
+                                    buildLocalShippedMessage({
+                                      orderRef: entry.orderRef,
+                                      itemCodes: codes,
+                                      trackingNumber: trackingMap[entry.id],
+                                      carrier: carrierMap[entry.id],
+                                      customBody: customDmBody,
+                                    })
+                                  )
+                                }
+                                className="inline-flex items-center justify-center gap-1 rounded-xl border border-pink-300 bg-pink-50 px-2.5 py-1.5 text-[11px] font-extrabold text-pink-800 transition hover:bg-pink-600 hover:text-white dark:border-pink-800/70 dark:bg-pink-950/40 dark:text-pink-300 dark:hover:bg-pink-600 dark:hover:text-white"
+                              >
+                                {copiedKey === `card_open_${entry.id}` ? (
+                                  <>
+                                    <Check className="h-3.5 w-3.5" />
+                                    <span>ก๊อปแล้ว</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <ExternalLink className="h-3.5 w-3.5" />
+                                    <span>{entry.igHandle ? "ก๊อป+เปิดแชท" : "ก๊อปข้อความ"}</span>
+                                  </>
+                                )}
+                              </button>
+                            </div>
                           </div>
                         </div>
                       </div>
@@ -1236,25 +1377,36 @@ export function AdminShippingConfirmPanel() {
                       )}
                       <span>{d.igDmSent ? "ส่งแชท IG อีกครั้ง" : "ลองส่งแชท IG"}</span>
                     </button>
-                    {d.messageText && (
-                      <button
-                        type="button"
-                        onClick={() => void handleCopy(`hist_${d.entryId}`, d.messageText!)}
-                        className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-[11px] font-bold text-stone-700 dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-200"
-                      >
-                        {copiedKey === `hist_${d.entryId}` ? (
-                          <>
-                            <Check className="h-3 w-3 text-emerald-600" />
-                            <span>ก๊อปแล้ว</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="h-3 w-3" />
-                            <span>ก๊อปข้อความ</span>
-                          </>
-                        )}
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleCopyAndOpenIgChat(
+                          `hist_open_${d.entryId}`,
+                          d.igHandle,
+                          d.messageText ||
+                            buildLocalShippedMessage({
+                              orderRef: d.orderRef,
+                              itemCodes: d.itemCodes,
+                              trackingNumber: trackingMap[d.entryId] ?? d.trackingNumber,
+                              carrier: carrierMap[d.entryId] ?? d.carrier,
+                              customBody: customDmBody,
+                            })
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-2.5 py-1.5 text-[11px] font-bold text-white shadow-2xs"
+                    >
+                      {copiedKey === `hist_open_${d.entryId}` ? (
+                        <>
+                          <Check className="h-3 w-3" />
+                          <span>ก๊อปแล้ว · เปิดแชท</span>
+                        </>
+                      ) : (
+                        <>
+                          <ExternalLink className="h-3 w-3" />
+                          <span>{d.igHandle ? "ก๊อป + เปิดแชท IG" : "ก๊อปข้อความ"}</span>
+                        </>
+                      )}
+                    </button>
                   </div>
                 </div>
               );

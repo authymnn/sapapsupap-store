@@ -449,25 +449,28 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
                       <button
                         type="button"
                         onClick={() => {
-                          void navigator.clipboard.writeText(r.messageText);
+                          void navigator.clipboard.writeText(r.messageText).catch(() => {});
                           setCopiedDmId(r.entryId);
-                          setTimeout(() => setCopiedDmId(null), 2000);
+                          setTimeout(() => setCopiedDmId(null), 2400);
+                          if (r.igHandle) {
+                            window.open(
+                              `https://ig.me/m/${encodeURIComponent(r.igHandle.replace(/^@/, ""))}`,
+                              "_blank",
+                              "noopener,noreferrer"
+                            );
+                          }
                         }}
-                        className="rounded-md bg-[#181715] px-2 py-0.5 font-bold text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                        className="inline-flex items-center gap-1 rounded-md bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-2 py-0.5 font-bold text-white"
                       >
-                        {copiedDmId === r.entryId ? "ก๊อปแล้ว" : "ก๊อปข้อความ"}
+                        <ExternalLink className="h-2.5 w-2.5" />
+                        <span>
+                          {copiedDmId === r.entryId
+                            ? "ก๊อปแล้ว · เปิดแชท"
+                            : r.igHandle
+                            ? "ก๊อป + เปิดแชท IG"
+                            : "ก๊อปข้อความ"}
+                        </span>
                       </button>
-                      {r.igHandle && (
-                        <a
-                          href={`https://www.instagram.com/${r.igHandle}/`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="inline-flex items-center gap-0.5 rounded-md bg-pink-600 px-2 py-0.5 font-bold text-white"
-                        >
-                          <ExternalLink className="h-2.5 w-2.5" />
-                          IG
-                        </a>
-                      )}
                     </div>
                   )}
                 </div>

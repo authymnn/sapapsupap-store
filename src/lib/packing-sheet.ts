@@ -1,5 +1,5 @@
 import sharp, { type OverlayOptions } from "sharp";
-import { getCachedCatalogFromDb } from "./web-orders";
+import { getCachedCatalogFromDb, refreshCatalogImageUrlInDb } from "./web-orders";
 
 export interface PackingPhotoOrderInput {
   orderNumber: number; // 1, 2, 3... matching printed shipping label
@@ -34,11 +34,12 @@ function normalizeCodeKey(code: string): string {
 }
 
 /**
- * Fetches latest 2 pages (200 posts) from IG Graph API to locate photos for recently SOLD items
- * (like L240.xx / L239.xx) that may no longer be in the unsold catalog snapshot.
+ * Fetches latest N pages (up to 500 posts) from IG Graph API to locate photos for recently SOLD
+ * or missing-photo items (like L240.xx / L239.xx).
  */
 async function fetchRecentIgCodePhotoMap(
-  neededCodes: Set<string>
+  neededCodes: Set<string>,
+  maxPages = 5
 ): Promise<Map<string, { imageUrl: string; igPostId: string }>> {
   const out = new Map<string, { imageUrl: string; igPostId: string }>();
   if (neededCodes.size === 0) return out;
@@ -52,15 +53,15 @@ async function fetchRecentIgCodePhotoMap(
 
   let nextUrl: string | null = `${baseHost}/${encodeURIComponent(
     igUserId
-  )}/media?fields=id,caption,media_type,media_url,thumbnail_url&limit=100&access_token=${encodeURIComponent(
+  )}/media?fields=id,caption,media_type,media_url,thumbnail_url,children{media_type,media_url,thumbnail_url}&limit=100&access_token=${encodeURIComponent(
     token
   )}`;
 
-  for (let page = 0; page < 3 && nextUrl && out.size < neededCodes.size; page++) {
+  for (let page = 0; page < maxPages && nextUrl && out.size < neededCodes.size; page++) {
     try {
       const res = await fetch(nextUrl, {
         cache: "no-store",
-        signal: AbortSignal.timeout(7000),
+        signal: AbortSignal.timeout(8000),
       });
       if (!res.ok) break;
       const json = (await res.json()) as {
@@ -70,15 +71,26 @@ async function fetchRecentIgCodePhotoMap(
           media_type?: string;
           media_url?: string;
           thumbnail_url?: string;
+          children?: {
+            data?: Array<{ media_type?: string; media_url?: string; thumbnail_url?: string }>;
+          };
         }>;
         paging?: { next?: string };
       };
       for (const post of json.data ?? []) {
         const cap = post.caption || "";
+        const firstChild = post.children?.data?.find(
+          (c) => (c.media_type === "VIDEO" ? c.thumbnail_url : c.media_url || c.thumbnail_url)
+        );
+        const childImg = firstChild
+          ? firstChild.media_type === "VIDEO"
+            ? firstChild.thumbnail_url
+            : firstChild.media_url || firstChild.thumbnail_url
+          : undefined;
         const img =
           post.media_type === "VIDEO"
-            ? post.thumbnail_url || post.media_url
-            : post.media_url || post.thumbnail_url;
+            ? post.thumbnail_url || childImg
+            : post.media_url || post.thumbnail_url || childImg;
         if (!img) continue;
 
         for (const m of cap.matchAll(/\b(L\d{1,4}\.\d{1,3})\b/gi)) {
@@ -97,49 +109,103 @@ async function fetchRecentIgCodePhotoMap(
   return out;
 }
 
+const IMAGE_FETCH_HEADERS = {
+  "User-Agent":
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1",
+  Accept: "image/avif,image/webp,image/jpeg,image/*,*/*;q=0.8",
+};
+
+async function tryFetchImageBytes(url: string): Promise<Buffer | null> {
+  if (!url || !url.startsWith("https://")) return null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const r = await fetch(url, {
+        signal: AbortSignal.timeout(attempt === 0 ? 6500 : 8500),
+        headers: IMAGE_FETCH_HEADERS,
+      });
+      if (r.ok) {
+        const ct = (r.headers.get("content-type") || "").toLowerCase();
+        if (ct.startsWith("video/") || ct.startsWith("text/html")) return null;
+        const buf = Buffer.from(await r.arrayBuffer());
+        if (buf.length > 500) return buf;
+        return null;
+      }
+      // Permanent 4xx (e.g. expired IG CDN signature 403) -> don't retry same URL, move straight to heal!
+      if (r.status >= 400 && r.status < 500 && r.status !== 429) {
+        return null;
+      }
+    } catch {
+      // retry once on timeout / transient network blip
+    }
+    if (attempt === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+  return null;
+}
+
 async function fetchImageBytesWithHeal(
   imageUrl?: string,
   igPostId?: string
 ): Promise<Buffer | null> {
-  const tryFetch = async (url: string): Promise<Buffer | null> => {
-    try {
-      const r = await fetch(url, {
-        signal: AbortSignal.timeout(5500),
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
-        },
-      });
-      if (!r.ok) return null;
-      const buf = Buffer.from(await r.arrayBuffer());
-      return buf.length > 500 ? buf : null;
-    } catch {
-      return null;
-    }
-  };
-
-  if (imageUrl && imageUrl.startsWith("https://")) {
-    const b = await tryFetch(imageUrl);
+  if (imageUrl) {
+    const b = await tryFetchImageBytes(imageUrl);
     if (b) return b;
   }
 
   const token = process.env.IG_ACCESS_TOKEN?.trim();
-  const baseId = igPostId?.replace(/_hat_\d+$/, "");
+  const hatMatch = igPostId?.match(/^(\d+)_hat_(\d+)$/);
+  const baseId = hatMatch ? hatMatch[1] : igPostId;
+  const hatIdx = hatMatch ? Number(hatMatch[2]) : null;
   if (token && baseId && /^\d{6,30}$/.test(baseId)) {
     try {
       const host = token.startsWith("EAA")
         ? "https://graph.facebook.com/v22.0"
         : "https://graph.instagram.com/v22.0";
       const r = await fetch(
-        `${host}/${baseId}?fields=media_url,thumbnail_url&access_token=${encodeURIComponent(
+        `${host}/${encodeURIComponent(
+          baseId
+        )}?fields=media_type,media_url,thumbnail_url,children{media_type,media_url,thumbnail_url}&access_token=${encodeURIComponent(
           token
         )}`,
-        { signal: AbortSignal.timeout(4500) }
+        { cache: "no-store", signal: AbortSignal.timeout(6500) }
       );
       if (r.ok) {
-        const j = (await r.json()) as { media_url?: string; thumbnail_url?: string };
-        const fresh = j.media_url || j.thumbnail_url;
-        if (fresh) return tryFetch(fresh);
+        const j = (await r.json()) as {
+          media_type?: string;
+          media_url?: string;
+          thumbnail_url?: string;
+          children?: {
+            data?: Array<{ media_type?: string; media_url?: string; thumbnail_url?: string }>;
+          };
+        };
+
+        const candidates: string[] = [];
+        if (hatIdx !== null && j.children?.data && j.children.data.length > 0) {
+          const childImgs = j.children.data
+            .map((c) => (c.media_type === "VIDEO" ? c.thumbnail_url : c.media_url || c.thumbnail_url))
+            .filter((u): u is string => Boolean(u));
+          const picked = childImgs[hatIdx] || childImgs[hatIdx - 1] || childImgs[0];
+          if (picked) candidates.push(picked);
+        }
+        if (j.media_type === "VIDEO") {
+          if (j.thumbnail_url) candidates.push(j.thumbnail_url);
+        } else {
+          if (j.thumbnail_url) candidates.push(j.thumbnail_url);
+          if (j.media_url) candidates.push(j.media_url);
+        }
+        for (const c of j.children?.data ?? []) {
+          const u = c.media_type === "VIDEO" ? c.thumbnail_url : c.media_url || c.thumbnail_url;
+          if (u && !candidates.includes(u)) candidates.push(u);
+        }
+
+        for (const fresh of candidates) {
+          const healed = await tryFetchImageBytes(fresh);
+          if (healed) {
+            if (igPostId) void refreshCatalogImageUrlInDb(igPostId, fresh);
+            return healed;
+          }
+        }
       }
     } catch {
       // ignore
@@ -298,36 +364,63 @@ export async function generatePackingPhotoSheets(
 
   const missingFromCatalog = new Set<string>();
   for (const t of tiles) {
-    if (!t.imageUrl) {
-      const hit = catalogByCode.get(t.code);
-      if (hit) {
+    const hit = catalogByCode.get(t.code);
+    if (hit) {
+      // ALWAYS attach igPostId even if client already sent imageUrl so CDN expiry healing always works!
+      t.igPostId = hit.igPostId;
+      t.sizeLabel = hit.size;
+      if (hit.imageUrl) {
         t.imageUrl = hit.imageUrl;
-        t.igPostId = hit.igPostId;
-        t.sizeLabel = hit.size;
-      } else {
-        missingFromCatalog.add(t.code);
       }
+    } else if (!t.imageUrl) {
+      missingFromCatalog.add(t.code);
     }
   }
 
-  // 2. Fallback lookup in live IG recent 300 posts (catches already-SOLD items in recent LOTs!)
+  // 2. Fallback lookup in live IG recent 500 posts (catches already-SOLD items not in catalog)
   if (missingFromCatalog.size > 0) {
-    const liveMap = await fetchRecentIgCodePhotoMap(missingFromCatalog);
+    const liveMap = await fetchRecentIgCodePhotoMap(missingFromCatalog, 5);
     for (const t of tiles) {
-      if (!t.imageUrl) {
-        const hit = liveMap.get(t.code);
-        if (hit) {
-          t.imageUrl = hit.imageUrl;
-          t.igPostId = hit.igPostId;
-        }
+      const hit = liveMap.get(t.code);
+      if (hit) {
+        if (!t.imageUrl) t.imageUrl = hit.imageUrl;
+        if (!t.igPostId) t.igPostId = hit.igPostId;
       }
     }
   }
 
-  // 3. Download all images in parallel (capped safely)
-  const rawBuffers = await Promise.all(
-    tiles.map((t) => fetchImageBytesWithHeal(t.imageUrl, t.igPostId))
-  );
+  // 3. Download images in polite batches of 5 (prevents IG CDN throttling/timeouts when 15-30 tiles!)
+  const rawBuffers: Array<Buffer | null> = new Array(tiles.length).fill(null);
+  const CONCURRENCY = 5;
+  for (let i = 0; i < tiles.length; i += CONCURRENCY) {
+    const slice = tiles.slice(i, i + CONCURRENCY);
+    const results = await Promise.all(
+      slice.map((t) => fetchImageBytesWithHeal(t.imageUrl, t.igPostId))
+    );
+    for (let j = 0; j < results.length; j++) {
+      rawBuffers[i + j] = results[j];
+    }
+  }
+
+  // 3b. Pass-2 rescue: if ANY tile still failed (stale URL or missing igPostId), search live IG directly!
+  const stillMissingCodes = new Set<string>();
+  tiles.forEach((t, idx) => {
+    if (!rawBuffers[idx]) stillMissingCodes.add(t.code);
+  });
+  if (stillMissingCodes.size > 0) {
+    const rescueMap = await fetchRecentIgCodePhotoMap(stillMissingCodes, 5);
+    for (let idx = 0; idx < tiles.length; idx++) {
+      if (rawBuffers[idx]) continue;
+      const hit = rescueMap.get(tiles[idx].code);
+      if (!hit) continue;
+      tiles[idx].imageUrl = hit.imageUrl;
+      tiles[idx].igPostId = hit.igPostId;
+      rawBuffers[idx] = await tryFetchImageBytes(hit.imageUrl);
+      if (rawBuffers[idx] && hit.igPostId) {
+        void refreshCatalogImageUrlInDb(hit.igPostId, hit.imageUrl);
+      }
+    }
+  }
 
   const resolvedItems = tiles.map((t, i) => ({
     orderNumber: t.orderNumber,

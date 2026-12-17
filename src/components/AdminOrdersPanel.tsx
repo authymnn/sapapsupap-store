@@ -22,10 +22,12 @@ import {
   Search,
   Send,
   ShieldCheck,
+  Truck,
   Users,
   XCircle,
 } from "lucide-react";
 import type { CustomerProfile, WebOrderRecord } from "@/lib/web-orders";
+import { AdminShippingConfirmPanel } from "./AdminShippingConfirmPanel";
 import { CustomerDetailModal } from "./CustomerDetailModal";
 import { OrderDetailSlipModal } from "./OrderDetailSlipModal";
 import { ShippingBatchModal } from "./ShippingBatchModal";
@@ -112,7 +114,8 @@ export function AdminOrdersPanel({
   onOrderMutated,
 }: AdminOrdersPanelProps = {}) {
   const [loading, setLoading] = useState(true);
-  const [subTab, setSubTab] = useState<"pending" | "orders" | "customers">("pending");
+  const [subTab, setSubTab] = useState<"pending" | "shipping" | "orders" | "customers">("pending");
+  const [shippingMounted, setShippingMounted] = useState(false);
   const [historyFilter, setHistoryFilter] = useState<"all" | "confirmed" | "cancelled">("all");
   const [orders, setOrders] = useState<WebOrderRecord[]>([]);
   const [customers, setCustomers] = useState<CustomerProfile[]>([]);
@@ -547,9 +550,9 @@ export function AdminOrdersPanel({
         )}
       </div>
 
-      {/* 3 Sub-tabs (รอยืนยัน / ออเดอร์ทั้งหมด / ลูกค้า) + Search */}
+      {/* 4 Sub-tabs (รอยืนยัน / ยืนยันจัดส่ง / ทั้งหมด / ลูกค้า) + Search */}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="grid grid-cols-3 gap-1.5 sm:flex sm:items-center">
+        <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:items-center">
           <button
             type="button"
             onClick={() => setSubTab("pending")}
@@ -561,6 +564,22 @@ export function AdminOrdersPanel({
           >
             <Clock className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">รอยืนยัน ({pendingOrdersList.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setShippingMounted(true);
+              setSubTab("shipping");
+            }}
+            className={`inline-flex items-center justify-center gap-1 rounded-xl px-2.5 py-2 text-xs font-bold transition sm:px-3.5 ${
+              subTab === "shipping"
+                ? "bg-emerald-600 text-white shadow-2xs"
+                : "bg-white text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-50 dark:bg-[#191816] dark:text-emerald-300 dark:ring-emerald-900/60 dark:hover:bg-emerald-950/40"
+            }`}
+          >
+            <Truck className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">ยืนยันจัดส่ง</span>
           </button>
 
           <button
@@ -590,17 +609,26 @@ export function AdminOrdersPanel({
           </button>
         </div>
 
-        <div className="relative w-full sm:w-64">
-          <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="ค้นหาเบอร์, ชื่อ, รหัส, L239..."
-            className="w-full rounded-xl border border-[#DFD8CC] bg-white py-2 pr-3 pl-8 text-xs text-[#181715] placeholder:text-stone-400 focus:border-[#181715] focus:outline-none dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-100 dark:focus:border-[#F3EFE8]"
-          />
-        </div>
+        {subTab !== "shipping" && (
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="ค้นหาเบอร์, ชื่อ, รหัส, L239..."
+              className="w-full rounded-xl border border-[#DFD8CC] bg-white py-2 pr-3 pl-8 text-xs text-[#181715] placeholder:text-stone-400 focus:border-[#181715] focus:outline-none dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-100 dark:focus:border-[#F3EFE8]"
+            />
+          </div>
+        )}
       </div>
+
+      {/* Persistent-mount Shipping Confirmation Sub-tab (keeps pulled IG orders alive when switching tabs!) */}
+      {shippingMounted && (
+        <div className={subTab === "shipping" ? "block" : "hidden"}>
+          <AdminShippingConfirmPanel />
+        </div>
+      )}
 
       {/* History Status Filter Chips (only on "ทั้งหมด" tab) */}
       {subTab === "orders" && (
@@ -740,7 +768,7 @@ export function AdminOrdersPanel({
         </div>
       )}
 
-      {loading ? (
+      {subTab === "shipping" ? null : loading ? (
         <div className="flex items-center justify-center rounded-2xl border border-[#E6E0D5] bg-white py-12 text-xs font-semibold text-stone-500 dark:border-[#2C2A26] dark:bg-[#191816] dark:text-stone-400">
           <Loader2 className="mr-2 h-4 w-4 animate-spin" />
           กำลังโหลดข้อมูล...
