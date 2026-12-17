@@ -7,8 +7,11 @@ import { sendTelegramBatchSummary, sendTelegramPackingPhotoSheets } from "@/lib/
 import {
   formatShopPackingLabel,
   getCachedCatalogFromDb,
+  listIgPulledOrders,
   listShippingDispatches,
   listWebOrders,
+  patchIgPulledOrder,
+  upsertIgPulledOrders,
   upsertShippingDispatch,
   type ShippingDispatchRecord,
 } from "@/lib/web-orders";
@@ -35,6 +38,8 @@ export interface ShippingBatchEntry {
   dispatch?: ShippingDispatchRecord | null;
 }
 
+const AUTO_SYNC_IG_ORDERS_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes (matches catalog sync!)
+
 export async function GET(req: Request) {
   const denied = await requireAdminAuth();
   if (denied) return denied;
@@ -42,22 +47,12 @@ export async function GET(req: Request) {
   try {
     const { searchParams } = new URL(req.url);
     const hours = Math.max(6, Math.min(Number(searchParams.get("hours") || 48), 168));
-    const includeIg = searchParams.get("includeIg") !== "0";
-    const includePending = searchParams.get("includePending") === "1";
-    const cutoffMs = Date.now() - hours * 60 * 60 * 1000;
+    // syncIg=1 (or legacy includeIg=1) triggers live IG DM pull & persists into Supabase ig_pulled_orders
+    const shouldSyncIg =
+      searchParams.get("syncIg") === "1" || searchParams.get("includeIg") === "1";
+    const includePendingWeb = searchParams.get("includePending") === "1";
 
-    const [webOrders, igOrders, dispatches, supaCatalog] = await Promise.all([
-      listWebOrders(100),
-      includeIg ? scanConfirmedIgDmOrdersForBatch(hours) : Promise.resolve([]),
-      listShippingDispatches(300).catch(() => [] as ShippingDispatchRecord[]),
-      getCachedCatalogFromDb().catch(() => null),
-    ]);
-
-    const dispatchById = new Map<string, ShippingDispatchRecord>();
-    for (const d of dispatches) {
-      dispatchById.set(d.entryId, d);
-    }
-
+    const supaCatalog = await getCachedCatalogFromDb().catch(() => null);
     const catalogImageByCode = new Map<string, string>();
     for (const p of supaCatalog?.products ?? []) {
       const k = p.code.trim().toUpperCase().replace(/\s+/g, " ");
@@ -66,18 +61,58 @@ export async function GET(req: Request) {
       }
     }
 
+    let syncedNewCount = 0;
+    if (shouldSyncIg) {
+      const liveIgOrders = await scanConfirmedIgDmOrdersForBatch(hours);
+      if (liveIgOrders.length > 0) {
+        const toSave = liveIgOrders.map((ig) => {
+          const codes = ig.itemCodes.map((c) => c.toUpperCase());
+          const imgs: Record<string, string> = {};
+          for (const c of codes) {
+            const url = catalogImageByCode.get(c);
+            if (url) imgs[c] = url;
+          }
+          return {
+            id: ig.id,
+            customerName: ig.customerName,
+            phone: ig.phone,
+            address: ig.address,
+            postalCode: ig.postalCode,
+            igHandle: ig.igHandle,
+            igScopedId: ig.igScopedId,
+            itemCodes: codes,
+            itemImages: imgs,
+            packingBlock: ig.packingBlock,
+            confirmedAt: ig.confirmedAt,
+          };
+        });
+        const saved = await upsertIgPulledOrders(toSave);
+        syncedNewCount = saved.upserted;
+      }
+    }
+
+    // Always load persistently from Supabase (instant <200ms on every visit!)
+    const [webOrders, savedIgOrders, dispatches] = await Promise.all([
+      listWebOrders(150),
+      listIgPulledOrders({ limit: 300, includeDismissed: false }),
+      listShippingDispatches(300).catch(() => [] as ShippingDispatchRecord[]),
+    ]);
+
+    const dispatchById = new Map<string, ShippingDispatchRecord>();
+    for (const d of dispatches) {
+      dispatchById.set(d.entryId, d);
+    }
+
     const entries: ShippingBatchEntry[] = [];
     const seenKeys = new Set<string>();
 
-    // 1. Confirmed (and optionally pending) Web Orders within timeframe
+    // 1. Confirmed (and optionally pending) Web Orders
     for (const o of webOrders) {
       const isPending =
         o.status === "paid_pending_review" ||
         o.status === "paid_verified" ||
         o.status === "pending_payment";
-      if (o.status !== "confirmed" && !(includePending && isPending)) continue;
-      const ts = new Date(o.updatedAt || o.createdAt).getTime();
-      if (ts < cutoffMs) continue;
+      if (o.status !== "confirmed" && !(includePendingWeb && isPending)) continue;
 
       const codes = o.items.map((it) => it.code.toUpperCase());
       const itemImages: Record<string, string> = {};
@@ -110,19 +145,23 @@ export async function GET(req: Request) {
       });
     }
 
-    // 2. Confirmed IG DM Orders within timeframe (deduplicated against Web Orders)
-    for (const ig of igOrders) {
-      const codes = ig.itemCodes.map((c) => c.toUpperCase());
+    // 2. Persistent Saved IG DM Orders from Supabase (deduplicated against Web Orders)
+    let latestPullMs = 0;
+    for (const ig of savedIgOrders) {
+      const pulledMs = new Date(ig.pulledAt || ig.updatedAt || 0).getTime();
+      if (pulledMs > latestPullMs) latestPullMs = pulledMs;
+
+      const codes = (ig.itemCodes || []).map((c) => c.toUpperCase());
       const exactKey = `${ig.phone}:${[...codes].sort().join(",")}`;
       const overlapsWeb =
         seenKeys.has(exactKey) ||
         (codes.length > 0 && codes.every((c) => seenKeys.has(`${ig.phone}:${c}`)));
       if (overlapsWeb) continue;
 
-      const itemImages: Record<string, string> = {};
+      const itemImages: Record<string, string> = { ...(ig.itemImages || {}) };
       for (const c of codes) {
-        const url = catalogImageByCode.get(c);
-        if (url) itemImages[c] = url;
+        const freshUrl = catalogImageByCode.get(c);
+        if (freshUrl) itemImages[c] = freshUrl;
       }
 
       entries.push({
@@ -147,16 +186,76 @@ export async function GET(req: Request) {
       (a, b) => new Date(b.confirmedAt).getTime() - new Date(a.confirmedAt).getTime()
     );
 
+    const lastIgSyncAt = latestPullMs > 0 ? new Date(latestPullMs).toISOString() : null;
+    const needsAutoSync =
+      !shouldSyncIg &&
+      (!latestPullMs || Date.now() - latestPullMs >= AUTO_SYNC_IG_ORDERS_INTERVAL_MS);
+
     return NextResponse.json({
       ok: true,
       hours,
+      syncedIg: shouldSyncIg,
+      syncedNewCount,
+      lastIgSyncAt,
+      needsAutoSync,
       entries,
       dispatches,
     });
   } catch (err) {
     console.error("[Shipping Batch GET] Error:", err);
     return NextResponse.json(
-      { ok: false, error: "ไม่สามารถดึงรายการสรุปรอบจัดส่งได้" },
+      { ok: false, error: "ไม่สามารถดึงรายการรอบจัดส่งได้" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(req: Request) {
+  const denied = await requireAdminAuth();
+  if (denied) return denied;
+
+  try {
+    const body = (await req.json().catch(() => ({}))) as {
+      id?: string;
+      itemCodes?: string[];
+      packingBlock?: string;
+      dismissed?: boolean;
+    };
+    const id = String(body.id || "").trim();
+    if (!id) {
+      return NextResponse.json({ ok: false, error: "ไม่พบรหัสออเดอร์" }, { status: 400 });
+    }
+
+    let itemImages: Record<string, string> | undefined;
+    if (Array.isArray(body.itemCodes)) {
+      const supaCatalog = await getCachedCatalogFromDb().catch(() => null);
+      const map = new Map<string, string>();
+      for (const p of supaCatalog?.products ?? []) {
+        const k = p.code.trim().toUpperCase().replace(/\s+/g, " ");
+        if (!map.has(k) && p.imageUrl) map.set(k, p.imageUrl);
+      }
+      itemImages = {};
+      for (const raw of body.itemCodes) {
+        const k = raw.trim().toUpperCase().replace(/\s+/g, " ");
+        const u = map.get(k);
+        if (u) itemImages[k] = u;
+      }
+    }
+
+    const updated = await patchIgPulledOrder(id, {
+      itemCodes: Array.isArray(body.itemCodes)
+        ? body.itemCodes.map((c) => c.trim().toUpperCase()).filter(Boolean)
+        : undefined,
+      itemImages,
+      packingBlock: body.packingBlock,
+      dismissed: typeof body.dismissed === "boolean" ? body.dismissed : undefined,
+    });
+
+    return NextResponse.json({ ok: true, order: updated, itemImages });
+  } catch (err) {
+    console.error("[Shipping Batch PATCH] Error:", err);
+    return NextResponse.json(
+      { ok: false, error: "อัปเดตออเดอร์ไม่สำเร็จ" },
       { status: 500 }
     );
   }

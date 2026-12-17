@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAdminAuth } from "@/lib/admin-auth";
 import { sendShippedNotificationToCustomerIgDm } from "@/lib/ig-customer-dm";
 import {
+  deleteShippingDispatch,
   listShippingDispatches,
   upsertShippingDispatch,
   type ShippingDispatchRecord,
@@ -151,6 +152,27 @@ export async function POST(req: Request) {
     console.error("[Shipping Confirm POST] Error:", err);
     return NextResponse.json(
       { ok: false, error: "ยืนยันการจัดส่งไม่สำเร็จ" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function DELETE(req: Request) {
+  const denied = await requireAdminAuth();
+  if (denied) return denied;
+
+  try {
+    const { searchParams } = new URL(req.url);
+    const entryId = (searchParams.get("entryId") || "").trim();
+    if (!entryId) {
+      return NextResponse.json({ ok: false, error: "ไม่พบรหัสออเดอร์" }, { status: 400 });
+    }
+    await deleteShippingDispatch(entryId);
+    return NextResponse.json({ ok: true, entryId });
+  } catch (err) {
+    console.error("[Shipping Confirm DELETE] Error:", err);
+    return NextResponse.json(
+      { ok: false, error: "ย้ายกลับรอจัดส่งไม่สำเร็จ" },
       { status: 500 }
     );
   }

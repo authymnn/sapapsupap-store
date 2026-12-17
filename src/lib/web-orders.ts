@@ -2039,3 +2039,153 @@ export async function upsertShippingDispatch(params: {
   if (!rpc.ok || !rpc.data) return null;
   return mapDispatchRow(rpc.data);
 }
+
+export async function deleteShippingDispatch(entryId: string): Promise<boolean> {
+  if (!entryId) return false;
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return false;
+  const rpc = await supaRpcCall<{ ok?: boolean }>("delete_shipping_dispatch", {
+    entry_id: entryId,
+  });
+  return Boolean(rpc.ok);
+}
+
+// ==================== PERSISTENT PULLED IG DM ORDERS (SUPABASE) ====================
+
+export interface IgPulledOrderRecord {
+  id: string;
+  customerName: string;
+  phone: string;
+  address: string;
+  postalCode?: string;
+  igHandle?: string;
+  igScopedId?: string;
+  itemCodes: string[];
+  itemImages: Record<string, string>;
+  packingBlock: string;
+  confirmedAt: string;
+  dismissed: boolean;
+  codesEditedByAdmin: boolean;
+  pulledAt: string;
+  updatedAt: string;
+}
+
+interface RawIgPulledOrderRow {
+  id: string;
+  customer_name: string;
+  phone: string;
+  address: string;
+  postal_code?: string | null;
+  ig_handle?: string | null;
+  ig_scoped_id?: string | null;
+  item_codes?: string[] | null;
+  item_images?: Record<string, string> | null;
+  packing_block?: string | null;
+  confirmed_at: string;
+  dismissed?: boolean;
+  codes_edited_by_admin?: boolean;
+  pulled_at: string;
+  updated_at: string;
+}
+
+function mapIgPulledOrderRow(r: RawIgPulledOrderRow): IgPulledOrderRecord {
+  return {
+    id: r.id,
+    customerName: r.customer_name || "ลูกค้า",
+    phone: r.phone || "",
+    address: r.address || "",
+    postalCode: r.postal_code || undefined,
+    igHandle: r.ig_handle || undefined,
+    igScopedId: r.ig_scoped_id || undefined,
+    itemCodes: Array.isArray(r.item_codes) ? r.item_codes : [],
+    itemImages:
+      r.item_images && typeof r.item_images === "object" ? r.item_images : {},
+    packingBlock: r.packing_block || "",
+    confirmedAt: r.confirmed_at,
+    dismissed: Boolean(r.dismissed),
+    codesEditedByAdmin: Boolean(r.codes_edited_by_admin),
+    pulledAt: r.pulled_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+export async function listIgPulledOrders(options?: {
+  limit?: number;
+  includeDismissed?: boolean;
+}): Promise<IgPulledOrderRecord[]> {
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return [];
+  const rpc = await supaRpcCall<RawIgPulledOrderRow[]>("list_ig_pulled_orders", {
+    limit: Math.min(Math.max(options?.limit ?? 250, 1), 500),
+    include_dismissed: Boolean(options?.includeDismissed),
+  });
+  if (!rpc.ok || !Array.isArray(rpc.data)) return [];
+  return rpc.data.map(mapIgPulledOrderRow);
+}
+
+export async function upsertIgPulledOrders(
+  orders: Array<{
+    id: string;
+    customerName: string;
+    phone: string;
+    address: string;
+    postalCode?: string;
+    igHandle?: string;
+    igScopedId?: string;
+    itemCodes: string[];
+    itemImages?: Record<string, string>;
+    packingBlock: string;
+    confirmedAt: string;
+  }>
+): Promise<{ ok: boolean; upserted: number }> {
+  if (orders.length === 0) return { ok: true, upserted: 0 };
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return { ok: false, upserted: 0 };
+
+  const payloadOrders = orders.map((o) => ({
+    id: o.id,
+    customer_name: o.customerName,
+    phone: o.phone,
+    address: o.address,
+    postal_code: o.postalCode || "",
+    ig_handle: o.igHandle || "",
+    ig_scoped_id: o.igScopedId || "",
+    item_codes: o.itemCodes,
+    item_images: o.itemImages || {},
+    packing_block: o.packingBlock,
+    confirmed_at: o.confirmedAt,
+  }));
+
+  const rpc = await supaRpcCall<{ ok?: boolean; upserted?: number }>(
+    "upsert_ig_pulled_orders",
+    { orders: payloadOrders }
+  );
+  return rpc.ok ? { ok: true, upserted: rpc.data?.upserted ?? 0 } : { ok: false, upserted: 0 };
+}
+
+export async function patchIgPulledOrder(
+  id: string,
+  patch: {
+    itemCodes?: string[];
+    itemImages?: Record<string, string>;
+    packingBlock?: string;
+    dismissed?: boolean;
+  }
+): Promise<IgPulledOrderRecord | null> {
+  if (!id) return null;
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return null;
+
+  const payload: Record<string, unknown> = { id };
+  if (patch.itemCodes !== undefined) payload.item_codes = patch.itemCodes;
+  if (patch.itemImages !== undefined) payload.item_images = patch.itemImages;
+  if (patch.packingBlock !== undefined) payload.packing_block = patch.packingBlock;
+  if (patch.dismissed !== undefined) payload.dismissed = patch.dismissed;
+
+  const rpc = await supaRpcCall<RawIgPulledOrderRow | null>(
+    "patch_ig_pulled_order",
+    payload
+  );
+  if (!rpc.ok || !rpc.data) return null;
+  return mapIgPulledOrderRow(rpc.data);
+}

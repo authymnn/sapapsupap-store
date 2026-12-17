@@ -1,15 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
+  Archive,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   ChevronUp,
-  ClipboardList,
   Copy,
   Download,
   DownloadCloud,
@@ -18,9 +18,8 @@ import {
   Instagram,
   Loader2,
   MessageCircle,
-  Package,
   Pencil,
-  RefreshCw,
+  Save,
   Search,
   Send,
   Truck,
@@ -31,10 +30,10 @@ import type { ShippingBatchEntry } from "@/app/api/admin/shipping-batch/route";
 import { getThumbUrl } from "@/lib/image-url";
 import type { ShippingDispatchRecord } from "@/lib/web-orders";
 
-const SHOP_LINE_OPENCHAT_URL =
+export const SHOP_LINE_OPENCHAT_URL =
   "https://line.me/ti/g2/S7dUMvJhxJb4REdPgEg5Y2kVS_HOJSZqnhZm_g?utm_source=invitation&utm_medium=link_copy&utm_campaign=default";
 
-const DEFAULT_SHIPPED_TEMPLATE = `จัดส่งให้แล้วครับ📮
+export const DEFAULT_SHIPPED_TEMPLATE = `จัดส่งให้แล้วครับ📮
 
 เช็คได้ที่ ❗️โน้ต LINE OPEN CHAT❗️
 👇🏻👇🏻👇🏻
@@ -56,7 +55,7 @@ const HOUR_OPTIONS = [
 
 const CARRIER_PRESETS = ["Flash", "J&T", "ไปรษณีย์ไทย", "SPX", "Kerry"];
 
-interface DispatchFeedbackRow {
+export interface DispatchFeedbackRow {
   entryId: string;
   customerName: string;
   igHandle?: string;
@@ -75,10 +74,6 @@ interface PhotoLightboxState {
   activeIndex: number;
 }
 
-interface AdminShippingConfirmPanelProps {
-  onOpenQuickBatch?: () => void;
-}
-
 interface PreviewSheet {
   pageIndex: number;
   totalPages: number;
@@ -86,6 +81,17 @@ interface PreviewSheet {
   matchedCount: number;
   missingCodes: string[];
   dataUrl: string;
+}
+
+export interface ShippingQueueSyncSummary {
+  readyToShipCount: number;
+  dispatches: ShippingDispatchRecord[];
+  lastIgSyncAt: string | null;
+}
+
+interface AdminShippingConfirmPanelProps {
+  refreshKey?: number;
+  onDataSync?: (summary: ShippingQueueSyncSummary) => void;
 }
 
 function formatThaiTime(iso: string): string {
@@ -102,6 +108,17 @@ function formatThaiTime(iso: string): string {
   }
 }
 
+function formatRelativeSync(iso: string | null): string {
+  if (!iso) return "ยังไม่เคยดึงจาก IG";
+  const sec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
+  if (sec < 60) return "ซิงก์ IG เมื่อสักครู่";
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `ซิงก์ IG ${min} นาทีที่แล้ว`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `ซิงก์ IG ${hr} ชม. ที่แล้ว`;
+  return `ซิงก์ IG ${formatThaiTime(iso)}`;
+}
+
 function parseCodesInput(raw: string): string[] {
   return raw
     .split(/[,\s/]+/)
@@ -111,13 +128,12 @@ function parseCodesInput(raw: string): string[] {
 
 function rebuildPackingBlockWithCodes(entry: ShippingBatchEntry, codes: string[]): string {
   const lines = entry.packingBlock.split(/\r?\n/);
-  // Replace last non-empty code line if present
   const head = lines.slice(0, 2).join("\n");
   const codeLine = codes.length > 0 ? codes.join(", ") : "(ดูรหัสในแชท)";
   return `${head}\n\n${codeLine}`;
 }
 
-function buildLocalShippedMessage(params: {
+export function buildLocalShippedMessage(params: {
   orderRef?: string;
   itemCodes?: string[];
   trackingNumber?: string;
@@ -156,13 +172,13 @@ function buildLocalShippedMessage(params: {
   return `${infoLines.join("\n")}\n\n${baseBody}`;
 }
 
-function getIgDirectChatUrl(igHandle?: string): string | null {
+export function getIgDirectChatUrl(igHandle?: string): string | null {
   const clean = (igHandle || "").trim().replace(/^@/, "");
   if (!clean) return null;
   return `https://ig.me/m/${encodeURIComponent(clean)}`;
 }
 
-async function copyTextReliable(text: string): Promise<boolean> {
+export async function copyTextReliable(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
     return true;
@@ -185,15 +201,15 @@ async function copyTextReliable(text: string): Promise<boolean> {
 }
 
 export function AdminShippingConfirmPanel({
-  onOpenQuickBatch,
+  refreshKey = 0,
+  onDataSync,
 }: AdminShippingConfirmPanelProps = {}) {
-  const [subTab, setSubTab] = useState<"pending" | "shipped">("pending");
   const [hours, setHours] = useState(48);
-  const [includePending, setIncludePending] = useState(true);
-  const [igPulled, setIgPulled] = useState(false);
-
   const [loading, setLoading] = useState(true);
   const [pullingIg, setPullingIg] = useState(false);
+  const [autoSyncingBg, setAutoSyncingBg] = useState(false);
+  const [lastIgSyncAt, setLastIgSyncAt] = useState<string | null>(null);
+
   const [entries, setEntries] = useState<ShippingBatchEntry[]>([]);
   const [dispatches, setDispatches] = useState<ShippingDispatchRecord[]>([]);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -204,6 +220,8 @@ export function AdminShippingConfirmPanel({
   const [carrierMap, setCarrierMap] = useState<Record<string, string>>({});
   const [codesOverrideMap, setCodesOverrideMap] = useState<Record<string, string>>({});
   const [editingCodeId, setEditingCodeId] = useState<string | null>(null);
+  const [savingCodeId, setSavingCodeId] = useState<string | null>(null);
+  const [dismissingId, setDismissingId] = useState<string | null>(null);
 
   // Message template & Telegram batch options
   const [customDmBody, setCustomDmBody] = useState(DEFAULT_SHIPPED_TEMPLATE);
@@ -225,6 +243,22 @@ export function AdminShippingConfirmPanel({
   const [manualSentIds, setManualSentIds] = useState<Set<string>>(new Set());
   const [lightbox, setLightbox] = useState<PhotoLightboxState | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  const autoSyncTriggeredRef = useRef(false);
+  const onDataSyncRef = useRef(onDataSync);
+  onDataSyncRef.current = onDataSync;
+
+  const notifyParent = useCallback(
+    (list: ShippingBatchEntry[], hist: ShippingDispatchRecord[], syncAt: string | null) => {
+      if (!onDataSyncRef.current) return;
+      onDataSyncRef.current({
+        readyToShipCount: list.filter((e) => !e.dispatch).length,
+        dispatches: hist,
+        lastIgSyncAt: syncAt,
+      });
+    },
+    []
+  );
 
   // Close lightbox / DM modal on Escape key
   useEffect(() => {
@@ -254,54 +288,87 @@ export function AdminShippingConfirmPanel({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [lightbox, dmModalOpen]);
 
-  const fetchOrders = useCallback(
-    async (withIg: boolean, h: number, withPending: boolean) => {
-      if (withIg) setPullingIg(true);
-      else setLoading(true);
-      setFeedback(null);
+  const fetchQueue = useCallback(
+    async (opts: { syncIg: boolean; hoursVal: number; silentBg?: boolean }) => {
+      const { syncIg, hoursVal, silentBg } = opts;
+      if (syncIg) {
+        if (silentBg) setAutoSyncingBg(true);
+        else setPullingIg(true);
+      } else {
+        setLoading(true);
+      }
+      if (!silentBg) setFeedback(null);
+
       try {
         const res = await fetch(
-          `/api/admin/shipping-batch?hours=${h}&includeIg=${withIg ? "1" : "0"}&includePending=${withPending ? "1" : "0"}`,
+          `/api/admin/shipping-batch?hours=${hoursVal}&syncIg=${syncIg ? "1" : "0"}`,
           { cache: "no-store" }
         );
         const data = await res.json().catch(() => null);
         if (!res.ok || !data?.ok) {
-          setFeedback({ type: "err", text: data?.error || "โหลดรายการจัดส่งไม่สำเร็จ" });
+          if (!silentBg) {
+            setFeedback({ type: "err", text: data?.error || "โหลดรายการรอจัดส่งไม่สำเร็จ" });
+          }
           return;
         }
+
         const list: ShippingBatchEntry[] = Array.isArray(data.entries) ? data.entries : [];
-        const hist: ShippingDispatchRecord[] = Array.isArray(data.dispatches) ? data.dispatches : [];
+        const hist: ShippingDispatchRecord[] = Array.isArray(data.dispatches)
+          ? data.dispatches
+          : [];
+        const syncAt: string | null = data.lastIgSyncAt ?? null;
+
         setEntries(list);
         setDispatches(hist);
-        if (withIg) setIgPulled(true);
+        setLastIgSyncAt(syncAt);
 
-        // Pre-select all unshipped entries
         const unshipped = list.filter((e) => !e.dispatch);
-        setSelectedIds(new Set(unshipped.map((e) => e.id)));
+        setSelectedIds((prev) => {
+          if (prev.size === 0 || !silentBg) {
+            return new Set(unshipped.map((e) => e.id));
+          }
+          // Preserve manual deselections during background auto-sync while auto-selecting brand new orders
+          const next = new Set(prev);
+          for (const e of unshipped) {
+            next.add(e.id);
+          }
+          return next;
+        });
 
-        if (withIg) {
-          const igCount = list.filter((e) => e.source === "ig_dm").length;
-          const webCount = list.filter((e) => e.source === "web").length;
+        notifyParent(list, hist, syncAt);
+
+        if (syncIg && !silentBg) {
+          const igReady = unshipped.filter((e) => e.source === "ig_dm").length;
+          const webReady = unshipped.filter((e) => e.source === "web").length;
           setFeedback({
             type: "ok",
-            text: `ดึงออเดอร์เรียบร้อย! พบออเดอร์แชท IG ${igCount} รายการ + ออเดอร์เว็บ ${webCount} รายการ (รอจัดส่ง ${unshipped.length} รายการ)`,
+            text: `ซิงก์ออเดอร์จาก IG ลงฐานข้อมูลแล้ว · รอจัดส่งทั้งหมด ${unshipped.length} รายการ (IG ${igReady} · เว็บ ${webReady})`,
           });
         }
+
+        // 30-minute automatic background sync (matches product catalog sync!)
+        if (!syncIg && data.needsAutoSync && !autoSyncTriggeredRef.current) {
+          autoSyncTriggeredRef.current = true;
+          void fetchQueue({ syncIg: true, hoursVal: 48, silentBg: true });
+        }
       } catch {
-        setFeedback({ type: "err", text: "เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ" });
+        if (!silentBg) {
+          setFeedback({ type: "err", text: "เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ" });
+        }
       } finally {
         setLoading(false);
         setPullingIg(false);
+        setAutoSyncingBg(false);
       }
     },
-    []
+    [notifyParent]
   );
 
-  // Initial load: fetch web orders + shipped history quickly (admin clicks "ดึงออเดอร์จาก IG" to pull IG DM chats in!)
+  // Instant fast load from Supabase on mount + whenever parent confirms web order or undoes shipment
   useEffect(() => {
-    void fetchOrders(false, hours, includePending);
+    void fetchQueue({ syncIg: false, hoursVal: hours });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [refreshKey]);
 
   const getEffectiveCodes = useCallback(
     (entry: ShippingBatchEntry): string[] => {
@@ -312,7 +379,7 @@ export function AdminShippingConfirmPanel({
     [codesOverrideMap]
   );
 
-  // Chronological oldest -> newest so order numbers #1, #2, #3 match printed shipping labels
+  // Chronological oldest -> newest so #1, #2, #3 match printed shipping labels
   const unshippedEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = entries.filter((e) => !e.dispatch);
@@ -325,21 +392,11 @@ export function AdminShippingConfirmPanel({
     });
   }, [entries, searchQuery, getEffectiveCodes]);
 
-  const filteredDispatches = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return dispatches;
-    return dispatches.filter((d) => {
-      const hay = `${d.customerName} ${d.phone} ${d.igHandle || ""} ${d.orderRef} ${d.trackingNumber || ""} ${(d.itemCodes || []).join(" ")}`.toLowerCase();
-      return hay.includes(q);
-    });
-  }, [dispatches, searchQuery]);
-
   const selectedUnshipped = useMemo(
     () => unshippedEntries.filter((e) => selectedIds.has(e.id)),
     [unshippedEntries, selectedIds]
   );
 
-  // Assign deterministic 1-based sequence number to selected items
   const numberedSelected = useMemo(
     () => selectedUnshipped.map((entry, idx) => ({ entry, orderNumber: idx + 1 })),
     [selectedUnshipped]
@@ -380,7 +437,6 @@ export function AdminShippingConfirmPanel({
     igHandle: string | undefined,
     messageText: string
   ) => {
-    // Trigger clipboard copy + window.open synchronously inside click gesture so iOS Safari never blocks popup!
     void copyTextReliable(messageText);
     setCopiedKey(key);
     setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2800);
@@ -395,8 +451,77 @@ export function AdminShippingConfirmPanel({
     } else {
       setFeedback({
         type: "ok",
-        text: "คัดลอกข้อความแจ้งจัดส่งแล้ว (ออเดอร์นี้ยังไม่มีชื่อ @IG — เปิดแอป IG กดวางส่งลูกค้าได้เลยครับ)",
+        text: "คัดลอกข้อความแจ้งจัดส่งแล้ว (เปิดแอป IG กดวางส่งลูกค้าได้เลยครับ)",
       });
+    }
+  };
+
+  const handleSaveEditedCodes = async (entry: ShippingBatchEntry) => {
+    const codes = getEffectiveCodes(entry);
+    const updatedBlock = rebuildPackingBlockWithCodes(entry, codes);
+
+    if (entry.source === "ig_dm") {
+      setSavingCodeId(entry.id);
+      try {
+        const res = await fetch("/api/admin/shipping-batch", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            id: entry.id,
+            itemCodes: codes,
+            packingBlock: updatedBlock,
+          }),
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.ok) {
+          setEntries((prev) =>
+            prev.map((e) =>
+              e.id === entry.id
+                ? {
+                    ...e,
+                    itemCodes: codes,
+                    packingBlock: updatedBlock,
+                    itemImages: { ...(e.itemImages || {}), ...(data.itemImages || {}) },
+                  }
+                : e
+            )
+          );
+          setFeedback({ type: "ok", text: `บันทึกรหัสสินค้า (${codes.join(", ") || "ว่าง"}) ลงฐานข้อมูลแล้ว` });
+        }
+      } catch {
+        // fallback local only
+      } finally {
+        setSavingCodeId(null);
+      }
+    }
+    setEditingCodeId(null);
+  };
+
+  const handleDismissIgOrder = async (entry: ShippingBatchEntry) => {
+    if (entry.source !== "ig_dm") return;
+    setDismissingId(entry.id);
+    try {
+      const res = await fetch("/api/admin/shipping-batch", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: entry.id, dismissed: true }),
+      });
+      if (res.ok) {
+        const nextEntries = entries.filter((e) => e.id !== entry.id);
+        setEntries(nextEntries);
+        setSelectedIds((prev) => {
+          const next = new Set(prev);
+          next.delete(entry.id);
+          return next;
+        });
+        notifyParent(nextEntries, dispatches, lastIgSyncAt);
+        setFeedback({
+          type: "ok",
+          text: `นำออเดอร์ของ ${entry.customerName} ออกจากคิวรอส่งแล้ว (เช่น ฝากถุงไว้ก่อน)`,
+        });
+      }
+    } finally {
+      setDismissingId(null);
     }
   };
 
@@ -421,18 +546,12 @@ export function AdminShippingConfirmPanel({
     setLoadingPreview(true);
     setFeedback(null);
     try {
-      const todayTh = new Intl.DateTimeFormat("th-TH", {
-        timeZone: "Asia/Bangkok",
-        day: "numeric",
-        month: "short",
-        year: "2-digit",
-      }).format(new Date());
       const res = await fetch("/api/admin/shipping-batch", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          title: `รอบจัดส่ง (${todayTh})`,
           previewPhotosOnly: true,
+          title: `สรุปรอบจัดส่ง (${numberedSelected.length} ออเดอร์)`,
           orders: numberedSelected.map(({ entry, orderNumber }) =>
             buildOrderPayload(entry, orderNumber)
           ),
@@ -440,18 +559,19 @@ export function AdminShippingConfirmPanel({
       });
       const data = await res.json().catch(() => null);
       if (!res.ok || !data?.ok) {
-        setFeedback({ type: "err", text: data?.error || "สร้างรูป Packing Sheet ไม่สำเร็จ" });
+        setFeedback({ type: "err", text: data?.error || "สร้างตัวอย่างรูปสินค้าไม่สำเร็จ" });
         return;
       }
-      setPreviewSheets(Array.isArray(data.sheets) ? data.sheets : []);
-      if (!data.sheets?.length) {
+      const sheets: PreviewSheet[] = Array.isArray(data.sheets) ? data.sheets : [];
+      setPreviewSheets(sheets);
+      if (sheets.length === 0) {
         setFeedback({
           type: "err",
-          text: "ยังไม่มีรหัสสินค้า (เช่น L240.26) ในออเดอร์ที่เลือก — กดปุ่ม 'แก้รหัส' เพื่อกรอกรหัสเสื้อก่อนสร้างรูปครับ",
+          text: "ยังไม่มีรหัสสินค้าในรายการที่เลือก — กด 'แก้รหัส' เพื่อใส่เลขล็อตก่อนนะครับ",
         });
       }
     } catch {
-      setFeedback({ type: "err", text: "เชื่อมต่อไม่สำเร็จ" });
+      setFeedback({ type: "err", text: "โหลดตัวอย่างรูปสินค้าไม่สำเร็จ" });
     } finally {
       setLoadingPreview(false);
     }
@@ -461,7 +581,6 @@ export function AdminShippingConfirmPanel({
     if (numberedSelected.length === 0) return;
     setSendingTg(true);
     setFeedback(null);
-    setLastDmResults([]);
     try {
       const todayTh = new Intl.DateTimeFormat("th-TH", {
         timeZone: "Asia/Bangkok",
@@ -504,7 +623,7 @@ export function AdminShippingConfirmPanel({
           setShowSentInDmModal(false);
           setDmModalOpen(true);
         }
-        await fetchOrders(igPulled, hours, includePending);
+        await fetchQueue({ syncIg: false, hoursVal: hours });
       }
     } catch {
       setFeedback({ type: "err", text: "เชื่อมต่อ Telegram ไม่สำเร็จ" });
@@ -552,36 +671,33 @@ export function AdminShippingConfirmPanel({
         setDmModalOpen(true);
       }
 
-      // Update local state immediately so confirmed orders move cleanly to "จัดส่งแล้ว"
       const dispatchMap = new Map<string, ShippingDispatchRecord>();
       for (const r of data.results || []) {
         if (r.dispatch) dispatchMap.set(r.entryId, r.dispatch);
       }
-      setEntries((prev) =>
-        prev.map((e) => (dispatchMap.has(e.id) ? { ...e, dispatch: dispatchMap.get(e.id)! } : e))
+
+      const nextEntries = entries.map((e) =>
+        dispatchMap.has(e.id) ? { ...e, dispatch: dispatchMap.get(e.id)! } : e
       );
-      setDispatches((prev) => {
-        const next = [...prev];
-        for (const d of dispatchMap.values()) {
-          const idx = next.findIndex((x) => x.entryId === d.entryId);
-          if (idx >= 0) next[idx] = d;
-          else next.unshift(d);
-        }
-        return next;
-      });
+      const nextDispatches = [...dispatches];
+      for (const d of dispatchMap.values()) {
+        const idx = nextDispatches.findIndex((x) => x.entryId === d.entryId);
+        if (idx >= 0) nextDispatches[idx] = d;
+        else nextDispatches.unshift(d);
+      }
+
+      setEntries(nextEntries);
+      setDispatches(nextDispatches);
       setSelectedIds((prev) => {
         const next = new Set(prev);
         for (const t of targets) next.delete(t.entry.id);
         return next;
       });
+      notifyParent(nextEntries, nextDispatches, lastIgSyncAt);
 
       setFeedback({
         type: "ok",
-        text: `ยืนยันจัดส่งแล้ว ${data.total} ออเดอร์ · ส่งแจ้งเตือนเข้าแชท IG สำเร็จ ${data.sentCount}/${data.total} ราย${
-          data.failedCount > 0
-            ? ` (อีก ${data.failedCount} รายเกิน 24 ชม. หรือยังไม่พบแชท — กดปุ่มก๊อปวางด้านล่างได้เลย)`
-            : ""
-        }`,
+        text: `ยืนยันจัดส่งแล้ว ${data.total} ออเดอร์ (ย้ายไปแท็บ "ประวัติทั้งหมด" แล้ว) · แจ้งแชท IG สำเร็จ ${data.sentCount}/${data.total} ราย`,
       });
     } catch {
       setFeedback({ type: "err", text: "เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ" });
@@ -591,169 +707,82 @@ export function AdminShippingConfirmPanel({
     }
   };
 
-  const handleResendDispatchDm = async (d: ShippingDispatchRecord) => {
-    setConfirmingSingleId(d.entryId);
-    setFeedback(null);
-    try {
-      const tracking = (trackingMap[d.entryId] ?? d.trackingNumber ?? "").trim();
-      const carrier = (carrierMap[d.entryId] ?? d.carrier ?? "").trim();
-      const res = await fetch("/api/admin/shipping-confirm", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          sendIgDm: true,
-          customDmBody,
-          orders: [
-            {
-              entryId: d.entryId,
-              source: d.source,
-              orderRef: d.orderRef,
-              customerName: d.customerName,
-              phone: d.phone,
-              igHandle: d.igHandle,
-              igScopedId: d.igScopedId,
-              itemCodes: d.itemCodes,
-              trackingNumber: tracking || undefined,
-              carrier: carrier || undefined,
-            },
-          ],
-        }),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.ok) {
-        setFeedback({ type: "err", text: data?.error || "ส่งซ้ำไม่สำเร็จ" });
-        return;
-      }
-      const r = data.results?.[0];
-      if (r?.dispatch) {
-        setDispatches((prev) =>
-          prev.map((x) => (x.entryId === d.entryId ? r.dispatch : x))
-        );
-      }
-      setLastDmResults(r ? [{ ...r, itemCodes: d.itemCodes }] : []);
-      if (r && !r.sent) {
-        setManualSentIds(new Set());
-        setShowSentInDmModal(false);
-        setDmModalOpen(true);
-      }
-      setFeedback({
-        type: r?.sent ? "ok" : "err",
-        text: r?.sent
-          ? `ส่งแจ้งเตือนจัดส่งเข้าแชท IG ${d.igHandle ? `@${d.igHandle}` : d.customerName} เรียบร้อยแล้ว!`
-          : `ส่งแชท IG ไม่สำเร็จ (${r?.reason === "outside_24h" ? "เกิน 24 ชม. ตามกฎ Meta" : r?.error || "ยังไม่พบแชท"}) — กดปุ่มก๊อปวางได้เลย`,
-      });
-    } catch {
-      setFeedback({ type: "err", text: "เชื่อมต่อไม่สำเร็จ" });
-    } finally {
-      setConfirmingSingleId(null);
-    }
-  };
-
   return (
-    <section className="space-y-3.5">
-      {/* Step 1 Hero: Pull Orders from IG DM + Timeframe Controls */}
-      <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 shadow-2xs sm:p-4 dark:border-[#2C2A26] dark:bg-[#191816]">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex items-start gap-2.5">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-600 to-[#233754] text-white shadow-xs">
-              <Truck className="h-5 w-5" />
+    <div className="space-y-3">
+      {/* Compact Unified Queue Control Card */}
+      <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 shadow-2xs dark:border-[#2C2A26] dark:bg-[#191816]">
+        {/* Row 1: Sync status + On-demand Pull IG + Search */}
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={pullingIg || autoSyncingBg}
+              onClick={() => void fetchQueue({ syncIg: true, hoursVal: hours })}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3 py-1.5 text-xs font-extrabold text-white shadow-xs transition hover:brightness-105 disabled:opacity-55"
+            >
+              {pullingIg || autoSyncingBg ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <DownloadCloud className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {pullingIg
+                  ? "กำลังดึงออเดอร์ IG..."
+                  : autoSyncingBg
+                  ? "กำลังซิงก์ IG อัตโนมัติ..."
+                  : "ดึงออเดอร์ใหม่จาก IG"}
+              </span>
+            </button>
+
+            <select
+              aria-label="ช่วงเวลาย้อนหลังดึงแชท IG"
+              value={hours}
+              onChange={(e) => setHours(Number(e.target.value))}
+              className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2 py-1.5 text-[11px] font-bold text-stone-700 dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-200"
+            >
+              {HOUR_OPTIONS.map((opt) => (
+                <option key={opt.hours} value={opt.hours}>
+                  ย้อนหลัง {opt.label}
+                </option>
+              ))}
+            </select>
+
+            <span className="text-[11px] font-medium text-stone-400 dark:text-stone-500">
+              · {formatRelativeSync(lastIgSyncAt)} (อัปเดตอัตโนมัติทุก 30 นาที)
             </span>
-            <div>
-              <h2 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
-                ยืนยันจัดส่ง &amp; รวบรวมออเดอร์จาก IG
-              </h2>
-              <p className="text-[11px] text-stone-500 dark:text-stone-400">
-                1) กดดึงออเดอร์จากแชท IG มารวมกับออเดอร์เว็บ → 2) ส่งสรุปพร้อมรูปเสื้อเข้า Telegram → 3) ใส่ Tracking &amp; กดยืนยันจัดส่งเพื่อแจ้งแชทลูกค้าอัตโนมัติ
-              </p>
-            </div>
           </div>
 
-          <button
-            type="button"
-            disabled={pullingIg}
-            onClick={() => void fetchOrders(true, hours, includePending)}
-            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-4 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:brightness-105 active:scale-[0.98] disabled:opacity-55"
-          >
-            {pullingIg ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <DownloadCloud className="h-4 w-4" />
-            )}
-            <span>
-              {pullingIg
-                ? "กำลังดึงออเดอร์จากแชท IG..."
-                : igPulled
-                ? "ดึงออเดอร์ IG อัปเดตใหม่"
-                : "ดึงออเดอร์จากแชท IG มารวมที่นี่"}
-            </span>
-          </button>
-        </div>
-
-        {/* Timeframe & Filter Controls */}
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[#F1EDE5] pt-3 dark:border-[#282623]">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] font-bold text-stone-500 dark:text-stone-400">ย้อนหลัง:</span>
-            {HOUR_OPTIONS.map((opt) => (
-              <button
-                key={opt.hours}
-                type="button"
-                onClick={() => {
-                  setHours(opt.hours);
-                  void fetchOrders(igPulled, opt.hours, includePending);
-                }}
-                className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
-                  hours === opt.hours
-                    ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
-                    : "bg-[#FAF8F4] text-stone-600 ring-1 ring-[#E2DCD1] dark:bg-[#22201D] dark:text-stone-300 dark:ring-[#34312D]"
-                }`}
-              >
-                {opt.label}
-              </button>
-            ))}
-
-            <label className="ml-1 inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#FAF8F4] px-2 py-1 text-[11px] font-semibold text-stone-600 ring-1 ring-[#E2DCD1] dark:bg-[#22201D] dark:text-stone-300 dark:ring-[#34312D]">
+          <div className="flex items-center gap-1.5">
+            <div className="relative flex-1 sm:w-56">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
               <input
-                type="checkbox"
-                checked={includePending}
-                onChange={(e) => {
-                  setIncludePending(e.target.checked);
-                  void fetchOrders(igPulled, hours, e.target.checked);
-                }}
-                className="accent-amber-600"
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="ค้นหาชื่อ, เบอร์, @IG, L240..."
+                className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] py-1.5 pr-2.5 pl-8 text-xs text-[#181715] placeholder:text-stone-400 focus:border-[#181715] focus:bg-white focus:outline-none dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
               />
-              <span>รวมออเดอร์เว็บรอยืนยัน</span>
-            </label>
-          </div>
+            </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {onOpenQuickBatch && (
-              <button
-                type="button"
-                onClick={onOpenQuickBatch}
-                className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800 transition hover:bg-emerald-100 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300"
-              >
-                <ClipboardList className="h-3.5 w-3.5" />
-                <span>สรุปรอบส่ง (แบบย่อ)</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={() => setShowTemplateEditor((v) => !v)}
-              className="inline-flex items-center gap-1 rounded-lg border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:border-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-200"
+              title="แก้ไขข้อความแจ้งจัดส่งให้ลูกค้า"
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-[11px] font-bold text-stone-700 hover:border-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-200"
             >
               <MessageCircle className="h-3.5 w-3.5 text-pink-600 dark:text-pink-400" />
-              <span>ข้อความแจ้งลูกค้า</span>
+              <span className="hidden sm:inline">ข้อความแจ้ง</span>
               {showTemplateEditor ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
             </button>
           </div>
         </div>
 
-        {/* Editable Customer DM Message Template */}
+        {/* Collapsible Customer DM Template Editor */}
         {showTemplateEditor && (
           <div className="mt-3 rounded-2xl border border-pink-200 bg-pink-50/40 p-3 dark:border-pink-900/50 dark:bg-pink-950/20">
             <div className="flex items-center justify-between gap-2">
               <p className="text-[11px] font-extrabold text-pink-900 dark:text-pink-300">
-                ข้อความที่จะส่งเข้าแชท IG ลูกค้าอัตโนมัติเมื่อกดยืนยันจัดส่ง (ระบบแทรกเลขออเดอร์ + เลข Tracking ด้านบนให้เอง)
+                ข้อความที่จะส่งเข้าแชท IG ลูกค้าเมื่อกดยืนยันจัดส่ง (ระบบแทรกรหัสสินค้า + เลข Tracking ให้ด้านบนเอง)
               </p>
               <button
                 type="button"
@@ -769,6 +798,129 @@ export function AdminShippingConfirmPanel({
               onChange={(e) => setCustomDmBody(e.target.value)}
               className="mt-2 w-full rounded-xl border border-[#DFD8CC] bg-white p-2.5 font-sans text-xs leading-relaxed text-[#181715] focus:border-[#181715] focus:outline-none dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-100"
             />
+          </div>
+        )}
+
+        {/* Row 2: Select All + Packing Tools + 2 Primary Actions (only when queue has orders) */}
+        {unshippedEntries.length > 0 && (
+          <div className="mt-3 space-y-2.5 border-t border-[#F1EDE5] pt-3 dark:border-[#282623]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSelectedIds(
+                      selectedIds.size === unshippedEntries.length
+                        ? new Set()
+                        : new Set(unshippedEntries.map((e) => e.id))
+                    )
+                  }
+                  className="rounded-lg bg-[#FAF8F4] px-2.5 py-1 font-bold text-emerald-700 ring-1 ring-[#E2DCD1] dark:bg-[#22201D] dark:text-emerald-400 dark:ring-[#34312D]"
+                >
+                  {selectedIds.size === unshippedEntries.length
+                    ? "ยกเลิกเลือกทั้งหมด"
+                    : `เลือกทั้งหมด (${unshippedEntries.length})`}
+                </button>
+                <span className="font-semibold text-stone-500 dark:text-stone-400">
+                  เลือกแล้ว <strong className="text-[#181715] dark:text-white">{numberedSelected.length}</strong> ออเดอร์ (รันเลข 1 → {numberedSelected.length})
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={numberedSelected.length === 0}
+                  onClick={() => void handleCopy("batch_text", compiledBatchText)}
+                  className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-[11px] font-bold text-[#181715] disabled:opacity-40 dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                >
+                  {copiedKey === "batch_text" ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-emerald-600" />
+                      <span>ก๊อปรันเลขแล้ว</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" />
+                      <span>ก๊อปที่อยู่รันเลข</span>
+                    </>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={loadingPreview || numberedSelected.length === 0}
+                  onClick={() => void handlePreviewPhotos()}
+                  className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-900 disabled:opacity-40 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200"
+                >
+                  {loadingPreview ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <ImageIcon className="h-3.5 w-3.5" />
+                  )}
+                  <span>ดูรูปเสื้อ+เลขล็อต</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3 text-[11px]">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-stone-700 dark:text-stone-300">
+                <input
+                  type="checkbox"
+                  checked={includePhotosTg}
+                  onChange={(e) => setIncludePhotosTg(e.target.checked)}
+                  className="accent-sky-600"
+                />
+                <span>แนบแผ่นรูปเสื้อ + เลขลำดับ + เลขล็อตส่ง Telegram</span>
+              </label>
+
+              <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-pink-800 dark:text-pink-300">
+                <input
+                  type="checkbox"
+                  checked={notifyCustomersOnBatch}
+                  onChange={(e) => setNotifyCustomersOnBatch(e.target.checked)}
+                  className="accent-pink-600"
+                />
+                <span>แจ้งแชท IG ลูกค้าทันทีตอนกดส่งสรุป TG</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                disabled={sendingTg || numberedSelected.length === 0}
+                onClick={() => void handleSendSummaryToTelegram()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-sky-700 disabled:opacity-45"
+              >
+                {sendingTg ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Send className="h-4 w-4" />
+                )}
+                <span>
+                  {sendingTg
+                    ? "กำลังส่งสรุป & รูปเสื้อเข้า TG..."
+                    : `ส่งสรุปรันเลข${includePhotosTg ? " + รูปเสื้อ" : ""}เข้า Telegram (${numberedSelected.length})`}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={confirmingAll || numberedSelected.length === 0}
+                onClick={() => void handleConfirmShipOrders(numberedSelected)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-45"
+              >
+                {confirmingAll ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Truck className="h-4 w-4" />
+                )}
+                <span>
+                  {confirmingAll
+                    ? "กำลังยืนยัน & แจ้งแชท IG ลูกค้า..."
+                    : `ยืนยันจัดส่งแล้ว (${numberedSelected.length}) + แจ้งแชท IG`}
+                </span>
+              </button>
+            </div>
           </div>
         )}
 
@@ -790,7 +942,7 @@ export function AdminShippingConfirmPanel({
         )}
       </div>
 
-      {/* Per-Customer IG DM Delivery Summary Banner + Quick Re-open Checklist Modal */}
+      {/* Meta-Blocked / Unnotified IG DM Summary Banner (re-opens checklist modal anytime) */}
       {lastDmResults.length > 0 && (() => {
         const failedRows = lastDmResults.filter((r) => !r.sent);
         const sentRows = lastDmResults.filter((r) => r.sent);
@@ -806,7 +958,7 @@ export function AdminShippingConfirmPanel({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p className="text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
-                  ผลการแจ้งเตือนเข้าแชท IG: สำเร็จอัตโนมัติ {sentRows.length}/{lastDmResults.length} ราย
+                  ผลการแจ้งเตือนแชท IG: อัตโนมัติ {sentRows.length}/{lastDmResults.length} ราย
                   {failedRows.length > 0 && (
                     <span className="ml-1.5 text-amber-800 dark:text-amber-300">
                       · ยังไม่ได้แจ้ง (ติดกฎ Meta) {failedRows.length} ราย
@@ -848,679 +1000,387 @@ export function AdminShippingConfirmPanel({
         );
       })()}
 
-      {/* Sub-tabs: รอจัดส่ง / จัดส่งแล้ว + Search */}
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div className="grid grid-cols-2 gap-1.5 sm:flex">
-          <button
-            type="button"
-            onClick={() => setSubTab("pending")}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-              subTab === "pending"
-                ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
-                : "bg-white text-stone-700 ring-1 ring-[#E6E0D5] dark:bg-[#191816] dark:text-stone-300 dark:ring-[#2C2A26]"
-            }`}
-          >
-            <Package className="h-3.5 w-3.5" />
-            <span>รอจัดส่ง ({unshippedEntries.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubTab("shipped")}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition ${
-              subTab === "shipped"
-                ? "bg-emerald-600 text-white"
-                : "bg-white text-stone-700 ring-1 ring-[#E6E0D5] dark:bg-[#191816] dark:text-stone-300 dark:ring-[#2C2A26]"
-            }`}
-          >
-            <CheckCircle2 className="h-3.5 w-3.5" />
-            <span>จัดส่งแล้ว ({dispatches.length})</span>
-          </button>
-        </div>
-
-        <div className="relative w-full sm:w-64">
-          <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="ค้นหาชื่อ, เบอร์, @IG, รหัส L240..."
-            className="w-full rounded-xl border border-[#DFD8CC] bg-white py-2 pr-3 pl-8 text-xs text-[#181715] placeholder:text-stone-400 focus:border-[#181715] focus:outline-none dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-100"
-          />
-        </div>
-      </div>
-
-      {/* ==================== SUB-TAB: PENDING SHIPMENT ==================== */}
-      {subTab === "pending" && (
-        <div className="space-y-3">
-          {!igPulled && !loading && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-pink-200 bg-pink-50/70 px-3.5 py-2.5 text-xs dark:border-pink-900/60 dark:bg-pink-950/30">
-              <div className="flex items-center gap-2 text-pink-900 dark:text-pink-200">
-                <Instagram className="h-4 w-4 shrink-0 text-pink-600 dark:text-pink-400" />
-                <span>
-                  ตอนนี้แสดงเฉพาะออเดอร์หน้าเว็บ — กดปุ่ม <strong>ดึงออเดอร์จากแชท IG</strong> เพื่อรวมลูกค้าที่โอนผ่านแชท IG เข้ามาจัดส่งพร้อมกันครับ
-                </span>
-              </div>
-              <button
-                type="button"
-                disabled={pullingIg}
-                onClick={() => void fetchOrders(true, hours, includePending)}
-                className="rounded-lg bg-pink-600 px-3 py-1 text-[11px] font-extrabold text-white hover:bg-pink-700 disabled:opacity-50"
+      {/* Packing Photo Sheet Preview (click to zoom full-screen) */}
+      {previewSheets.length > 0 && (
+        <div className="rounded-2xl border border-amber-200 bg-amber-50/40 p-3.5 dark:border-amber-800/60 dark:bg-amber-950/20">
+          <div className="mb-2 flex items-center justify-between">
+            <p className="text-xs font-extrabold text-amber-950 dark:text-amber-200">
+              👕 แผ่นรูปตัวเสื้อ + เลขลำดับ &amp; เลขล็อต ({previewSheets.length} แผ่น)
+            </p>
+            <button
+              type="button"
+              onClick={() => setPreviewSheets([])}
+              className="text-[11px] font-bold text-stone-500 hover:text-stone-800"
+            >
+              ปิดตัวอย่าง
+            </button>
+          </div>
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {previewSheets.map((sh, shIdx) => (
+              <div
+                key={sh.pageIndex}
+                className="overflow-hidden rounded-xl border border-[#E6E0D5] bg-white p-2 dark:border-[#302D29] dark:bg-[#191816]"
               >
-                ดึงจาก IG เลย
-              </button>
-            </div>
-          )}
-
-          {loading ? (
-            <div className="flex items-center justify-center rounded-2xl border border-[#E6E0D5] bg-white py-12 text-xs font-semibold text-stone-500 dark:border-[#2C2A26] dark:bg-[#191816]">
-              <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              กำลังโหลดรายการรอจัดส่ง...
-            </div>
-          ) : unshippedEntries.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-[#DFD8CC] bg-white py-12 text-center dark:border-[#34312D] dark:bg-[#191816]">
-              <Truck className="mx-auto h-8 w-8 text-stone-400" />
-              <p className="mt-2 text-sm font-bold text-stone-700 dark:text-stone-200">
-                ไม่มีออเดอร์ค้างรอจัดส่งในช่วง {hours} ชม. นี้
-              </p>
-              <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
-                ลองกด &quot;ดึงออเดอร์จากแชท IG มารวมที่นี่&quot; หรือขยายช่วงเวลาเป็น 3 วัน / 7 วันด้านบน
-              </p>
-            </div>
-          ) : (
-            <>
-              {/* Select All + Packing Toolbar */}
-              <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 shadow-2xs dark:border-[#2C2A26] dark:bg-[#191816]">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setSelectedIds(
-                          selectedIds.size === unshippedEntries.length
-                            ? new Set()
-                            : new Set(unshippedEntries.map((e) => e.id))
-                        )
-                      }
-                      className="rounded-lg bg-[#FAF8F4] px-2.5 py-1 font-bold text-emerald-700 ring-1 ring-[#E2DCD1] dark:bg-[#22201D] dark:text-emerald-400 dark:ring-[#34312D]"
-                    >
-                      {selectedIds.size === unshippedEntries.length
-                        ? "ยกเลิกเลือกทั้งหมด"
-                        : `เลือกทั้งหมด (${unshippedEntries.length})`}
-                    </button>
-                    <span className="font-semibold text-stone-500 dark:text-stone-400">
-                      เลือกแล้ว <strong className="text-[#181715] dark:text-white">{numberedSelected.length}</strong> ออเดอร์ (รันเลข 1 → {numberedSelected.length})
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={numberedSelected.length === 0}
-                      onClick={() => void handleCopy("batch_text", compiledBatchText)}
-                      className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-[11px] font-bold text-[#181715] disabled:opacity-40 dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
-                    >
-                      {copiedKey === "batch_text" ? (
-                        <>
-                          <Check className="h-3.5 w-3.5 text-emerald-600" />
-                          <span>ก๊อปรันเลขแล้ว</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3.5 w-3.5" />
-                          <span>ก๊อปที่อยู่รันเลข</span>
-                        </>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={loadingPreview || numberedSelected.length === 0}
-                      onClick={() => void handlePreviewPhotos()}
-                      className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-900 disabled:opacity-40 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200"
-                    >
-                      {loadingPreview ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <ImageIcon className="h-3.5 w-3.5" />
-                      )}
-                      <span>ดูรูปเสื้อ+เลขล็อต</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Telegram + Auto-DM Options Row */}
-                <div className="mt-2.5 flex flex-wrap items-center gap-3 border-t border-[#F1EDE5] pt-2.5 text-[11px] dark:border-[#282623]">
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-stone-700 dark:text-stone-300">
-                    <input
-                      type="checkbox"
-                      checked={includePhotosTg}
-                      onChange={(e) => setIncludePhotosTg(e.target.checked)}
-                      className="accent-sky-600"
-                    />
-                    <span>แนบรูปตัวเสื้อ + เลขลำดับ + เลขล็อต ส่งเข้า Telegram ด้วย</span>
-                  </label>
-
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-pink-800 dark:text-pink-300">
-                    <input
-                      type="checkbox"
-                      checked={notifyCustomersOnBatch}
-                      onChange={(e) => setNotifyCustomersOnBatch(e.target.checked)}
-                      className="accent-pink-600"
-                    />
-                    <span>แจ้งแชทลูกค้า &quot;จัดส่งให้แล้วครับ📮&quot; ทันทีตอนกดส่งสรุป TG</span>
-                  </label>
-                </div>
-
-                {/* Primary 2 Action Buttons */}
-                <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                  <button
-                    type="button"
-                    disabled={sendingTg || numberedSelected.length === 0}
-                    onClick={() => void handleSendSummaryToTelegram()}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-sky-700 disabled:opacity-45"
+                <button
+                  type="button"
+                  onClick={() =>
+                    setLightbox({
+                      title: `แผ่นรูปสินค้าสำหรับแพ็ค (${sh.pageIndex}/${sh.totalPages})`,
+                      subtitle: `พบรูป ${sh.matchedCount} ตัว`,
+                      items: previewSheets.map((s) => ({
+                        label: `แผ่น ${s.pageIndex}/${s.totalPages}`,
+                        imageUrl: s.dataUrl,
+                        downloadName: `packing-sheet-${s.pageIndex}.jpg`,
+                      })),
+                      activeIndex: shIdx,
+                    })
+                  }
+                  className="group relative block w-full cursor-zoom-in overflow-hidden rounded-lg"
+                >
+                  <img
+                    src={sh.dataUrl}
+                    alt={`Packing Sheet ${sh.pageIndex}`}
+                    className="w-full rounded-lg object-contain transition group-hover:brightness-95"
+                  />
+                  <span className="absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs">
+                    <ZoomIn className="h-3 w-3" />
+                    <span>แตะขยาย</span>
+                  </span>
+                </button>
+                <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
+                  <span className="font-semibold text-stone-600 dark:text-stone-300">
+                    แผ่น {sh.pageIndex}/{sh.totalPages} · พบรูป {sh.matchedCount} ตัว
+                  </span>
+                  <a
+                    href={sh.dataUrl}
+                    download={`packing-sheet-${sh.pageIndex}.jpg`}
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#181715] px-2.5 py-1 font-bold text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                   >
-                    {sendingTg ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Send className="h-4 w-4" />
-                    )}
-                    <span>
-                      {sendingTg
-                        ? "กำลังส่งสรุป & รูปเสื้อเข้า TG..."
-                        : `ส่งสรุปรันเลข${includePhotosTg ? " + รูปเสื้อ" : ""}เข้า Telegram (${numberedSelected.length})`}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={confirmingAll || numberedSelected.length === 0}
-                    onClick={() => void handleConfirmShipOrders(numberedSelected)}
-                    className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-45"
-                  >
-                    {confirmingAll ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Truck className="h-4 w-4" />
-                    )}
-                    <span>
-                      {confirmingAll
-                        ? "กำลังยืนยัน & ส่งแชท IG ลูกค้า..."
-                        : `ยืนยันจัดส่งแล้ว (${numberedSelected.length}) + แจ้งแชท IG อัตโนมัติ`}
-                    </span>
-                  </button>
+                    <Download className="h-3 w-3" />
+                    <span>บันทึกรูป</span>
+                  </a>
                 </div>
               </div>
-
-              {/* Packing Photo Sheet Preview (when clicked) */}
-              {previewSheets.length > 0 && (
-                <div className="rounded-2xl border border-amber-200 bg-amber-50/40 p-3.5 dark:border-amber-800/60 dark:bg-amber-950/20">
-                  <div className="mb-2 flex items-center justify-between">
-                    <p className="text-xs font-extrabold text-amber-950 dark:text-amber-200">
-                      👕 ตัวอย่างรูปตัวเสื้อ + เลขลำดับ &amp; เลขล็อต ({previewSheets.length} แผ่น)
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => setPreviewSheets([])}
-                      className="text-[11px] font-bold text-stone-500 hover:text-stone-800"
-                    >
-                      ปิดตัวอย่าง
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                    {previewSheets.map((sh, shIdx) => (
-                      <div
-                        key={sh.pageIndex}
-                        className="overflow-hidden rounded-xl border border-[#E6E0D5] bg-white p-2 dark:border-[#302D29] dark:bg-[#191816]"
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setLightbox({
-                              title: `แผ่นรูปสินค้าสำหรับแพ็ค (${sh.pageIndex}/${sh.totalPages})`,
-                              subtitle: `พบรูป ${sh.matchedCount} ตัว`,
-                              items: previewSheets.map((s) => ({
-                                label: `แผ่น ${s.pageIndex}/${s.totalPages}`,
-                                imageUrl: s.dataUrl,
-                                downloadName: `packing-sheet-${s.pageIndex}.jpg`,
-                              })),
-                              activeIndex: shIdx,
-                            })
-                          }
-                          className="group relative block w-full cursor-zoom-in overflow-hidden rounded-lg"
-                        >
-                          <img
-                            src={sh.dataUrl}
-                            alt={`Packing Sheet ${sh.pageIndex}`}
-                            className="w-full rounded-lg object-contain transition group-hover:brightness-95"
-                          />
-                          <span className="absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs">
-                            <ZoomIn className="h-3 w-3" />
-                            <span>แตะขยาย</span>
-                          </span>
-                        </button>
-                        <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
-                          <span className="font-semibold text-stone-600 dark:text-stone-300">
-                            แผ่น {sh.pageIndex}/{sh.totalPages} · พบรูป {sh.matchedCount} ตัว
-                          </span>
-                          <a
-                            href={sh.dataUrl}
-                            download={`packing-sheet-${sh.pageIndex}.jpg`}
-                            className="inline-flex items-center gap-1 rounded-lg bg-[#181715] px-2.5 py-1 font-bold text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
-                          >
-                            <Download className="h-3 w-3" />
-                            <span>บันทึกรูป</span>
-                          </a>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Individual Numbered Order Cards with Tracking Inputs */}
-              <div className="space-y-2.5">
-                {unshippedEntries.map((entry) => {
-                  const checked = selectedIds.has(entry.id);
-                  const seqNum =
-                    numberedSelected.find((x) => x.entry.id === entry.id)?.orderNumber ?? null;
-                  const codes = getEffectiveCodes(entry);
-                  const isSingleBusy = confirmingSingleId === entry.id;
-                  const isEditingCode = editingCodeId === entry.id;
-
-                  return (
-                    <div
-                      key={entry.id}
-                      className={`rounded-2xl border bg-white p-3.5 shadow-2xs transition dark:bg-[#191816] ${
-                        checked
-                          ? "border-emerald-300 ring-1 ring-emerald-500/15 dark:border-emerald-800/70"
-                          : "border-[#E6E0D5] opacity-70 dark:border-[#2C2A26]"
-                      }`}
-                    >
-                      <div className="flex items-start gap-2.5">
-                        <div className="flex flex-col items-center gap-1.5 pt-0.5">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleSelect(entry.id)}
-                            className="h-4 w-4 accent-emerald-600"
-                          />
-                          {seqNum !== null && (
-                            <span className="flex h-6 min-w-6 items-center justify-center rounded-lg bg-[#181715] px-1.5 font-display text-xs font-extrabold text-white dark:bg-[#F3EFE8] dark:text-[#111110]">
-                              #{seqNum}
-                            </span>
-                          )}
-                        </div>
-
-                        <div className="min-w-0 flex-1 space-y-2">
-                          {/* Top Row: Source, Name, Phone, IG, Time */}
-                          <div className="flex flex-wrap items-center justify-between gap-1.5">
-                            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                              <span
-                                className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
-                                  entry.source === "web"
-                                    ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300"
-                                    : "bg-pink-100 text-pink-800 dark:bg-pink-950/70 dark:text-pink-300"
-                                }`}
-                              >
-                                {entry.source === "web" ? `เว็บ ${entry.orderRef}` : "แชท IG"}
-                              </span>
-                              <span className="font-extrabold text-[#181715] dark:text-[#F5F2EB]">
-                                {entry.customerName}
-                              </span>
-                              <span className="font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
-                                {entry.phone}
-                              </span>
-                              {entry.igHandle && (
-                                <span className="text-[11px] font-semibold text-pink-700 dark:text-pink-400">
-                                  @{entry.igHandle}
-                                </span>
-                              )}
-                            </div>
-                            <span className="text-[10.5px] text-stone-400">
-                              {formatThaiTime(entry.confirmedAt)}
-                            </span>
-                          </div>
-
-                          {/* Item Codes + Clickable Zoomable Mini Thumbnails + Inline Code Edit */}
-                          <div className="flex flex-wrap items-center gap-2">
-                            {codes.length > 0 ? (
-                              codes.map((code) => {
-                                const imgUrl = entry.itemImages?.[code];
-                                const galleryItems = codes
-                                  .filter((c) => Boolean(entry.itemImages?.[c]))
-                                  .map((c) => ({
-                                    label: c,
-                                    imageUrl: entry.itemImages![c],
-                                  }));
-                                const galleryIdx = galleryItems.findIndex((g) => g.label === code);
-
-                                if (imgUrl) {
-                                  return (
-                                    <button
-                                      key={code}
-                                      type="button"
-                                      onClick={() =>
-                                        setLightbox({
-                                          title: `${seqNum ? `#${seqNum} · ` : ""}${entry.customerName}`,
-                                          subtitle: entry.igHandle ? `@${entry.igHandle}` : entry.phone,
-                                          items:
-                                            galleryItems.length > 0
-                                              ? galleryItems
-                                              : [{ label: code, imageUrl: imgUrl }],
-                                          activeIndex: Math.max(0, galleryIdx),
-                                        })
-                                      }
-                                      title="แตะเพื่อขยายดูรูปสินค้าใหญ่"
-                                      className="group inline-flex cursor-zoom-in items-center gap-1.5 rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] py-1 pr-2.5 pl-1 text-xs font-extrabold text-[#233754] transition hover:border-[#181715] hover:bg-white dark:border-[#34312D] dark:bg-[#22201D] dark:text-[#D5C5B2] dark:hover:border-stone-400"
-                                    >
-                                      <span className="relative h-8 w-8 overflow-hidden rounded-lg">
-                                        <img
-                                          src={getThumbUrl(imgUrl, 360)}
-                                          alt={code}
-                                          referrerPolicy="no-referrer"
-                                          className="h-full w-full object-cover transition group-hover:scale-105"
-                                        />
-                                        <span className="absolute inset-0 flex items-center justify-center bg-black/0 text-white opacity-0 transition group-hover:bg-black/30 group-hover:opacity-100">
-                                          <ZoomIn className="h-3.5 w-3.5" />
-                                        </span>
-                                      </span>
-                                      <span>{code}</span>
-                                    </button>
-                                  );
-                                }
-
-                                return (
-                                  <span
-                                    key={code}
-                                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-extrabold text-[#233754] dark:border-[#34312D] dark:bg-[#22201D] dark:text-[#D5C5B2]"
-                                  >
-                                    <span>{code}</span>
-                                  </span>
-                                );
-                              })
-                            ) : (
-                              <span className="rounded-lg bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-800 ring-1 ring-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:ring-amber-800">
-                                ไม่พบรหัสล็อตในแชท — กดแก้รหัสเพื่อใส่เลขล็อตและดึงรูปเสื้อ
-                              </span>
-                            )}
-
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (!isEditingCode && codesOverrideMap[entry.id] === undefined) {
-                                  setCodesOverrideMap((prev) => ({
-                                    ...prev,
-                                    [entry.id]: entry.itemCodes.join(", "),
-                                  }));
-                                }
-                                setEditingCodeId(isEditingCode ? null : entry.id);
-                              }}
-                              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-stone-500 hover:bg-stone-100 hover:text-[#181715] dark:text-stone-400 dark:hover:bg-[#262421]"
-                            >
-                              <Pencil className="h-3 w-3" />
-                              <span>{isEditingCode ? "เสร็จสิ้น" : "แก้รหัส"}</span>
-                            </button>
-                          </div>
-
-                          {isEditingCode && (
-                            <input
-                              type="text"
-                              value={codesOverrideMap[entry.id] ?? entry.itemCodes.join(", ")}
-                              onChange={(e) =>
-                                setCodesOverrideMap((prev) => ({
-                                  ...prev,
-                                  [entry.id]: e.target.value,
-                                }))
-                              }
-                              placeholder="พิมพ์รหัสสินค้า เช่น L240.26, L239.18"
-                              className="w-full rounded-xl border border-[#233754] bg-[#FAF8F4] px-3 py-1.5 font-mono text-xs font-bold text-[#181715] focus:outline-none dark:border-[#D5C5B2] dark:bg-[#22201D] dark:text-stone-100"
-                            />
-                          )}
-
-                          {/* Compact Address Line */}
-                          <p className="text-[11px] leading-snug text-stone-500 dark:text-stone-400">
-                            {entry.address}
-                            {entry.postalCode && !entry.address?.includes(entry.postalCode)
-                              ? ` ${entry.postalCode}`
-                              : ""}
-                          </p>
-
-                          {/* Tracking Number + Carrier + 1-Tap Confirm Ship Button */}
-                          <div className="flex flex-col gap-2 rounded-xl bg-[#FAF8F4] p-2.5 sm:flex-row sm:items-center dark:bg-[#22201D]">
-                            <div className="flex min-w-0 flex-1 flex-col gap-1.5 sm:flex-row sm:items-center">
-                              <input
-                                type="text"
-                                value={trackingMap[entry.id] || ""}
-                                onChange={(e) =>
-                                  setTrackingMap((prev) => ({
-                                    ...prev,
-                                    [entry.id]: e.target.value,
-                                  }))
-                                }
-                                placeholder="เลข Tracking พัสดุ (ไม่บังคับ เช่น TH0123...)"
-                                className="min-w-0 flex-1 rounded-xl border border-[#DFD8CC] bg-white px-2.5 py-1.5 font-mono text-xs font-semibold text-[#181715] placeholder:font-sans placeholder:font-normal placeholder:text-stone-400 focus:border-emerald-600 focus:outline-none dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-100"
-                              />
-                              <select
-                                aria-label="เลือกขนส่ง"
-                                value={carrierMap[entry.id] || ""}
-                                onChange={(e) =>
-                                  setCarrierMap((prev) => ({
-                                    ...prev,
-                                    [entry.id]: e.target.value,
-                                  }))
-                                }
-                                className="rounded-xl border border-[#DFD8CC] bg-white px-2 py-1.5 text-[11px] font-semibold text-stone-700 dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-200"
-                              >
-                                <option value="">ขนส่ง (ไม่ระบุ)</option>
-                                {CARRIER_PRESETS.map((c) => (
-                                  <option key={c} value={c}>
-                                    {c}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
-                              <button
-                                type="button"
-                                disabled={isSingleBusy || confirmingAll}
-                                onClick={() =>
-                                  void handleConfirmShipOrders(
-                                    [{ entry, orderNumber: seqNum ?? 1 }],
-                                    entry.id
-                                  )
-                                }
-                                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white transition hover:bg-emerald-700 disabled:opacity-50 sm:flex-none"
-                              >
-                                {isSingleBusy ? (
-                                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                ) : (
-                                  <CheckCircle2 className="h-3.5 w-3.5" />
-                                )}
-                                <span>ยืนยันจัดส่ง + แจ้ง IG</span>
-                              </button>
-
-                              <button
-                                type="button"
-                                title={
-                                  entry.igHandle
-                                    ? `คัดลอกข้อความแจ้งส่งและเปิดแชท @${entry.igHandle} บน IG`
-                                    : "คัดลอกข้อความแจ้งจัดส่ง"
-                                }
-                                onClick={() =>
-                                  void handleCopyAndOpenIgChat(
-                                    `card_open_${entry.id}`,
-                                    entry.igHandle,
-                                    buildLocalShippedMessage({
-                                      orderRef: entry.orderRef,
-                                      itemCodes: codes,
-                                      trackingNumber: trackingMap[entry.id],
-                                      carrier: carrierMap[entry.id],
-                                      customBody: customDmBody,
-                                    })
-                                  )
-                                }
-                                className="inline-flex items-center justify-center gap-1 rounded-xl border border-pink-300 bg-pink-50 px-2.5 py-1.5 text-[11px] font-extrabold text-pink-800 transition hover:bg-pink-600 hover:text-white dark:border-pink-800/70 dark:bg-pink-950/40 dark:text-pink-300 dark:hover:bg-pink-600 dark:hover:text-white"
-                              >
-                                {copiedKey === `card_open_${entry.id}` ? (
-                                  <>
-                                    <Check className="h-3.5 w-3.5" />
-                                    <span>ก๊อปแล้ว</span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <ExternalLink className="h-3.5 w-3.5" />
-                                    <span>{entry.igHandle ? "ก๊อป+เปิดแชท" : "ก๊อปข้อความ"}</span>
-                                  </>
-                                )}
-                              </button>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </>
-          )}
+            ))}
+          </div>
         </div>
       )}
 
-      {/* ==================== SUB-TAB: SHIPPED HISTORY ==================== */}
-      {subTab === "shipped" && (
+      {/* Queue List */}
+      {loading ? (
+        <div className="flex items-center justify-center rounded-2xl border border-[#E6E0D5] bg-white py-12 text-xs font-semibold text-stone-500 dark:border-[#2C2A26] dark:bg-[#191816]">
+          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+          กำลังโหลดคิวรอจัดส่งจากฐานข้อมูล...
+        </div>
+      ) : unshippedEntries.length === 0 ? (
+        <div className="rounded-2xl border border-dashed border-[#DFD8CC] bg-white py-12 text-center dark:border-[#34312D] dark:bg-[#191816]">
+          <Truck className="mx-auto h-8 w-8 text-stone-400" />
+          <p className="mt-2 text-sm font-bold text-stone-700 dark:text-stone-200">
+            {pullingIg || autoSyncingBg
+              ? "กำลังดึงออเดอร์ล่าสุดจากแชท IG..."
+              : "ไม่มีออเดอร์ค้างรอจัดส่ง 🎉"}
+          </p>
+          <p className="mt-1 px-4 text-xs text-stone-500 dark:text-stone-400">
+            ออเดอร์ที่ยืนยันยอดแล้วจากหน้าเว็บและแชท IG จะถูกรวมเก็บไว้ที่นี่อัตโนมัติ (ซิงก์ IG ทุก 30 นาที หรือกดปุ่มด้านบนเพื่อดึงทันที)
+          </p>
+        </div>
+      ) : (
         <div className="space-y-2.5">
-          {filteredDispatches.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-[#DFD8CC] bg-white py-12 text-center dark:border-[#34312D] dark:bg-[#191816]">
-              <p className="text-sm font-bold text-stone-700 dark:text-stone-200">
-                ยังไม่มีประวัติการจัดส่งที่บันทึกไว้
-              </p>
-              <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
-                เมื่อกดยืนยันจัดส่งในแท็บ &quot;รอจัดส่ง&quot; รายการและเลข Tracking จะมาเก็บถาวรที่นี่ครับ
-              </p>
-            </div>
-          ) : (
-            filteredDispatches.map((d) => {
-              const isBusy = confirmingSingleId === d.entryId;
-              return (
-                <div
-                  key={d.entryId}
-                  className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 shadow-2xs dark:border-[#2C2A26] dark:bg-[#191816]"
-                >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                        <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
-                          จัดส่งแล้ว
-                        </span>
-                        <span className="font-extrabold text-[#181715] dark:text-[#F5F2EB]">
-                          {d.customerName}
-                        </span>
-                        <span className="font-mono text-[11px] text-stone-500 dark:text-stone-400">
-                          {d.phone}
-                        </span>
-                        {d.igHandle && (
-                          <span className="text-[11px] font-semibold text-pink-700 dark:text-pink-400">
-                            @{d.igHandle}
-                          </span>
-                        )}
-                      </div>
+          {unshippedEntries.map((entry) => {
+            const checked = selectedIds.has(entry.id);
+            const seqNum =
+              numberedSelected.find((x) => x.entry.id === entry.id)?.orderNumber ?? null;
+            const codes = getEffectiveCodes(entry);
+            const isSingleBusy = confirmingSingleId === entry.id;
+            const isEditingCode = editingCodeId === entry.id;
 
-                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px]">
-                        {d.itemCodes.length > 0 && (
-                          <span className="rounded-lg bg-[#FAF8F4] px-2 py-0.5 font-bold text-[#233754] ring-1 ring-[#E2DCD1] dark:bg-[#22201D] dark:text-[#D5C5B2] dark:ring-[#34312D]">
-                            {d.itemCodes.join(", ")}
-                          </span>
-                        )}
-                        {d.trackingNumber && (
-                          <span className="rounded-lg bg-sky-50 px-2 py-0.5 font-mono font-bold text-sky-900 ring-1 ring-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:ring-sky-800/70">
-                            📦 {d.trackingNumber}
-                            {d.carrier ? ` (${d.carrier})` : ""}
-                          </span>
-                        )}
+            return (
+              <div
+                key={entry.id}
+                className={`rounded-2xl border bg-white p-3.5 shadow-2xs transition dark:bg-[#191816] ${
+                  checked
+                    ? "border-emerald-300 ring-1 ring-emerald-500/15 dark:border-emerald-800/70"
+                    : "border-[#E6E0D5] opacity-70 dark:border-[#2C2A26]"
+                }`}
+              >
+                <div className="flex items-start gap-2.5">
+                  <div className="flex flex-col items-center gap-1.5 pt-0.5">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleSelect(entry.id)}
+                      className="h-4 w-4 accent-emerald-600"
+                    />
+                    {seqNum !== null && (
+                      <span className="flex h-6 min-w-6 items-center justify-center rounded-lg bg-[#181715] px-1.5 font-display text-xs font-extrabold text-white dark:bg-[#F3EFE8] dark:text-[#111110]">
+                        #{seqNum}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="min-w-0 flex-1 space-y-2">
+                    {/* Top Row: Source, Name, Phone, IG, Time, Dismiss */}
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
                         <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                            d.igDmSent
-                              ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
-                              : "bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                            entry.source === "web"
+                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300"
+                              : "bg-pink-100 text-pink-800 dark:bg-pink-950/70 dark:text-pink-300"
                           }`}
                         >
-                          {d.igDmSent
-                            ? "✅ แจ้งแชท IG แล้ว"
-                            : d.igDmStatus === "outside_24h"
-                            ? "⚠️ แชท IG เกิน 24 ชม."
-                            : "⚠️ ยังไม่ได้ส่งแชท IG"}
+                          {entry.source === "web" ? `เว็บ ${entry.orderRef}` : "แชท IG"}
                         </span>
+                        <span className="font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                          {entry.customerName}
+                        </span>
+                        <span className="font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                          {entry.phone}
+                        </span>
+                        {entry.igHandle && (
+                          <span className="text-[11px] font-semibold text-pink-700 dark:text-pink-400">
+                            @{entry.igHandle}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-[10.5px] text-stone-400">
+                          {formatThaiTime(entry.confirmedAt)}
+                        </span>
+                        {entry.source === "ig_dm" && (
+                          <button
+                            type="button"
+                            disabled={dismissingId === entry.id}
+                            onClick={() => void handleDismissIgOrder(entry)}
+                            title="นำออกจากคิวรอส่ง (เช่น ลูกค้าฝากถุงไว้ก่อน)"
+                            className="inline-flex items-center gap-0.5 rounded-lg px-1.5 py-0.5 text-[10.5px] font-bold text-stone-400 transition hover:bg-stone-100 hover:text-stone-700 dark:hover:bg-[#262421] dark:hover:text-stone-200"
+                          >
+                            <Archive className="h-3 w-3" />
+                            <span>ฝากถุง/นำออก</span>
+                          </button>
+                        )}
                       </div>
                     </div>
 
-                    <span className="shrink-0 text-[10.5px] text-stone-400">
-                      {formatThaiTime(d.shippedAt)}
-                    </span>
-                  </div>
+                    {/* Item Codes + Clickable Zoomable Thumbnails + Persistent Code Edit */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      {codes.length > 0 ? (
+                        codes.map((code) => {
+                          const imgUrl = entry.itemImages?.[code];
+                          const galleryItems = codes
+                            .filter((c) => Boolean(entry.itemImages?.[c]))
+                            .map((c) => ({
+                              label: c,
+                              imageUrl: entry.itemImages![c],
+                            }));
+                          const galleryIdx = galleryItems.findIndex((g) => g.label === code);
 
-                  {/* Quick Edit Tracking + Resend or Copy Message */}
-                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[#F1EDE5] pt-2.5 dark:border-[#282623]">
-                    <input
-                      type="text"
-                      value={trackingMap[d.entryId] ?? d.trackingNumber ?? ""}
-                      onChange={(e) =>
-                        setTrackingMap((prev) => ({ ...prev, [d.entryId]: e.target.value }))
-                      }
-                      placeholder="เพิ่ม/แก้เลข Tracking..."
-                      className="min-w-[160px] flex-1 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
-                    />
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void handleResendDispatchDm(d)}
-                      className="inline-flex items-center gap-1 rounded-xl bg-pink-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-pink-700 disabled:opacity-50"
-                    >
-                      {isBusy ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
+                          if (imgUrl) {
+                            return (
+                              <button
+                                key={code}
+                                type="button"
+                                onClick={() =>
+                                  setLightbox({
+                                    title: `${seqNum ? `#${seqNum} · ` : ""}${entry.customerName}`,
+                                    subtitle: entry.igHandle ? `@${entry.igHandle}` : entry.phone,
+                                    items:
+                                      galleryItems.length > 0
+                                        ? galleryItems
+                                        : [{ label: code, imageUrl: imgUrl }],
+                                    activeIndex: Math.max(0, galleryIdx),
+                                  })
+                                }
+                                title="แตะเพื่อขยายดูรูปสินค้าใหญ่"
+                                className="group inline-flex cursor-zoom-in items-center gap-1.5 rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] py-1 pr-2.5 pl-1 text-xs font-extrabold text-[#233754] transition hover:border-[#181715] hover:bg-white dark:border-[#34312D] dark:bg-[#22201D] dark:text-[#D5C5B2] dark:hover:border-stone-400"
+                              >
+                                <span className="relative h-8 w-8 overflow-hidden rounded-lg">
+                                  <img
+                                    src={getThumbUrl(imgUrl, 360)}
+                                    alt={code}
+                                    referrerPolicy="no-referrer"
+                                    className="h-full w-full object-cover transition group-hover:scale-105"
+                                  />
+                                  <span className="absolute inset-0 flex items-center justify-center bg-black/0 text-white opacity-0 transition group-hover:bg-black/30 group-hover:opacity-100">
+                                    <ZoomIn className="h-3.5 w-3.5" />
+                                  </span>
+                                </span>
+                                <span>{code}</span>
+                              </button>
+                            );
+                          }
+
+                          return (
+                            <span
+                              key={code}
+                              className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-extrabold text-[#233754] dark:border-[#34312D] dark:bg-[#22201D] dark:text-[#D5C5B2]"
+                            >
+                              <span>{code}</span>
+                            </span>
+                          );
+                        })
                       ) : (
-                        <RefreshCw className="h-3 w-3" />
+                        <span className="rounded-lg bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-800 ring-1 ring-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:ring-amber-800">
+                          ไม่พบรหัสล็อตในแชท — กดแก้รหัสเพื่อใส่เลขล็อตและดึงรูปเสื้อ
+                        </span>
                       )}
-                      <span>{d.igDmSent ? "ส่งแชท IG อีกครั้ง" : "ลองส่งแชท IG"}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void handleCopyAndOpenIgChat(
-                          `hist_open_${d.entryId}`,
-                          d.igHandle,
-                          d.messageText ||
-                            buildLocalShippedMessage({
-                              orderRef: d.orderRef,
-                              itemCodes: d.itemCodes,
-                              trackingNumber: trackingMap[d.entryId] ?? d.trackingNumber,
-                              carrier: carrierMap[d.entryId] ?? d.carrier,
-                              customBody: customDmBody,
-                            })
-                        )
-                      }
-                      className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-2.5 py-1.5 text-[11px] font-bold text-white shadow-2xs"
-                    >
-                      {copiedKey === `hist_open_${d.entryId}` ? (
-                        <>
-                          <Check className="h-3 w-3" />
-                          <span>ก๊อปแล้ว · เปิดแชท</span>
-                        </>
-                      ) : (
-                        <>
-                          <ExternalLink className="h-3 w-3" />
-                          <span>{d.igHandle ? "ก๊อป + เปิดแชท IG" : "ก๊อปข้อความ"}</span>
-                        </>
-                      )}
-                    </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!isEditingCode && codesOverrideMap[entry.id] === undefined) {
+                            setCodesOverrideMap((prev) => ({
+                              ...prev,
+                              [entry.id]: entry.itemCodes.join(", "),
+                            }));
+                          }
+                          setEditingCodeId(isEditingCode ? null : entry.id);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-stone-500 hover:bg-stone-100 hover:text-[#181715] dark:text-stone-400 dark:hover:bg-[#262421]"
+                      >
+                        <Pencil className="h-3 w-3" />
+                        <span>{isEditingCode ? "ปิด" : "แก้รหัส"}</span>
+                      </button>
+                    </div>
+
+                    {isEditingCode && (
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="text"
+                          value={codesOverrideMap[entry.id] ?? entry.itemCodes.join(", ")}
+                          onChange={(e) =>
+                            setCodesOverrideMap((prev) => ({
+                              ...prev,
+                              [entry.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="พิมพ์รหัสสินค้า เช่น L240.26, L239.18"
+                          className="min-w-0 flex-1 rounded-xl border border-[#233754] bg-[#FAF8F4] px-3 py-1.5 font-mono text-xs font-bold text-[#181715] focus:outline-none dark:border-[#D5C5B2] dark:bg-[#22201D] dark:text-stone-100"
+                        />
+                        <button
+                          type="button"
+                          disabled={savingCodeId === entry.id}
+                          onClick={() => void handleSaveEditedCodes(entry)}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#181715] px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50 dark:bg-[#F3EFE8] dark:text-[#111110]"
+                        >
+                          {savingCodeId === entry.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Save className="h-3.5 w-3.5" />
+                          )}
+                          <span>บันทึก</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Compact Address Line */}
+                    <p className="text-[11px] leading-snug text-stone-500 dark:text-stone-400">
+                      {entry.address}
+                      {entry.postalCode && !entry.address?.includes(entry.postalCode)
+                        ? ` ${entry.postalCode}`
+                        : ""}
+                    </p>
+
+                    {/* Tracking Number + Carrier + Confirm Ship + 1-Tap Copy & Open IG Chat */}
+                    <div className="flex flex-col gap-2 rounded-xl bg-[#FAF8F4] p-2.5 sm:flex-row sm:items-center dark:bg-[#22201D]">
+                      <div className="flex min-w-0 flex-1 flex-col gap-1.5 sm:flex-row sm:items-center">
+                        <input
+                          type="text"
+                          value={trackingMap[entry.id] || ""}
+                          onChange={(e) =>
+                            setTrackingMap((prev) => ({
+                              ...prev,
+                              [entry.id]: e.target.value,
+                            }))
+                          }
+                          placeholder="เลข Tracking พัสดุ (ไม่บังคับ เช่น TH0123...)"
+                          className="min-w-0 flex-1 rounded-xl border border-[#DFD8CC] bg-white px-2.5 py-1.5 font-mono text-xs font-semibold text-[#181715] placeholder:font-sans placeholder:font-normal placeholder:text-stone-400 focus:border-emerald-600 focus:outline-none dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-100"
+                        />
+                        <select
+                          aria-label="เลือกขนส่ง"
+                          value={carrierMap[entry.id] || ""}
+                          onChange={(e) =>
+                            setCarrierMap((prev) => ({
+                              ...prev,
+                              [entry.id]: e.target.value,
+                            }))
+                          }
+                          className="rounded-xl border border-[#DFD8CC] bg-white px-2 py-1.5 text-[11px] font-semibold text-stone-700 dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-200"
+                        >
+                          <option value="">ขนส่ง (ไม่ระบุ)</option>
+                          {CARRIER_PRESETS.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 sm:shrink-0">
+                        <button
+                          type="button"
+                          disabled={isSingleBusy || confirmingAll}
+                          onClick={() =>
+                            void handleConfirmShipOrders(
+                              [{ entry, orderNumber: seqNum ?? 1 }],
+                              entry.id
+                            )
+                          }
+                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white transition hover:bg-emerald-700 disabled:opacity-50 sm:flex-none"
+                        >
+                          {isSingleBusy ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                          )}
+                          <span>ยืนยันจัดส่ง + แจ้ง IG</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          title={
+                            entry.igHandle
+                              ? `คัดลอกข้อความแจ้งส่งและเปิดแชท @${entry.igHandle} บน IG`
+                              : "คัดลอกข้อความแจ้งจัดส่ง"
+                          }
+                          onClick={() =>
+                            handleCopyAndOpenIgChat(
+                              `card_open_${entry.id}`,
+                              entry.igHandle,
+                              buildLocalShippedMessage({
+                                orderRef: entry.orderRef,
+                                itemCodes: codes,
+                                trackingNumber: trackingMap[entry.id],
+                                carrier: carrierMap[entry.id],
+                                customBody: customDmBody,
+                              })
+                            )
+                          }
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-pink-300 bg-pink-50 px-2.5 py-1.5 text-[11px] font-extrabold text-pink-800 transition hover:bg-pink-600 hover:text-white dark:border-pink-800/70 dark:bg-pink-950/40 dark:text-pink-300 dark:hover:bg-pink-600 dark:hover:text-white"
+                        >
+                          {copiedKey === `card_open_${entry.id}` ? (
+                            <>
+                              <Check className="h-3.5 w-3.5" />
+                              <span>ก๊อปแล้ว</span>
+                            </>
+                          ) : (
+                            <>
+                              <ExternalLink className="h-3.5 w-3.5" />
+                              <span>{entry.igHandle ? "ก๊อป+เปิดแชท" : "ก๊อปข้อความ"}</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
-              );
-            })
-          )}
+              </div>
+            );
+          })}
         </div>
       )}
+
       {/* ==================== LIGHTBOX POP-UP: ZOOM GARMENT / PACKING SHEET PHOTO ==================== */}
       {lightbox && lightbox.items[lightbox.activeIndex] && (() => {
         const current = lightbox.items[lightbox.activeIndex];
@@ -1536,7 +1396,6 @@ export function AdminShippingConfirmPanel({
               onClick={(e) => e.stopPropagation()}
               className="relative flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl bg-[#181715] text-white shadow-2xl"
             >
-              {/* Header */}
               <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
@@ -1576,7 +1435,6 @@ export function AdminShippingConfirmPanel({
                 </div>
               </div>
 
-              {/* Main Zoom Image */}
               <div className="relative flex flex-1 items-center justify-center overflow-hidden bg-black/50 p-2">
                 <img
                   src={imgSrc}
@@ -1623,7 +1481,6 @@ export function AdminShippingConfirmPanel({
                 )}
               </div>
 
-              {/* Multi-item Switcher Strip */}
               {lightbox.items.length > 1 && (
                 <div className="flex flex-wrap items-center justify-center gap-1.5 border-t border-white/10 px-3 py-2.5">
                   {lightbox.items.map((it, idx) => (
@@ -1664,7 +1521,6 @@ export function AdminShippingConfirmPanel({
               onClick={(e) => e.stopPropagation()}
               className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl dark:bg-[#191816]"
             >
-              {/* Header */}
               <div className="flex items-start justify-between gap-2 border-b border-[#ECE6DC] bg-[#FAF8F4] px-4 py-3.5 dark:border-[#282623] dark:bg-[#161513]">
                 <div className="flex items-start gap-2.5">
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-amber-500 text-white">
@@ -1689,7 +1545,6 @@ export function AdminShippingConfirmPanel({
                 </button>
               </div>
 
-              {/* Status Summary Strip */}
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F1EDE5] px-4 py-2.5 text-xs dark:border-[#282623]">
                 <div className="flex flex-wrap items-center gap-1.5 font-bold">
                   <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
@@ -1706,7 +1561,6 @@ export function AdminShippingConfirmPanel({
                 )}
               </div>
 
-              {/* Unnotified Customers Action List */}
               <div className="flex-1 space-y-2.5 overflow-y-auto p-4">
                 {failedRows.map((r, idx) => {
                   const isDone = manualSentIds.has(r.entryId);
@@ -1747,7 +1601,7 @@ export function AdminShippingConfirmPanel({
                           <p className="mt-1 text-[11px] font-semibold text-amber-900 dark:text-amber-300">
                             {r.reason === "outside_24h"
                               ? "สาเหตุ: ลูกค้าทักเกิน 24 ชม. (Meta บล็อกการส่งอัตโนมัติ)"
-                              : "สาเหตุ: ยังไม่พบห้องแชท IG ในระบบ (ลูกค้าอาจยังไม่เคยทักมาก่อน)"}
+                              : "สาเหตุ: ยังไม่พบห้องแชท IG ในระบบ"}
                           </p>
                         </div>
 
@@ -1771,12 +1625,10 @@ export function AdminShippingConfirmPanel({
                         </button>
                       </div>
 
-                      {/* Exact Message Preview */}
                       <pre className="mt-2 max-h-24 overflow-y-auto rounded-xl border border-[#E6E0D5] bg-white p-2 font-sans text-[11px] leading-snug whitespace-pre-wrap text-stone-700 dark:border-[#302D29] dark:bg-[#191816] dark:text-stone-300">
                         {r.messageText}
                       </pre>
 
-                      {/* 1-Tap Copy & Jump to Customer Chat */}
                       <div className="mt-2 flex flex-wrap items-center gap-1.5">
                         <button
                           type="button"
@@ -1829,7 +1681,6 @@ export function AdminShippingConfirmPanel({
                   );
                 })}
 
-                {/* Collapsible Sent-Automatically Section */}
                 {sentRows.length > 0 && (
                   <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-2.5 dark:border-emerald-900/50 dark:bg-emerald-950/20">
                     <button
@@ -1865,7 +1716,6 @@ export function AdminShippingConfirmPanel({
                 )}
               </div>
 
-              {/* Footer */}
               <div className="flex items-center justify-end gap-2 border-t border-[#ECE6DC] bg-[#FAF8F4] px-4 py-3 dark:border-[#282623] dark:bg-[#161513]">
                 <button
                   type="button"
@@ -1879,6 +1729,6 @@ export function AdminShippingConfirmPanel({
           </div>
         );
       })()}
-    </section>
+    </div>
   );
 }

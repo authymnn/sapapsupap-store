@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Check,
   CheckCircle2,
@@ -17,17 +17,27 @@ import {
   Phone,
   Receipt,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   Truck,
   Users,
   XCircle,
 } from "lucide-react";
-import type { CustomerProfile, WebOrderRecord } from "@/lib/web-orders";
-import { AdminShippingConfirmPanel } from "./AdminShippingConfirmPanel";
+import type {
+  CustomerProfile,
+  ShippingDispatchRecord,
+  WebOrderRecord,
+} from "@/lib/web-orders";
+import {
+  AdminShippingConfirmPanel,
+  buildLocalShippedMessage,
+  copyTextReliable,
+  getIgDirectChatUrl,
+  type ShippingQueueSyncSummary,
+} from "./AdminShippingConfirmPanel";
 import { CustomerDetailModal } from "./CustomerDetailModal";
 import { OrderDetailSlipModal } from "./OrderDetailSlipModal";
-import { ShippingBatchModal } from "./ShippingBatchModal";
 
 interface BackendStatus {
   kind: "supabase" | "vercel-blob" | "local";
@@ -113,10 +123,16 @@ export function AdminOrdersPanel({
   onOrderMutated,
 }: AdminOrdersPanelProps = {}) {
   const [loading, setLoading] = useState(true);
-  const [subTab, setSubTab] = useState<"pending" | "shipping" | "orders" | "customers">("pending");
-  const [shippingMounted, setShippingMounted] = useState(false);
-  const [historyFilter, setHistoryFilter] = useState<"all" | "confirmed" | "cancelled">("all");
+  // Default to "shipping" (unified queue of Web + IG orders ready to ship); auto-switches to "pending" on first load if unverified web slips exist!
+  const [subTab, setSubTab] = useState<"pending" | "shipping" | "history" | "customers">("shipping");
+  const userChoseTabRef = useRef(false);
+  const [historyFilter, setHistoryFilter] = useState<"shipped" | "web_all" | "cancelled">("shipped");
   const [orders, setOrders] = useState<WebOrderRecord[]>([]);
+  const [dispatches, setDispatches] = useState<ShippingDispatchRecord[]>([]);
+  const [readyToShipCount, setReadyToShipCount] = useState<number>(0);
+  const [shippingRefreshKey, setShippingRefreshKey] = useState(0);
+  const [histTrackingMap, setHistTrackingMap] = useState<Record<string, string>>({});
+  const [busyDispatchId, setBusyDispatchId] = useState<string | null>(null);
   const [customers, setCustomers] = useState<CustomerProfile[]>([]);
   const [totalCustomers, setTotalCustomers] = useState<number>(0);
   const [query, setQuery] = useState("");
@@ -126,11 +142,23 @@ export function AdminOrdersPanel({
   const [importCursor, setImportCursor] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
-  const [batchModalOpen, setBatchModalOpen] = useState(false);
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerProfile | null>(null);
   const [selectedOrder, setSelectedOrder] = useState<WebOrderRecord | null>(null);
   const [customerSort, setCustomerSort] = useState<"orders" | "spent" | "recent">("orders");
   const [customerVisibleCount, setCustomerVisibleCount] = useState(40);
+
+  const handleSelectSubTab = (tab: "pending" | "shipping" | "history" | "customers") => {
+    userChoseTabRef.current = true;
+    setSubTab(tab);
+  };
+
+  const handleQueueSync = useCallback((summary: ShippingQueueSyncSummary) => {
+    setReadyToShipCount(summary.readyToShipCount);
+    setDispatches(summary.dispatches);
+    if (summary.dispatches.length === 0) {
+      setHistoryFilter((prev) => (prev === "shipped" ? "web_all" : prev));
+    }
+  }, []);
 
   const reportSummary = useCallback(
     (orderList: WebOrderRecord[], custTotal: number) => {
@@ -160,6 +188,9 @@ export function AdminOrdersPanel({
         setTotalCustomers(custTotal);
         if (data.backend && onBackendStatus) onBackendStatus(data.backend);
         reportSummary(orderList, custTotal);
+        if (!userChoseTabRef.current && orderList.some(isPendingOrder)) {
+          setSubTab("pending");
+        }
       } else {
         setFeedback({ type: "err", text: data?.error || "โหลดรายการออเดอร์ไม่สำเร็จ" });
       }
@@ -242,7 +273,8 @@ export function AdminOrdersPanel({
         : [];
 
       if (action === "confirm_sold") {
-        const parts = [`ยืนยัน #${orderId} ล็อก SOLD บนเว็บแล้ว`];
+        setShippingRefreshKey((k) => k + 1);
+        const parts = [`ยืนยัน #${orderId} ล็อก SOLD และย้ายเข้าคิว "รอจัดส่ง" แล้ว`];
         if (deletedCount > 0) parts.push(`ลบเม้นต์ติดจอง IG ${deletedCount}`);
         if (soldCodes.length > 0) parts.push(`เม้นต์ 🤖 ❌SOLD❌ (${soldCodes.join(", ")})`);
         if (dmNote) parts.push(dmNote);
@@ -378,16 +410,106 @@ export function AdminOrdersPanel({
     [query]
   );
 
+  const handleResendHistoryDm = async (d: ShippingDispatchRecord) => {
+    setBusyDispatchId(d.entryId);
+    setFeedback(null);
+    try {
+      const tracking = (histTrackingMap[d.entryId] ?? d.trackingNumber ?? "").trim();
+      const res = await fetch("/api/admin/shipping-confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sendIgDm: true,
+          orders: [
+            {
+              entryId: d.entryId,
+              source: d.source,
+              orderRef: d.orderRef,
+              customerName: d.customerName,
+              phone: d.phone,
+              igHandle: d.igHandle,
+              igScopedId: d.igScopedId,
+              itemCodes: d.itemCodes,
+              trackingNumber: tracking || undefined,
+              carrier: d.carrier || undefined,
+            },
+          ],
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        setFeedback({ type: "err", text: data?.error || "ส่งแชท IG ไม่สำเร็จ" });
+        return;
+      }
+      const r = data.results?.[0];
+      if (r?.dispatch) {
+        setDispatches((prev) =>
+          prev.map((x) => (x.entryId === d.entryId ? r.dispatch : x))
+        );
+      }
+      setFeedback({
+        type: r?.sent ? "ok" : "err",
+        text: r?.sent
+          ? `ส่งแจ้งจัดส่งเข้าแชท IG ${d.igHandle ? `@${d.igHandle}` : d.customerName} แล้ว!`
+          : `ติดกฎ Meta (${r?.reason === "outside_24h" ? "เกิน 24 ชม." : "ไม่พบห้องแชท"}) — กดปุ่ม "ก๊อป+เปิดแชท" เพื่อวางส่งเองได้เลย`,
+      });
+    } catch {
+      setFeedback({ type: "err", text: "เชื่อมต่อไม่สำเร็จ" });
+    } finally {
+      setBusyDispatchId(null);
+    }
+  };
+
+  const handleUndoDispatch = async (d: ShippingDispatchRecord) => {
+    setBusyDispatchId(d.entryId);
+    setFeedback(null);
+    try {
+      const res = await fetch(
+        `/api/admin/shipping-confirm?entryId=${encodeURIComponent(d.entryId)}`,
+        { method: "DELETE" }
+      );
+      if (res.ok) {
+        setDispatches((prev) => prev.filter((x) => x.entryId !== d.entryId));
+        setShippingRefreshKey((k) => k + 1);
+        setFeedback({
+          type: "ok",
+          text: `ย้ายออเดอร์ของ ${d.customerName} กลับไปที่แท็บ "รอจัดส่ง" แล้ว`,
+        });
+      }
+    } finally {
+      setBusyDispatchId(null);
+    }
+  };
+
+  const filteredDispatches = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return dispatches;
+    return dispatches.filter((d) => {
+      const hay = `${d.customerName} ${d.phone} ${d.igHandle || ""} ${d.orderRef} ${d.trackingNumber || ""} ${(d.itemCodes || []).join(" ")}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [dispatches, query]);
+
   const visibleOrders = useMemo(() => {
     if (subTab === "pending") {
       return filterBySearch(pendingOrdersList);
     }
     const base =
-      historyFilter === "all"
-        ? orders
-        : orders.filter((o) => o.status === historyFilter);
+      historyFilter === "cancelled"
+        ? orders.filter((o) => o.status === "cancelled")
+        : orders;
     return filterBySearch(base);
   }, [subTab, pendingOrdersList, orders, historyFilter, filterBySearch]);
+
+  const totalHistoryCount = useMemo(() => {
+    const dispatchedWebIds = new Set(
+      dispatches.filter((d) => d.entryId.startsWith("web_")).map((d) => d.entryId.slice(4))
+    );
+    const nonDispatchedWebCount = orders.filter(
+      (o) => !isPendingOrder(o) && !dispatchedWebIds.has(o.orderId)
+    ).length;
+    return dispatches.length + nonDispatchedWebCount;
+  }, [dispatches, orders]);
 
   const filteredCustomers = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -420,28 +542,12 @@ export function AdminOrdersPanel({
 
   return (
     <section className="space-y-3">
-      {/* Clean Top Bar: 4 Sub-tabs (รอยืนยัน / ยืนยันจัดส่ง / ทั้งหมด / ลูกค้า) + Compact Search & Refresh */}
+      {/* Clean Flat 4-Tab Bar: ตรวจสลิป / รอจัดส่ง (Web+IG) / ประวัติทั้งหมด / ลูกค้า */}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:items-center">
           <button
             type="button"
-            onClick={() => setSubTab("pending")}
-            className={`inline-flex items-center justify-center gap-1 rounded-xl px-2.5 py-2 text-xs font-bold transition sm:px-3.5 ${
-              subTab === "pending"
-                ? "bg-amber-500 text-white shadow-2xs"
-                : "bg-white text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-50 dark:bg-[#191816] dark:text-stone-300 dark:ring-[#2C2A26] dark:hover:bg-[#24221F]"
-            }`}
-          >
-            <Clock className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">รอยืนยัน ({pendingOrdersList.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setShippingMounted(true);
-              setSubTab("shipping");
-            }}
+            onClick={() => handleSelectSubTab("shipping")}
             className={`inline-flex items-center justify-center gap-1 rounded-xl px-2.5 py-2 text-xs font-bold transition sm:px-3.5 ${
               subTab === "shipping"
                 ? "bg-emerald-600 text-white shadow-2xs"
@@ -449,25 +555,40 @@ export function AdminOrdersPanel({
             }`}
           >
             <Truck className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">ยืนยันจัดส่ง</span>
+            <span className="truncate">รอจัดส่ง ({readyToShipCount})</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setSubTab("orders")}
+            onClick={() => handleSelectSubTab("pending")}
             className={`inline-flex items-center justify-center gap-1 rounded-xl px-2.5 py-2 text-xs font-bold transition sm:px-3.5 ${
-              subTab === "orders"
+              subTab === "pending"
+                ? "bg-amber-500 text-white shadow-2xs"
+                : pendingOrdersList.length > 0
+                ? "bg-amber-50 text-amber-900 ring-1 ring-amber-300 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-200 dark:ring-amber-800"
+                : "bg-white text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-50 dark:bg-[#191816] dark:text-stone-300 dark:ring-[#2C2A26] dark:hover:bg-[#24221F]"
+            }`}
+          >
+            <Clock className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">ตรวจสลิปเว็บ ({pendingOrdersList.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleSelectSubTab("history")}
+            className={`inline-flex items-center justify-center gap-1 rounded-xl px-2.5 py-2 text-xs font-bold transition sm:px-3.5 ${
+              subTab === "history"
                 ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                 : "bg-white text-stone-700 ring-1 ring-[#E6E0D5] hover:bg-stone-50 dark:bg-[#191816] dark:text-stone-300 dark:ring-[#2C2A26] dark:hover:bg-[#24221F]"
             }`}
           >
             <PackageCheck className="h-3.5 w-3.5 shrink-0" />
-            <span className="truncate">ทั้งหมด ({orders.length})</span>
+            <span className="truncate">ประวัติ ({totalHistoryCount})</span>
           </button>
 
           <button
             type="button"
-            onClick={() => setSubTab("customers")}
+            onClick={() => handleSelectSubTab("customers")}
             className={`inline-flex items-center justify-center gap-1 rounded-xl px-2.5 py-2 text-xs font-bold transition sm:px-3.5 ${
               subTab === "customers"
                 ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
@@ -487,15 +608,18 @@ export function AdminOrdersPanel({
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="ค้นหาเบอร์, ชื่อ, รหัส, L240..."
+                placeholder="ค้นหาเบอร์, ชื่อ, @IG, รหัส, Tracking..."
                 className="w-full rounded-xl border border-[#DFD8CC] bg-white py-2 pr-3 pl-8 text-xs text-[#181715] placeholder:text-stone-400 focus:border-[#181715] focus:outline-none dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-100 dark:focus:border-[#F3EFE8]"
               />
             </div>
             <button
               type="button"
-              onClick={() => void loadData()}
+              onClick={() => {
+                void loadData();
+                setShippingRefreshKey((k) => k + 1);
+              }}
               disabled={loading}
-              title="รีเฟรชข้อมูลออเดอร์และลูกค้า"
+              title="รีเฟรชข้อมูล"
               aria-label="รีเฟรชข้อมูล"
               className="inline-flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-xl border border-[#DFD8CC] bg-white text-stone-600 transition hover:border-[#181715] hover:text-[#181715] disabled:opacity-50 dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-300 dark:hover:border-stone-500"
             >
@@ -517,24 +641,22 @@ export function AdminOrdersPanel({
         </div>
       )}
 
-      {/* Persistent-mount Shipping Confirmation Sub-tab (keeps pulled IG orders alive when switching tabs!) */}
-      {shippingMounted && (
-        <div className={subTab === "shipping" ? "block" : "hidden"}>
-          <AdminShippingConfirmPanel onOpenQuickBatch={() => setBatchModalOpen(true)} />
-        </div>
-      )}
+      {/* Always-mounted Unified Ready-to-Ship Queue (Web + Saved IG Orders from Supabase + 30-min Auto-Sync!) */}
+      <div className={subTab === "shipping" ? "block" : "hidden"}>
+        <AdminShippingConfirmPanel
+          refreshKey={shippingRefreshKey}
+          onDataSync={handleQueueSync}
+        />
+      </div>
 
-      {/* History Status Filter Chips (only on "ทั้งหมด" tab) */}
-      {subTab === "orders" && (
+      {/* Unified History Filter Chips (Shipped IG+Web / All Web / Cancelled) */}
+      {subTab === "history" && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
             {(
               [
-                { id: "all", label: `ทุกสถานะ (${orders.length})` },
-                {
-                  id: "confirmed",
-                  label: `ยืนยันแล้ว (${orders.filter((o) => o.status === "confirmed").length})`,
-                },
+                { id: "shipped", label: `จัดส่งแล้ว (${dispatches.length})` },
+                { id: "web_all", label: `ออเดอร์เว็บทั้งหมด (${orders.length})` },
                 {
                   id: "cancelled",
                   label: `ยกเลิกแล้ว (${orders.filter((o) => o.status === "cancelled").length})`,
@@ -555,55 +677,6 @@ export function AdminOrdersPanel({
               </button>
             ))}
           </div>
-
-          {visibleOrders.length > 0 && (
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() =>
-                  void handleCopyText(
-                    "bulk_copy_orders",
-                    [...visibleOrders]
-                      .reverse()
-                      .map((o, i) => `${i + 1}.\nที่อยู่จัดส่ง:\n${buildOrderPackingText(o)}`)
-                      .join("\n\n")
-                  )
-                }
-                className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-white px-2.5 py-1 text-[11px] font-bold text-[#181715] dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-200"
-              >
-                {copiedId === "bulk_copy_orders" ? (
-                  <>
-                    <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                    <span>ก๊อปรวมแล้ว</span>
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-3 w-3" />
-                    <span>ก๊อปจ่าหน้ารวม ({visibleOrders.length})</span>
-                  </>
-                )}
-              </button>
-              <button
-                type="button"
-                disabled={sendingTgId === "bulk_orders"}
-                onClick={() =>
-                  void handleSendLabelsToTelegram(
-                    "bulk_orders",
-                    "สรุปป้ายจ่าหน้าออเดอร์เว็บ",
-                    visibleOrders
-                  )
-                }
-                className="inline-flex items-center gap-1 rounded-xl bg-sky-600 px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-50"
-              >
-                {sendingTgId === "bulk_orders" ? (
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                ) : (
-                  <Send className="h-3 w-3" />
-                )}
-                <span>ส่งเข้า TG</span>
-              </button>
-            </div>
-          )}
         </div>
       )}
 
@@ -667,26 +740,194 @@ export function AdminOrdersPanel({
           <Loader2 className="mr-2 h-4 w-4 animate-spin" />
           กำลังโหลดข้อมูล...
         </div>
-      ) : subTab === "pending" || subTab === "orders" ? (
+      ) : subTab === "history" && historyFilter === "shipped" ? (
+        filteredDispatches.length === 0 ? (
+          <div className="rounded-2xl border border-[#E6E0D5] bg-white py-12 text-center dark:border-[#2C2A26] dark:bg-[#191816]">
+            <p className="text-sm font-bold text-stone-700 dark:text-stone-200">
+              ยังไม่มีประวัติรายการที่กดยืนยันจัดส่งแล้ว
+            </p>
+            <p className="mt-1 px-4 text-xs text-stone-500 dark:text-stone-400">
+              เมื่อกดยืนยันจัดส่งในแท็บ &quot;รอจัดส่ง&quot; รายการทั้งหมด (ทั้งเว็บและ IG) พร้อมเลข Tracking จะมาเก็บถาวรที่นี่ครับ
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {filteredDispatches.map((d) => {
+              const isBusy = busyDispatchId === d.entryId;
+              const matchedWebOrder = d.entryId.startsWith("web_")
+                ? orders.find((o) => o.orderId === d.entryId.slice(4))
+                : undefined;
+              const msgToCopy =
+                d.messageText ||
+                buildLocalShippedMessage({
+                  orderRef: d.orderRef,
+                  itemCodes: d.itemCodes,
+                  trackingNumber: histTrackingMap[d.entryId] ?? d.trackingNumber,
+                  carrier: d.carrier,
+                });
+
+              return (
+                <div
+                  key={d.entryId}
+                  className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 shadow-2xs dark:border-[#2C2A26] dark:bg-[#191816]"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                        <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                          จัดส่งแล้ว
+                        </span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                            d.source === "web"
+                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300"
+                              : "bg-pink-100 text-pink-800 dark:bg-pink-950/70 dark:text-pink-300"
+                          }`}
+                        >
+                          {d.source === "web" ? `เว็บ ${d.orderRef}` : "แชท IG"}
+                        </span>
+                        <span className="font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                          {d.customerName}
+                        </span>
+                        <span className="font-mono text-[11px] text-stone-500 dark:text-stone-400">
+                          {d.phone}
+                        </span>
+                        {d.igHandle && (
+                          <span className="text-[11px] font-semibold text-pink-700 dark:text-pink-400">
+                            @{d.igHandle}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                        {d.itemCodes.length > 0 && (
+                          <span className="rounded-lg bg-[#FAF8F4] px-2 py-0.5 font-mono font-bold text-[#233754] ring-1 ring-[#E2DCD1] dark:bg-[#22201D] dark:text-[#D5C5B2] dark:ring-[#34312D]">
+                            {d.itemCodes.join(", ")}
+                          </span>
+                        )}
+                        {d.trackingNumber && (
+                          <span className="rounded-lg bg-sky-50 px-2 py-0.5 font-mono font-bold text-sky-900 ring-1 ring-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:ring-sky-800/70">
+                            📦 {d.trackingNumber}
+                            {d.carrier ? ` (${d.carrier})` : ""}
+                          </span>
+                        )}
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                            d.igDmSent
+                              ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                              : "bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
+                          }`}
+                        >
+                          {d.igDmSent
+                            ? "✅ แจ้งแชท IG แล้ว"
+                            : d.igDmStatus === "outside_24h"
+                            ? "⚠️ ติดกฎ Meta (เกิน 24 ชม.)"
+                            : "⚠️ ยังไม่ได้ส่งแชท IG"}
+                        </span>
+                      </div>
+                    </div>
+
+                    <span className="shrink-0 text-[10.5px] text-stone-400">
+                      {formatDateTime(d.shippedAt)}
+                    </span>
+                  </div>
+
+                  {/* Quick Edit Tracking + Resend / Copy+Open Chat / View Slip / Undo */}
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[#F1EDE5] pt-2.5 dark:border-[#282623]">
+                    <input
+                      type="text"
+                      value={histTrackingMap[d.entryId] ?? d.trackingNumber ?? ""}
+                      onChange={(e) =>
+                        setHistTrackingMap((prev) => ({ ...prev, [d.entryId]: e.target.value }))
+                      }
+                      placeholder="เพิ่ม/แก้เลข Tracking..."
+                      className="min-w-[150px] flex-1 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                    />
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleResendHistoryDm(d)}
+                      className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                    >
+                      {isBusy ? (
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                      ) : (
+                        <Send className="h-3 w-3" />
+                      )}
+                      <span>{d.igDmSent ? "อัปเดต & ส่งแชทซ้ำ" : "ลองส่งแชท IG"}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void copyTextReliable(msgToCopy);
+                        setCopiedId(`hist_open_${d.entryId}`);
+                        setTimeout(() => setCopiedId(null), 2400);
+                        const chatUrl = getIgDirectChatUrl(d.igHandle);
+                        if (chatUrl) {
+                          window.open(chatUrl, "_blank", "noopener,noreferrer");
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-2.5 py-1.5 text-[11px] font-bold text-white shadow-2xs"
+                    >
+                      {copiedId === `hist_open_${d.entryId}` ? (
+                        <>
+                          <Check className="h-3 w-3" />
+                          <span>ก๊อปแล้ว · เปิดแชท</span>
+                        </>
+                      ) : (
+                        <>
+                          <ExternalLink className="h-3 w-3" />
+                          <span>{d.igHandle ? "ก๊อป+เปิดแชท" : "ก๊อปข้อความ"}</span>
+                        </>
+                      )}
+                    </button>
+                    {matchedWebOrder && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedOrder(matchedWebOrder)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-[11px] font-bold text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-200"
+                      >
+                        <Receipt className="h-3 w-3" />
+                        <span>ดูสลิป</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleUndoDispatch(d)}
+                      title="ย้ายกลับไปแท็บ รอจัดส่ง"
+                      className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-white px-2 py-1.5 text-[11px] font-bold text-stone-500 hover:text-rose-700 disabled:opacity-50 dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-400"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>ย้ายกลับรอส่ง</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )
+      ) : subTab === "pending" || subTab === "history" ? (
         visibleOrders.length === 0 ? (
           <div className="rounded-2xl border border-[#E6E0D5] bg-white py-12 text-center dark:border-[#2C2A26] dark:bg-[#191816]">
             <p className="text-sm font-bold text-stone-700 dark:text-stone-200">
               {subTab === "pending"
-                ? "ไม่มีออเดอร์ค้างรอยืนยัน 🎉"
+                ? "ไม่มีออเดอร์หน้าเว็บรอตรวจสลิป 🎉"
                 : "ยังไม่มีออเดอร์ในหมวดนี้"}
             </p>
             <p className="mt-1 px-4 text-xs text-stone-500 dark:text-stone-400">
               {subTab === "pending"
-                ? "เมื่อลูกค้าสแกนจ่ายผ่านเว็บ รายการใหม่จะมาขึ้นที่หน้านี้เพื่อให้กดยืนยัน SOLD หรือยกเลิก"
-                : "กดแท็บ รอยืนยัน หรือดูประวัติออเดอร์ทั้งหมดได้ที่นี่"}
+                ? "เมื่อลูกค้าสแกนจ่ายผ่านเว็บ รายการจะมาขึ้นที่นี่ให้ตรวจสลิป — เมื่อยืนยันแล้วจะย้ายเข้าคิว \"รอจัดส่ง\" รวมกับออเดอร์ IG อัตโนมัติ"
+                : "ดูรายการรอจัดส่งทั้งหมดได้ที่แท็บ \"รอจัดส่ง\""}
             </p>
-            {subTab === "pending" && orders.length > 0 && (
+            {subTab === "pending" && (
               <button
                 type="button"
-                onClick={() => setSubTab("orders")}
-                className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#181715] px-4 py-1.5 text-xs font-bold text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                onClick={() => handleSelectSubTab("shipping")}
+                className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-emerald-600 px-4 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
               >
-                <span>ดูประวัติออเดอร์ทั้งหมด ({orders.length})</span>
+                <Truck className="h-3.5 w-3.5" />
+                <span>ไปดูคิวรอจัดส่ง ({readyToShipCount})</span>
               </button>
             )}
           </div>
@@ -1140,10 +1381,6 @@ export function AdminOrdersPanel({
             </div>
           )}
         </div>
-      )}
-
-      {batchModalOpen && (
-        <ShippingBatchModal onClose={() => setBatchModalOpen(false)} />
       )}
 
       {selectedCustomer && (

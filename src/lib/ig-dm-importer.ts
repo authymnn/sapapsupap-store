@@ -813,8 +813,10 @@ export async function scanConfirmedIgDmOrdersForBatch(
         itemCodes.length > 0 ? itemCodes.join(", ") : "(ดูรหัสในแชท)",
       ].join("\n");
 
+      // Use confirmation message ID so repeat orders from the same customer never collide!
+      const stableOrderId = confirmMsg.id ? `ig_${confirmMsg.id}` : `ig_${conv.id}`;
       results.push({
-        id: `ig_${conv.id}`,
+        id: stableOrderId,
         source: "ig_dm",
         confirmedAt: confirmMsg.created_time || conv.updated_time || new Date().toISOString(),
         customerName: shipping.name,
