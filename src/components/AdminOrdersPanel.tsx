@@ -4,10 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Check,
   CheckCircle2,
-  ClipboardList,
   Clock,
   Copy,
-  Database,
   DownloadCloud,
   ExternalLink,
   History,
@@ -21,7 +19,6 @@ import {
   RefreshCw,
   Search,
   Send,
-  ShieldCheck,
   Truck,
   Users,
   XCircle,
@@ -48,6 +45,7 @@ interface AdminOrdersPanelProps {
     pendingOrders: number;
     totalCustomers: number;
   }) => void;
+  onBackendStatus?: (status: BackendStatus) => void;
   onOrderMutated?: (
     orderId: string,
     action: "confirm_sold" | "cancel_release",
@@ -111,6 +109,7 @@ function formatDateTime(iso: string): string {
 
 export function AdminOrdersPanel({
   onOrdersSummary,
+  onBackendStatus,
   onOrderMutated,
 }: AdminOrdersPanelProps = {}) {
   const [loading, setLoading] = useState(true);
@@ -120,11 +119,9 @@ export function AdminOrdersPanel({
   const [orders, setOrders] = useState<WebOrderRecord[]>([]);
   const [customers, setCustomers] = useState<CustomerProfile[]>([]);
   const [totalCustomers, setTotalCustomers] = useState<number>(0);
-  const [backend, setBackend] = useState<BackendStatus | null>(null);
   const [query, setQuery] = useState("");
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
   const [sendingTgId, setSendingTgId] = useState<string | null>(null);
-  const [testingTg, setTestingTg] = useState(false);
   const [importingIg, setImportingIg] = useState(false);
   const [importCursor, setImportCursor] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -161,7 +158,7 @@ export function AdminOrdersPanel({
         setOrders(orderList);
         setCustomers(custList);
         setTotalCustomers(custTotal);
-        setBackend(data.backend ?? null);
+        if (data.backend && onBackendStatus) onBackendStatus(data.backend);
         reportSummary(orderList, custTotal);
       } else {
         setFeedback({ type: "err", text: data?.error || "โหลดรายการออเดอร์ไม่สำเร็จ" });
@@ -171,7 +168,7 @@ export function AdminOrdersPanel({
     } finally {
       setLoading(false);
     }
-  }, [reportSummary]);
+  }, [reportSummary, onBackendStatus]);
 
   useEffect(() => {
     void loadData();
@@ -357,31 +354,6 @@ export function AdminOrdersPanel({
     }
   };
 
-  const handleTestTelegram = async () => {
-    setTestingTg(true);
-    setFeedback(null);
-    try {
-      const res = await fetch("/api/admin/orders", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "test_telegram" }),
-      });
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.ok) {
-        setFeedback({ type: "err", text: data?.error || "ส่งข้อความทดสอบ Telegram ไม่สำเร็จ" });
-      } else {
-        setFeedback({
-          type: "ok",
-          text: data.message || "ส่งข้อความทดสอบเข้ากลุ่ม Telegram แล้ว",
-        });
-      }
-    } catch {
-      setFeedback({ type: "err", text: "เชื่อมต่อ Telegram ไม่สำเร็จ" });
-    } finally {
-      setTestingTg(false);
-    }
-  };
-
   const pendingOrdersList = useMemo(() => orders.filter(isPendingOrder), [orders]);
 
   const filterBySearch = useCallback(
@@ -447,110 +419,8 @@ export function AdminOrdersPanel({
   };
 
   return (
-    <section className="space-y-3.5">
-      {/* Compact System Bar & Quick Actions */}
-      <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 shadow-2xs sm:p-4 dark:border-[#2C2A26] dark:bg-[#191816]">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-semibold">
-            {backend && (
-              <>
-                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300">
-                  <Database className="h-3 w-3" />
-                  <span>{backend.kind === "supabase" ? "Supabase" : backend.kind}</span>
-                </span>
-                <span
-                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 ${
-                    backend.hasTelegram
-                      ? "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800/70 dark:bg-sky-950/40 dark:text-sky-300"
-                      : "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300"
-                  }`}
-                >
-                  <Send className="h-3 w-3" />
-                  <span>{backend.hasTelegram ? "Telegram พร้อม" : "ยังไม่ตั้งค่า TG"}</span>
-                </span>
-                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300">
-                  <ShieldCheck className="h-3 w-3" />
-                  <span>
-                    {backend.hasAiVision ? "ตรวจสลิปอัตโนมัติ + Mini-QR" : "Mini-QR กันซ้ำ"}
-                  </span>
-                </span>
-              </>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setBatchModalOpen(true)}
-              className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-2xs transition hover:bg-emerald-700"
-            >
-              <ClipboardList className="h-3.5 w-3.5" />
-              <span>สรุปรอบส่ง</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleImportFromIg(false)}
-              disabled={importingIg}
-              className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-2.5 py-1.5 text-[11px] font-bold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"
-            >
-              {importingIg ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <DownloadCloud className="h-3.5 w-3.5" />
-              )}
-              <span>{importingIg ? "กำลังดึง..." : "ดึงลูกค้า IG"}</span>
-            </button>
-            {importCursor && (
-              <button
-                type="button"
-                onClick={() => void handleImportFromIg(true)}
-                disabled={importingIg}
-                className="inline-flex items-center gap-1 rounded-xl border border-pink-300 bg-pink-50 px-2.5 py-1.5 text-[11px] font-bold text-pink-800 dark:border-pink-800 dark:bg-pink-950/40 dark:text-pink-300"
-              >
-                <Instagram className="h-3 w-3" />
-                <span>ดึงต่อ</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={handleTestTelegram}
-              disabled={testingTg}
-              className="inline-flex items-center gap-1 rounded-xl bg-sky-600 px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-sky-700 disabled:opacity-50"
-            >
-              {testingTg ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
-              ) : (
-                <Send className="h-3 w-3" />
-              )}
-              <span>เทส TG</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void loadData()}
-              disabled={loading}
-              aria-label="รีเฟรชออเดอร์"
-              className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-[11px] font-bold text-[#181715] transition hover:border-[#181715] dark:border-[#34312D] dark:bg-[#24221F] dark:text-stone-200 dark:hover:border-stone-500"
-            >
-              <RefreshCw className={`h-3 w-3 ${loading ? "animate-spin" : ""}`} />
-              <span>รีเฟรช</span>
-            </button>
-          </div>
-        </div>
-
-        {feedback && (
-          <div
-            className={`mt-2.5 rounded-xl border px-3 py-2 text-xs font-semibold ${
-              feedback.type === "ok"
-                ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300"
-                : "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300"
-            }`}
-          >
-            {feedback.text}
-          </div>
-        )}
-      </div>
-
-      {/* 4 Sub-tabs (รอยืนยัน / ยืนยันจัดส่ง / ทั้งหมด / ลูกค้า) + Search */}
+    <section className="space-y-3">
+      {/* Clean Top Bar: 4 Sub-tabs (รอยืนยัน / ยืนยันจัดส่ง / ทั้งหมด / ลูกค้า) + Compact Search & Refresh */}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <div className="grid grid-cols-2 gap-1.5 sm:flex sm:flex-wrap sm:items-center">
           <button
@@ -610,23 +480,47 @@ export function AdminOrdersPanel({
         </div>
 
         {subTab !== "shipping" && (
-          <div className="relative w-full sm:w-64">
-            <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="ค้นหาเบอร์, ชื่อ, รหัส, L239..."
-              className="w-full rounded-xl border border-[#DFD8CC] bg-white py-2 pr-3 pl-8 text-xs text-[#181715] placeholder:text-stone-400 focus:border-[#181715] focus:outline-none dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-100 dark:focus:border-[#F3EFE8]"
-            />
+          <div className="flex w-full items-center gap-1.5 sm:w-auto">
+            <div className="relative flex-1 sm:w-60">
+              <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="ค้นหาเบอร์, ชื่อ, รหัส, L240..."
+                className="w-full rounded-xl border border-[#DFD8CC] bg-white py-2 pr-3 pl-8 text-xs text-[#181715] placeholder:text-stone-400 focus:border-[#181715] focus:outline-none dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-100 dark:focus:border-[#F3EFE8]"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => void loadData()}
+              disabled={loading}
+              title="รีเฟรชข้อมูลออเดอร์และลูกค้า"
+              aria-label="รีเฟรชข้อมูล"
+              className="inline-flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-xl border border-[#DFD8CC] bg-white text-stone-600 transition hover:border-[#181715] hover:text-[#181715] disabled:opacity-50 dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-300 dark:hover:border-stone-500"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            </button>
           </div>
         )}
       </div>
 
+      {feedback && subTab !== "shipping" && (
+        <div
+          className={`rounded-xl border px-3 py-2 text-xs font-semibold ${
+            feedback.type === "ok"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300"
+              : "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300"
+          }`}
+        >
+          {feedback.text}
+        </div>
+      )}
+
       {/* Persistent-mount Shipping Confirmation Sub-tab (keeps pulled IG orders alive when switching tabs!) */}
       {shippingMounted && (
         <div className={subTab === "shipping" ? "block" : "hidden"}>
-          <AdminShippingConfirmPanel />
+          <AdminShippingConfirmPanel onOpenQuickBatch={() => setBatchModalOpen(true)} />
         </div>
       )}
 
@@ -1067,12 +961,25 @@ export function AdminOrdersPanel({
             ยังไม่มีข้อมูลลูกค้า
           </p>
           <p className="mt-1 px-4 text-xs text-stone-500 dark:text-stone-400">
-            กด &quot;ดึงลูกค้า IG&quot; ด้านบนเพื่อนำเข้าลูกค้าจากแชท หรือบันทึกอัตโนมัติเมื่อสั่งผ่านเว็บ
+            กดปุ่มด้านล่างเพื่อดึงฐานข้อมูลลูกค้าจากแชท IG หรือบันทึกอัตโนมัติเมื่อลูกค้าสั่งผ่านเว็บ
           </p>
+          <button
+            type="button"
+            onClick={() => void handleImportFromIg(false)}
+            disabled={importingIg}
+            className="mt-3 inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3.5 py-2 text-xs font-bold text-white shadow-2xs disabled:opacity-50"
+          >
+            {importingIg ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <DownloadCloud className="h-3.5 w-3.5" />
+            )}
+            <span>{importingIg ? "กำลังดึงลูกค้าจาก IG..." : "ดึงลูกค้าจากแชท IG"}</span>
+          </button>
         </div>
       ) : (
         <div className="space-y-3">
-          {/* Customer Sort Chips */}
+          {/* Customer Sort Chips + Pull Customers from IG (moved cleanly into Customers tab!) */}
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold">
             <div className="flex flex-wrap items-center gap-1.5">
               {(
@@ -1096,9 +1003,36 @@ export function AdminOrdersPanel({
                 </button>
               ))}
             </div>
-            <span className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
-              แสดง {Math.min(customerVisibleCount, filteredCustomers.length)} / {filteredCustomers.length.toLocaleString()} ราย
-            </span>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
+                แสดง {Math.min(customerVisibleCount, filteredCustomers.length)} / {filteredCustomers.length.toLocaleString()} ราย
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleImportFromIg(false)}
+                disabled={importingIg}
+                className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-2.5 py-1.5 text-[11px] font-bold text-white shadow-2xs transition hover:brightness-105 disabled:opacity-50"
+              >
+                {importingIg ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <DownloadCloud className="h-3.5 w-3.5" />
+                )}
+                <span>{importingIg ? "กำลังดึง..." : "ดึงลูกค้า IG"}</span>
+              </button>
+              {importCursor && (
+                <button
+                  type="button"
+                  onClick={() => void handleImportFromIg(true)}
+                  disabled={importingIg}
+                  className="inline-flex items-center gap-1 rounded-xl border border-pink-300 bg-pink-50 px-2.5 py-1.5 text-[11px] font-bold text-pink-800 dark:border-pink-800 dark:bg-pink-950/40 dark:text-pink-300"
+                >
+                  <Instagram className="h-3 w-3" />
+                  <span>ดึงต่อ</span>
+                </button>
+              )}
+            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">

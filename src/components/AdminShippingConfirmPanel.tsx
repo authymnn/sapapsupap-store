@@ -6,7 +6,10 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ChevronUp,
+  ClipboardList,
   Copy,
   Download,
   DownloadCloud,
@@ -21,6 +24,8 @@ import {
   Search,
   Send,
   Truck,
+  X,
+  ZoomIn,
 } from "lucide-react";
 import type { ShippingBatchEntry } from "@/app/api/admin/shipping-batch/route";
 import { getThumbUrl } from "@/lib/image-url";
@@ -55,11 +60,23 @@ interface DispatchFeedbackRow {
   entryId: string;
   customerName: string;
   igHandle?: string;
+  itemCodes?: string[];
   trackingNumber?: string;
   sent: boolean;
   reason: string;
   messageText: string;
   error?: string;
+}
+
+interface PhotoLightboxState {
+  title: string;
+  subtitle?: string;
+  items: Array<{ label: string; imageUrl: string; downloadName?: string }>;
+  activeIndex: number;
+}
+
+interface AdminShippingConfirmPanelProps {
+  onOpenQuickBatch?: () => void;
 }
 
 interface PreviewSheet {
@@ -167,7 +184,9 @@ async function copyTextReliable(text: string): Promise<boolean> {
   }
 }
 
-export function AdminShippingConfirmPanel() {
+export function AdminShippingConfirmPanel({
+  onOpenQuickBatch,
+}: AdminShippingConfirmPanelProps = {}) {
   const [subTab, setSubTab] = useState<"pending" | "shipped">("pending");
   const [hours, setHours] = useState(48);
   const [includePending, setIncludePending] = useState(true);
@@ -201,7 +220,39 @@ export function AdminShippingConfirmPanel() {
 
   const [feedback, setFeedback] = useState<{ type: "ok" | "err"; text: string } | null>(null);
   const [lastDmResults, setLastDmResults] = useState<DispatchFeedbackRow[]>([]);
+  const [dmModalOpen, setDmModalOpen] = useState(false);
+  const [showSentInDmModal, setShowSentInDmModal] = useState(false);
+  const [manualSentIds, setManualSentIds] = useState<Set<string>>(new Set());
+  const [lightbox, setLightbox] = useState<PhotoLightboxState | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  // Close lightbox / DM modal on Escape key
+  useEffect(() => {
+    if (!lightbox && !dmModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (lightbox) setLightbox(null);
+        else if (dmModalOpen) setDmModalOpen(false);
+      } else if (lightbox && lightbox.items.length > 1) {
+        if (e.key === "ArrowRight") {
+          setLightbox((prev) =>
+            prev ? { ...prev, activeIndex: (prev.activeIndex + 1) % prev.items.length } : null
+          );
+        } else if (e.key === "ArrowLeft") {
+          setLightbox((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  activeIndex: (prev.activeIndex - 1 + prev.items.length) % prev.items.length,
+                }
+              : null
+          );
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [lightbox, dmModalOpen]);
 
   const fetchOrders = useCallback(
     async (withIg: boolean, h: number, withPending: boolean) => {
@@ -440,7 +491,19 @@ export function AdminShippingConfirmPanel() {
       }
       setFeedback({ type: "ok", text: data.message || "ส่งสรุปรอบจัดส่งเข้า Telegram แล้ว!" });
       if (Array.isArray(data.dmResults) && data.dmResults.length > 0) {
-        setLastDmResults(data.dmResults);
+        const codesById = new Map(
+          numberedSelected.map(({ entry }) => [entry.id, getEffectiveCodes(entry)])
+        );
+        const enriched: DispatchFeedbackRow[] = data.dmResults.map((r: DispatchFeedbackRow) => ({
+          ...r,
+          itemCodes: r.itemCodes || codesById.get(r.entryId),
+        }));
+        setLastDmResults(enriched);
+        setManualSentIds(new Set());
+        if (enriched.some((r) => !r.sent)) {
+          setShowSentInDmModal(false);
+          setDmModalOpen(true);
+        }
         await fetchOrders(igPulled, hours, includePending);
       }
     } catch {
@@ -475,8 +538,19 @@ export function AdminShippingConfirmPanel() {
         return;
       }
 
-      const rows: DispatchFeedbackRow[] = Array.isArray(data.results) ? data.results : [];
+      const codesById = new Map(targets.map(({ entry }) => [entry.id, getEffectiveCodes(entry)]));
+      const rows: DispatchFeedbackRow[] = (Array.isArray(data.results) ? data.results : []).map(
+        (r: DispatchFeedbackRow) => ({
+          ...r,
+          itemCodes: r.itemCodes || codesById.get(r.entryId),
+        })
+      );
       setLastDmResults(rows);
+      setManualSentIds(new Set());
+      if (rows.some((r) => !r.sent)) {
+        setShowSentInDmModal(false);
+        setDmModalOpen(true);
+      }
 
       // Update local state immediately so confirmed orders move cleanly to "จัดส่งแล้ว"
       const dispatchMap = new Map<string, ShippingDispatchRecord>();
@@ -556,7 +630,12 @@ export function AdminShippingConfirmPanel() {
           prev.map((x) => (x.entryId === d.entryId ? r.dispatch : x))
         );
       }
-      setLastDmResults(r ? [r] : []);
+      setLastDmResults(r ? [{ ...r, itemCodes: d.itemCodes }] : []);
+      if (r && !r.sent) {
+        setManualSentIds(new Set());
+        setShowSentInDmModal(false);
+        setDmModalOpen(true);
+      }
       setFeedback({
         type: r?.sent ? "ok" : "err",
         text: r?.sent
@@ -646,15 +725,27 @@ export function AdminShippingConfirmPanel() {
             </label>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowTemplateEditor((v) => !v)}
-            className="inline-flex items-center gap-1 rounded-lg border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:border-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-200"
-          >
-            <MessageCircle className="h-3.5 w-3.5 text-pink-600 dark:text-pink-400" />
-            <span>ข้อความแจ้งลูกค้า</span>
-            {showTemplateEditor ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {onOpenQuickBatch && (
+              <button
+                type="button"
+                onClick={onOpenQuickBatch}
+                className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800 transition hover:bg-emerald-100 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300"
+              >
+                <ClipboardList className="h-3.5 w-3.5" />
+                <span>สรุปรอบส่ง (แบบย่อ)</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setShowTemplateEditor((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-lg border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:border-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-200"
+            >
+              <MessageCircle className="h-3.5 w-3.5 text-pink-600 dark:text-pink-400" />
+              <span>ข้อความแจ้งลูกค้า</span>
+              {showTemplateEditor ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+            </button>
+          </div>
         </div>
 
         {/* Editable Customer DM Message Template */}
@@ -699,103 +790,63 @@ export function AdminShippingConfirmPanel() {
         )}
       </div>
 
-      {/* Per-Customer IG DM Delivery Results + Fallback Copy Button */}
-      {lastDmResults.length > 0 && (
-        <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 shadow-2xs dark:border-[#2C2A26] dark:bg-[#191816]">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
-              ผลการแจ้งเตือนเข้าแชท IG ลูกค้า ({lastDmResults.filter((r) => r.sent).length}/{lastDmResults.length} สำเร็จ)
-            </p>
-            <button
-              type="button"
-              onClick={() => setLastDmResults([])}
-              className="text-[11px] font-bold text-stone-400 hover:text-stone-700"
-            >
-              ซ่อน
-            </button>
-          </div>
-          <div className="mt-2 space-y-1.5">
-            {lastDmResults.map((r) => (
-              <div
-                key={r.entryId}
-                className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
-                  r.sent
-                    ? "border-emerald-200 bg-emerald-50/60 dark:border-emerald-800/60 dark:bg-emerald-950/30"
-                    : "border-amber-200 bg-amber-50/70 dark:border-amber-800/60 dark:bg-amber-950/30"
-                }`}
-              >
-                <div className="min-w-0 flex-1">
-                  <span className="font-bold text-[#181715] dark:text-white">
-                    {r.customerName}
-                  </span>{" "}
-                  {r.igHandle && (
-                    <span className="text-pink-700 dark:text-pink-400">@{r.igHandle}</span>
-                  )}
-                  {r.trackingNumber && (
-                    <span className="ml-1.5 rounded bg-white px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-stone-700 dark:bg-[#191816] dark:text-stone-200">
-                      {r.trackingNumber}
+      {/* Per-Customer IG DM Delivery Summary Banner + Quick Re-open Checklist Modal */}
+      {lastDmResults.length > 0 && (() => {
+        const failedRows = lastDmResults.filter((r) => !r.sent);
+        const sentRows = lastDmResults.filter((r) => r.sent);
+        const manualDoneCount = failedRows.filter((r) => manualSentIds.has(r.entryId)).length;
+        return (
+          <div
+            className={`rounded-2xl border p-3.5 shadow-2xs ${
+              failedRows.length > 0
+                ? "border-amber-300 bg-amber-50/70 dark:border-amber-800/70 dark:bg-amber-950/30"
+                : "border-emerald-200 bg-emerald-50/60 dark:border-emerald-800/60 dark:bg-emerald-950/30"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                  ผลการแจ้งเตือนเข้าแชท IG: สำเร็จอัตโนมัติ {sentRows.length}/{lastDmResults.length} ราย
+                  {failedRows.length > 0 && (
+                    <span className="ml-1.5 text-amber-800 dark:text-amber-300">
+                      · ยังไม่ได้แจ้ง (ติดกฎ Meta) {failedRows.length} ราย
+                      {manualDoneCount > 0 ? ` (กดส่งเองแล้ว ${manualDoneCount}/${failedRows.length})` : ""}
                     </span>
                   )}
-                  <p className="text-[11px] text-stone-600 dark:text-stone-300">
-                    {r.sent
-                      ? "✅ ส่งข้อความแจ้งจัดส่งเข้าแชท IG อัตโนมัติแล้ว"
-                      : r.reason === "outside_24h"
-                      ? "⚠️ เกิน 24 ชม. หลังลูกค้าทักล่าสุด (Meta จำกัดบอทส่ง) — กดก๊อปข้อความส่งเองได้เลย"
-                      : "⚠️ ยังไม่พบห้องแชท IG ของลูกค้า — กดก๊อปข้อความส่งทางแชทได้"}
+                </p>
+                {failedRows.length > 0 && (
+                  <p className="mt-0.5 text-[11px] text-amber-900/90 dark:text-amber-200/80">
+                    แชทที่ยังไม่แจ้ง:{" "}
+                    {failedRows
+                      .map((r) => (r.igHandle ? `@${r.igHandle}` : r.customerName))
+                      .join(", ")}
                   </p>
-                </div>
-
-                {!r.sent && r.messageText && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void handleCopyAndOpenIgChat(
-                          `dm_open_${r.entryId}`,
-                          r.igHandle,
-                          r.messageText
-                        )
-                      }
-                      className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-2.5 py-1 text-[11px] font-bold text-white shadow-2xs"
-                    >
-                      {copiedKey === `dm_open_${r.entryId}` ? (
-                        <>
-                          <Check className="h-3 w-3" />
-                          <span>ก๊อปแล้ว · เปิดแชท</span>
-                        </>
-                      ) : (
-                        <>
-                          <Instagram className="h-3 w-3" />
-                          <span>
-                            {r.igHandle ? "ก๊อป + เปิดแชท IG" : "ก๊อปข้อความส่งเอง"}
-                          </span>
-                        </>
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopy(`dm_${r.entryId}`, r.messageText)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-[#181715] px-2 py-1 text-[11px] font-bold text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
-                    >
-                      {copiedKey === `dm_${r.entryId}` ? (
-                        <>
-                          <Check className="h-3 w-3 text-emerald-400" />
-                          <span>ก๊อปแล้ว</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3 w-3" />
-                          <span>ก๊อปอย่างเดียว</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
                 )}
               </div>
-            ))}
+
+              <div className="flex items-center gap-1.5">
+                {failedRows.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setDmModalOpen(true)}
+                    className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3 py-1.5 text-[11px] font-extrabold text-white shadow-xs"
+                  >
+                    <Instagram className="h-3.5 w-3.5" />
+                    <span>เปิดรายการที่ยังไม่แจ้ง ({failedRows.length})</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setLastDmResults([])}
+                  className="rounded-lg px-2 py-1 text-[11px] font-bold text-stone-500 hover:bg-black/5 dark:text-stone-400"
+                >
+                  ซ่อน
+                </button>
+              </div>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Sub-tabs: รอจัดส่ง / จัดส่งแล้ว + Search */}
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -1017,16 +1068,37 @@ export function AdminShippingConfirmPanel() {
                     </button>
                   </div>
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-                    {previewSheets.map((sh) => (
+                    {previewSheets.map((sh, shIdx) => (
                       <div
                         key={sh.pageIndex}
                         className="overflow-hidden rounded-xl border border-[#E6E0D5] bg-white p-2 dark:border-[#302D29] dark:bg-[#191816]"
                       >
-                        <img
-                          src={sh.dataUrl}
-                          alt={`Packing Sheet ${sh.pageIndex}`}
-                          className="w-full rounded-lg object-contain"
-                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setLightbox({
+                              title: `แผ่นรูปสินค้าสำหรับแพ็ค (${sh.pageIndex}/${sh.totalPages})`,
+                              subtitle: `พบรูป ${sh.matchedCount} ตัว`,
+                              items: previewSheets.map((s) => ({
+                                label: `แผ่น ${s.pageIndex}/${s.totalPages}`,
+                                imageUrl: s.dataUrl,
+                                downloadName: `packing-sheet-${s.pageIndex}.jpg`,
+                              })),
+                              activeIndex: shIdx,
+                            })
+                          }
+                          className="group relative block w-full cursor-zoom-in overflow-hidden rounded-lg"
+                        >
+                          <img
+                            src={sh.dataUrl}
+                            alt={`Packing Sheet ${sh.pageIndex}`}
+                            className="w-full rounded-lg object-contain transition group-hover:brightness-95"
+                          />
+                          <span className="absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs">
+                            <ZoomIn className="h-3 w-3" />
+                            <span>แตะขยาย</span>
+                          </span>
+                        </button>
                         <div className="mt-2 flex items-center justify-between gap-2 text-[11px]">
                           <span className="font-semibold text-stone-600 dark:text-stone-300">
                             แผ่น {sh.pageIndex}/{sh.totalPages} · พบรูป {sh.matchedCount} ตัว
@@ -1110,24 +1182,59 @@ export function AdminShippingConfirmPanel() {
                             </span>
                           </div>
 
-                          {/* Item Codes + Mini Thumbnails + Inline Code Edit */}
+                          {/* Item Codes + Clickable Zoomable Mini Thumbnails + Inline Code Edit */}
                           <div className="flex flex-wrap items-center gap-2">
                             {codes.length > 0 ? (
                               codes.map((code) => {
                                 const imgUrl = entry.itemImages?.[code];
+                                const galleryItems = codes
+                                  .filter((c) => Boolean(entry.itemImages?.[c]))
+                                  .map((c) => ({
+                                    label: c,
+                                    imageUrl: entry.itemImages![c],
+                                  }));
+                                const galleryIdx = galleryItems.findIndex((g) => g.label === code);
+
+                                if (imgUrl) {
+                                  return (
+                                    <button
+                                      key={code}
+                                      type="button"
+                                      onClick={() =>
+                                        setLightbox({
+                                          title: `${seqNum ? `#${seqNum} · ` : ""}${entry.customerName}`,
+                                          subtitle: entry.igHandle ? `@${entry.igHandle}` : entry.phone,
+                                          items:
+                                            galleryItems.length > 0
+                                              ? galleryItems
+                                              : [{ label: code, imageUrl: imgUrl }],
+                                          activeIndex: Math.max(0, galleryIdx),
+                                        })
+                                      }
+                                      title="แตะเพื่อขยายดูรูปสินค้าใหญ่"
+                                      className="group inline-flex cursor-zoom-in items-center gap-1.5 rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] py-1 pr-2.5 pl-1 text-xs font-extrabold text-[#233754] transition hover:border-[#181715] hover:bg-white dark:border-[#34312D] dark:bg-[#22201D] dark:text-[#D5C5B2] dark:hover:border-stone-400"
+                                    >
+                                      <span className="relative h-8 w-8 overflow-hidden rounded-lg">
+                                        <img
+                                          src={getThumbUrl(imgUrl, 360)}
+                                          alt={code}
+                                          referrerPolicy="no-referrer"
+                                          className="h-full w-full object-cover transition group-hover:scale-105"
+                                        />
+                                        <span className="absolute inset-0 flex items-center justify-center bg-black/0 text-white opacity-0 transition group-hover:bg-black/30 group-hover:opacity-100">
+                                          <ZoomIn className="h-3.5 w-3.5" />
+                                        </span>
+                                      </span>
+                                      <span>{code}</span>
+                                    </button>
+                                  );
+                                }
+
                                 return (
                                   <span
                                     key={code}
-                                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] py-1 pr-2.5 pl-1 text-xs font-extrabold text-[#233754] dark:border-[#34312D] dark:bg-[#22201D] dark:text-[#D5C5B2]"
+                                    className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-extrabold text-[#233754] dark:border-[#34312D] dark:bg-[#22201D] dark:text-[#D5C5B2]"
                                   >
-                                    {imgUrl && (
-                                      <img
-                                        src={getThumbUrl(imgUrl, 360)}
-                                        alt={code}
-                                        referrerPolicy="no-referrer"
-                                        className="h-7 w-7 rounded-lg object-cover"
-                                      />
-                                    )}
                                     <span>{code}</span>
                                   </span>
                                 );
@@ -1414,6 +1521,364 @@ export function AdminShippingConfirmPanel() {
           )}
         </div>
       )}
+      {/* ==================== LIGHTBOX POP-UP: ZOOM GARMENT / PACKING SHEET PHOTO ==================== */}
+      {lightbox && lightbox.items[lightbox.activeIndex] && (() => {
+        const current = lightbox.items[lightbox.activeIndex];
+        const imgSrc = current.imageUrl.startsWith("data:")
+          ? current.imageUrl
+          : getThumbUrl(current.imageUrl, 540);
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-3 backdrop-blur-xs sm:p-5"
+            onClick={() => setLightbox(null)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="relative flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-3xl bg-[#181715] text-white shadow-2xl"
+            >
+              {/* Header */}
+              <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-lg bg-emerald-600 px-2 py-0.5 font-mono text-xs font-extrabold text-white">
+                      {current.label}
+                    </span>
+                    <span className="truncate text-xs font-bold text-white/95">
+                      {lightbox.title}
+                    </span>
+                  </div>
+                  {lightbox.subtitle && (
+                    <p className="mt-0.5 truncate text-[11px] text-white/60">
+                      {lightbox.subtitle}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1.5">
+                  {current.downloadName && (
+                    <a
+                      href={current.imageUrl}
+                      download={current.downloadName}
+                      className="inline-flex items-center gap-1 rounded-xl bg-white/15 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-white/25"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>บันทึก</span>
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setLightbox(null)}
+                    aria-label="ปิดรูปขยาย"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-white hover:bg-white/25"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Main Zoom Image */}
+              <div className="relative flex flex-1 items-center justify-center overflow-hidden bg-black/50 p-2">
+                <img
+                  src={imgSrc}
+                  alt={current.label}
+                  referrerPolicy="no-referrer"
+                  className="max-h-[68vh] w-full rounded-xl object-contain"
+                />
+
+                {lightbox.items.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      aria-label="รูปก่อนหน้า"
+                      onClick={() =>
+                        setLightbox((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                activeIndex:
+                                  (prev.activeIndex - 1 + prev.items.length) % prev.items.length,
+                              }
+                            : null
+                        )
+                      }
+                      className="absolute top-1/2 left-3 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-black/65 text-white shadow-lg hover:bg-black/85"
+                    >
+                      <ChevronLeft className="h-5 w-5" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="รูปถัดไป"
+                      onClick={() =>
+                        setLightbox((prev) =>
+                          prev
+                            ? { ...prev, activeIndex: (prev.activeIndex + 1) % prev.items.length }
+                            : null
+                        )
+                      }
+                      className="absolute top-1/2 right-3 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full bg-black/65 text-white shadow-lg hover:bg-black/85"
+                    >
+                      <ChevronRight className="h-5 w-5" />
+                    </button>
+                  </>
+                )}
+              </div>
+
+              {/* Multi-item Switcher Strip */}
+              {lightbox.items.length > 1 && (
+                <div className="flex flex-wrap items-center justify-center gap-1.5 border-t border-white/10 px-3 py-2.5">
+                  {lightbox.items.map((it, idx) => (
+                    <button
+                      key={`${it.label}_${idx}`}
+                      type="button"
+                      onClick={() =>
+                        setLightbox((prev) => (prev ? { ...prev, activeIndex: idx } : null))
+                      }
+                      className={`rounded-lg px-2.5 py-1 font-mono text-[11px] font-bold transition ${
+                        idx === lightbox.activeIndex
+                          ? "bg-emerald-500 text-white"
+                          : "bg-white/10 text-white/75 hover:bg-white/20"
+                      }`}
+                    >
+                      {it.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ==================== MODAL: META-BLOCKED / UNNOTIFIED IG DM CHECKLIST ==================== */}
+      {dmModalOpen && lastDmResults.length > 0 && (() => {
+        const failedRows = lastDmResults.filter((r) => !r.sent);
+        const sentRows = lastDmResults.filter((r) => r.sent);
+        const manualDoneCount = failedRows.filter((r) => manualSentIds.has(r.entryId)).length;
+
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+            onClick={() => setDmModalOpen(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl dark:bg-[#191816]"
+            >
+              {/* Header */}
+              <div className="flex items-start justify-between gap-2 border-b border-[#ECE6DC] bg-[#FAF8F4] px-4 py-3.5 dark:border-[#282623] dark:bg-[#161513]">
+                <div className="flex items-start gap-2.5">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-amber-500 text-white">
+                    <AlertCircle className="h-5 w-5" />
+                  </span>
+                  <div>
+                    <h3 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+                      แชทที่ยังไม่ได้แจ้งลูกค้า ({failedRows.length} ราย)
+                    </h3>
+                    <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                      ติดระบบจำกัด 24 ชม. ของ Meta — กดปุ่มด้านล่างเพื่อก๊อปข้อความแล้วพาเข้าแชทลูกค้ารายนั้นได้เลย
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDmModalOpen(false)}
+                  aria-label="ปิดหน้าต่าง"
+                  className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-200/70 hover:text-stone-700 dark:hover:bg-[#262421]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Status Summary Strip */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F1EDE5] px-4 py-2.5 text-xs dark:border-[#282623]">
+                <div className="flex flex-wrap items-center gap-1.5 font-bold">
+                  <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                    ✅ แจ้งอัตโนมัติแล้ว {sentRows.length} ราย
+                  </span>
+                  <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-amber-900 dark:bg-amber-950/60 dark:text-amber-300">
+                    ⚠️ ต้องกดส่งเอง {failedRows.length} ราย
+                  </span>
+                </div>
+                {failedRows.length > 0 && (
+                  <span className="text-[11px] font-extrabold text-pink-700 dark:text-pink-400">
+                    ส่งเองแล้ว {manualDoneCount}/{failedRows.length} ราย
+                  </span>
+                )}
+              </div>
+
+              {/* Unnotified Customers Action List */}
+              <div className="flex-1 space-y-2.5 overflow-y-auto p-4">
+                {failedRows.map((r, idx) => {
+                  const isDone = manualSentIds.has(r.entryId);
+                  return (
+                    <div
+                      key={r.entryId}
+                      className={`rounded-2xl border p-3 transition ${
+                        isDone
+                          ? "border-emerald-300 bg-emerald-50/50 dark:border-emerald-800/60 dark:bg-emerald-950/25"
+                          : "border-amber-200 bg-amber-50/40 dark:border-amber-800/60 dark:bg-amber-950/20"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                            <span className="flex h-5 min-w-5 items-center justify-center rounded-md bg-[#181715] px-1 text-[10px] font-extrabold text-white dark:bg-[#F3EFE8] dark:text-[#111110]">
+                              {idx + 1}
+                            </span>
+                            <span className="font-extrabold text-[#181715] dark:text-white">
+                              {r.customerName}
+                            </span>
+                            {r.igHandle && (
+                              <span className="font-bold text-pink-700 dark:text-pink-400">
+                                @{r.igHandle}
+                              </span>
+                            )}
+                            {r.itemCodes && r.itemCodes.length > 0 && (
+                              <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-[#233754] ring-1 ring-[#E2DCD1] dark:bg-[#191816] dark:text-[#D5C5B2] dark:ring-[#34312D]">
+                                {r.itemCodes.join(", ")}
+                              </span>
+                            )}
+                            {r.trackingNumber && (
+                              <span className="rounded bg-sky-50 px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-sky-900 dark:bg-sky-950/50 dark:text-sky-300">
+                                📦 {r.trackingNumber}
+                              </span>
+                            )}
+                          </div>
+                          <p className="mt-1 text-[11px] font-semibold text-amber-900 dark:text-amber-300">
+                            {r.reason === "outside_24h"
+                              ? "สาเหตุ: ลูกค้าทักเกิน 24 ชม. (Meta บล็อกการส่งอัตโนมัติ)"
+                              : "สาเหตุ: ยังไม่พบห้องแชท IG ในระบบ (ลูกค้าอาจยังไม่เคยทักมาก่อน)"}
+                          </p>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setManualSentIds((prev) => {
+                              const next = new Set(prev);
+                              if (next.has(r.entryId)) next.delete(r.entryId);
+                              else next.add(r.entryId);
+                              return next;
+                            })
+                          }
+                          className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10.5px] font-extrabold transition ${
+                            isDone
+                              ? "bg-emerald-600 text-white"
+                              : "bg-white text-stone-500 ring-1 ring-stone-300 dark:bg-[#22201D] dark:text-stone-300 dark:ring-[#34312D]"
+                          }`}
+                        >
+                          {isDone ? "✓ เปิดแชทแล้ว" : "ยังไม่ส่ง"}
+                        </button>
+                      </div>
+
+                      {/* Exact Message Preview */}
+                      <pre className="mt-2 max-h-24 overflow-y-auto rounded-xl border border-[#E6E0D5] bg-white p-2 font-sans text-[11px] leading-snug whitespace-pre-wrap text-stone-700 dark:border-[#302D29] dark:bg-[#191816] dark:text-stone-300">
+                        {r.messageText}
+                      </pre>
+
+                      {/* 1-Tap Copy & Jump to Customer Chat */}
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setManualSentIds((prev) => new Set(prev).add(r.entryId));
+                            handleCopyAndOpenIgChat(
+                              `modal_open_${r.entryId}`,
+                              r.igHandle,
+                              r.messageText
+                            );
+                          }}
+                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3 py-2 text-xs font-extrabold text-white shadow-xs transition hover:brightness-105"
+                        >
+                          {copiedKey === `modal_open_${r.entryId}` ? (
+                            <>
+                              <Check className="h-3.5 w-3.5" />
+                              <span>ก๊อปแล้ว · กำลังเปิดแชท IG</span>
+                            </>
+                          ) : (
+                            <>
+                              <Instagram className="h-3.5 w-3.5" />
+                              <span>
+                                {r.igHandle
+                                  ? `ก๊อปข้อความ + ไปแชท @${r.igHandle}`
+                                  : "ก๊อปข้อความ (ไปวางในแชท IG)"}
+                              </span>
+                            </>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void handleCopy(`modal_copy_${r.entryId}`, r.messageText)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-white px-2.5 py-2 text-[11px] font-bold text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                        >
+                          {copiedKey === `modal_copy_${r.entryId}` ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-emerald-600" />
+                              <span>ก๊อปแล้ว</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" />
+                              <span>ก๊อปอย่างเดียว</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* Collapsible Sent-Automatically Section */}
+                {sentRows.length > 0 && (
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-2.5 dark:border-emerald-900/50 dark:bg-emerald-950/20">
+                    <button
+                      type="button"
+                      onClick={() => setShowSentInDmModal((v) => !v)}
+                      className="flex w-full items-center justify-between text-xs font-bold text-emerald-900 dark:text-emerald-300"
+                    >
+                      <span>✅ แชทที่ส่งแจ้งลูกค้าอัตโนมัติเรียบร้อยแล้ว ({sentRows.length} ราย)</span>
+                      {showSentInDmModal ? (
+                        <ChevronUp className="h-4 w-4" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4" />
+                      )}
+                    </button>
+                    {showSentInDmModal && (
+                      <div className="mt-2 space-y-1 text-[11px] text-emerald-800 dark:text-emerald-200">
+                        {sentRows.map((s) => (
+                          <div key={s.entryId} className="flex items-center justify-between gap-2">
+                            <span>
+                              • <strong>{s.customerName}</strong>{" "}
+                              {s.igHandle ? `(@${s.igHandle})` : ""}
+                            </span>
+                            {s.itemCodes && s.itemCodes.length > 0 && (
+                              <span className="font-mono text-[10px] opacity-80">
+                                {s.itemCodes.join(", ")}
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Footer */}
+              <div className="flex items-center justify-end gap-2 border-t border-[#ECE6DC] bg-[#FAF8F4] px-4 py-3 dark:border-[#282623] dark:bg-[#161513]">
+                <button
+                  type="button"
+                  onClick={() => setDmModalOpen(false)}
+                  className="rounded-xl bg-[#181715] px-4 py-2 text-xs font-extrabold text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                >
+                  ปิดหน้าต่าง
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </section>
   );
 }

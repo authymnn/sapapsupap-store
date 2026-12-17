@@ -6,11 +6,13 @@ import {
   BarChart3,
   Camera,
   Check,
+  Database,
   Eye,
   EyeOff,
   Filter,
   Instagram,
   KeyRound,
+  Loader2,
   Lock,
   LogOut,
   Menu,
@@ -23,6 +25,7 @@ import {
   RotateCcw,
   Save,
   Search,
+  Send,
   ShieldCheck,
   Shirt,
   ShoppingBag,
@@ -133,6 +136,18 @@ export function AdminClient({
     pendingOrders: 0,
     totalCustomers: 0,
   });
+  const [backendStatus, setBackendStatus] = useState<{
+    kind: "supabase" | "vercel-blob" | "local";
+    label: string;
+    hasTelegram: boolean;
+    hasBankSlipApi: boolean;
+    hasAiVision?: boolean;
+  } | null>(null);
+  const [testingTg, setTestingTg] = useState(false);
+  const [tgTestResult, setTgTestResult] = useState<{
+    type: "success" | "error";
+    text: string;
+  } | null>(null);
 
   const [isSyncing, setIsSyncing] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -379,6 +394,37 @@ export function AdminClient({
       setIcebreakerResult({ type: "error", text: "เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ" });
     } finally {
       setSettingIcebreaker(false);
+    }
+  };
+
+  const handleTestTelegramFromSettings = async () => {
+    setTestingTg(true);
+    setTgTestResult(null);
+    try {
+      const res = await fetch("/api/admin/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "test_telegram" }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        setTgTestResult({
+          type: "error",
+          text: data?.error || "ส่งข้อความทดสอบเข้า Telegram ไม่สำเร็จ",
+        });
+      } else {
+        setTgTestResult({
+          type: "success",
+          text: data.message || "ส่งข้อความทดสอบเข้ากลุ่ม Telegram เรียบร้อยแล้ว",
+        });
+      }
+    } catch {
+      setTgTestResult({
+        type: "error",
+        text: "เชื่อมต่อ Telegram ไม่สำเร็จ",
+      });
+    } finally {
+      setTestingTg(false);
     }
   };
 
@@ -908,8 +954,8 @@ export function AdminClient({
 
         {/* Main Content */}
         <main className="mx-auto w-full max-w-6xl flex-1 px-3 pt-4 pb-24 sm:px-5 lg:px-6 lg:pb-12">
-          {/* Compact Synced KPI Strip (100% matched with customer storefront counts!) */}
-          {(activeTab === "web-orders" || activeTab === "catalog") && (
+          {/* Compact Synced KPI Strip (Shown ONLY on Catalog Management tab!) */}
+          {activeTab === "catalog" && (
             <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-4 sm:gap-3">
               <button
                 type="button"
@@ -981,6 +1027,7 @@ export function AdminClient({
           <div className={activeTab === "web-orders" ? "block" : "hidden"}>
             <AdminOrdersPanel
               onOrdersSummary={setOrdersSummary}
+              onBackendStatus={setBackendStatus}
               onOrderMutated={handleOrderMutated}
             />
           </div>
@@ -1722,6 +1769,86 @@ export function AdminClient({
                     }`}
                   >
                     {icebreakerResult.text}
+                  </div>
+                )}
+              </div>
+
+              {/* System Connection Status & Telegram Test Card */}
+              <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs sm:p-5 lg:col-span-12 dark:border-[#2C2A26] dark:bg-[#191816]">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Database className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                      <h3 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+                        สถานะฐานข้อมูล · ตรวจสลิป · แจ้งเตือน Telegram
+                      </h3>
+                    </div>
+                    <p className="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
+                      ตรวจสอบการเชื่อมต่อระบบหลังบ้านและทดสอบส่งข้อความเข้ากลุ่มแอดมิน Telegram
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleTestTelegramFromSettings()}
+                    disabled={testingTg}
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-sky-700 disabled:opacity-50"
+                  >
+                    {testingTg ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5" />
+                    )}
+                    <span>{testingTg ? "กำลังส่งทดสอบ..." : "เทสส่ง Telegram"}</span>
+                  </button>
+                </div>
+
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs font-bold">
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300">
+                    <Database className="h-3.5 w-3.5" />
+                    <span>
+                      ฐานข้อมูล:{" "}
+                      {backendStatus
+                        ? backendStatus.kind === "supabase"
+                          ? "Supabase (ออนไลน์)"
+                          : backendStatus.label
+                        : "Supabase"}
+                    </span>
+                  </span>
+
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 ${
+                      backendStatus?.hasTelegram !== false
+                        ? "border-sky-200 bg-sky-50 text-sky-800 dark:border-sky-800/70 dark:bg-sky-950/40 dark:text-sky-300"
+                        : "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300"
+                    }`}
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    <span>
+                      {backendStatus?.hasTelegram !== false
+                        ? "Telegram Bot พร้อมใช้งาน"
+                        : "ยังไม่ตั้งค่า Telegram"}
+                    </span>
+                  </span>
+
+                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300">
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    <span>
+                      {backendStatus?.hasAiVision !== false
+                        ? "ตรวจสลิปอัตโนมัติ + Mini-QR กันซ้ำ"
+                        : "Mini-QR กันสลิปซ้ำ"}
+                    </span>
+                  </span>
+                </div>
+
+                {tgTestResult && (
+                  <div
+                    className={`mt-2.5 rounded-xl border px-3 py-2 text-xs font-semibold ${
+                      tgTestResult.type === "success"
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300"
+                        : "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300"
+                    }`}
+                  >
+                    {tgTestResult.text}
                   </div>
                 )}
               </div>
