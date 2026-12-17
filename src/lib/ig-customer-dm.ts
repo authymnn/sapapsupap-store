@@ -264,3 +264,159 @@ export async function sendWebOrderSummaryToCustomerIgDm(
     resolvedIgHandle,
   };
 }
+
+export const SHOP_LINE_OPENCHAT_URL =
+  "https://line.me/ti/g2/S7dUMvJhxJb4REdPgEg5Y2kVS_HOJSZqnhZm_g?utm_source=invitation&utm_medium=link_copy&utm_campaign=default";
+
+export const DEFAULT_SHIPPED_MESSAGE_BODY = `จัดส่งให้แล้วครับ📮
+
+เช็คได้ที่ ❗️โน้ต LINE OPEN CHAT❗️
+👇🏻👇🏻👇🏻
+${SHOP_LINE_OPENCHAT_URL}
+
+🛋 รีวิวแล้วแท็กทางร้านรับสิทธิ ‘ส่งฟรี’ ในครั้งถัดไป
+📍 ไม่ได้รับพัสดุภายใน 6 วันกรุณาติดต่อกลับ 📍
+🤎ขอบคุณที่อุดหนุนกันนะครับ
+_________________________
+SAPAPSUPAP.STORE
+สภาพสุภาพ.สโตร์`;
+
+/**
+ * Builds the exact shop-style "จัดส่งให้แล้วครับ📮" notification for a customer,
+ * automatically including Order Ref / Item Codes and Tracking Number whenever provided.
+ */
+export function buildShippedCustomerDmMessage(params: {
+  orderRef?: string;
+  itemCodes?: string[];
+  trackingNumber?: string;
+  carrier?: string;
+  customBody?: string;
+}): string {
+  const baseBody = (params.customBody || DEFAULT_SHIPPED_MESSAGE_BODY).trim();
+  const tracking = params.trackingNumber?.trim() || "";
+  const carrier = params.carrier?.trim() || "";
+  const codes = (params.itemCodes ?? []).filter((c) => Boolean(c) && !c.includes("ดูรหัส"));
+  const orderRef = params.orderRef?.trim() || "";
+
+  const extraLines: string[] = [];
+  if (orderRef && orderRef.startsWith("#")) {
+    extraLines.push(
+      codes.length > 0 ? `🧾 ออเดอร์: ${orderRef} (${codes.join(", ")})` : `🧾 ออเดอร์: ${orderRef}`
+    );
+  } else if (codes.length > 0) {
+    extraLines.push(`👕 รหัสสินค้า: ${codes.join(", ")}`);
+  }
+  if (tracking) {
+    extraLines.push(
+      carrier ? `📦 เลขพัสดุ (Tracking): ${tracking} (${carrier})` : `📦 เลขพัสดุ (Tracking): ${tracking}`
+    );
+  }
+
+  if (extraLines.length === 0) return baseBody;
+
+  // Insert Order/Tracking neatly right beneath the first line ("จัดส่งให้แล้วครับ📮")
+  const lines = baseBody.split(/\r?\n/);
+  if (lines.length >= 2) {
+    return [lines[0], ...extraLines, ...lines.slice(1)].join("\n");
+  }
+  return `${baseBody}\n${extraLines.join("\n")}`;
+}
+
+/**
+ * Resolves customer's IG Scoped ID (from explicit igScopedId -> Supabase handle -> Supabase phone -> live IG inbox)
+ * and sends the shipped notification message directly into their Instagram DM!
+ */
+export async function sendShippedNotificationToCustomerIgDm(params: {
+  phone: string;
+  igHandle?: string;
+  igScopedId?: string;
+  orderRef?: string;
+  itemCodes?: string[];
+  trackingNumber?: string;
+  carrier?: string;
+  customBody?: string;
+}): Promise<{
+  sent: boolean;
+  reason: "sent" | "no_igsid" | "outside_24h" | "error";
+  resolvedIgHandle?: string;
+  resolvedIgsid?: string;
+  messageText: string;
+  error?: string;
+}> {
+  const messageText = buildShippedCustomerDmMessage({
+    orderRef: params.orderRef,
+    itemCodes: params.itemCodes,
+    trackingNumber: params.trackingNumber,
+    carrier: params.carrier,
+    customBody: params.customBody,
+  });
+
+  let igsid = params.igScopedId?.trim() || "";
+  let resolvedIgHandle = params.igHandle?.trim().replace(/^@/, "") || undefined;
+
+  if (!igsid && resolvedIgHandle) {
+    const byIg = await findCustomerByIgHandle(resolvedIgHandle).catch(() => null);
+    if (byIg?.igScopedId) {
+      igsid = byIg.igScopedId;
+      resolvedIgHandle = byIg.igHandle || resolvedIgHandle;
+    }
+  }
+
+  if (!igsid && params.phone) {
+    const byPhone = await getCustomerByPhone(params.phone).catch(() => null);
+    if (byPhone?.igScopedId) {
+      igsid = byPhone.igScopedId;
+      resolvedIgHandle = byPhone.igHandle || resolvedIgHandle;
+    }
+  }
+
+  // Fallback live inbox lookup by @igHandle or phone
+  if (!igsid && (resolvedIgHandle || params.phone)) {
+    const syntheticOrder = {
+      orderId: (params.orderRef || "").replace(/^#/, ""),
+      customer: {
+        phone: params.phone,
+        name: "",
+        address: "",
+        igHandle: resolvedIgHandle,
+      },
+    } as WebOrderRecord;
+    const liveMatch = await resolveCustomerIgsidFromLiveInbox(syntheticOrder).catch(() => null);
+    if (liveMatch?.igsid) {
+      igsid = liveMatch.igsid;
+      resolvedIgHandle = liveMatch.igHandle || resolvedIgHandle;
+      if (params.phone) {
+        await linkCustomerIgScopedId(params.phone, igsid, resolvedIgHandle).catch(() => {});
+      }
+    }
+  }
+
+  if (!igsid) {
+    return {
+      sent: false,
+      reason: "no_igsid",
+      resolvedIgHandle,
+      messageText,
+    };
+  }
+
+  const res = await sendIgDmTextToIgsid(igsid, messageText);
+  if (!res.ok) {
+    return {
+      sent: false,
+      reason: res.outside24h ? "outside_24h" : "error",
+      resolvedIgHandle,
+      resolvedIgsid: igsid,
+      messageText,
+      error: res.error,
+    };
+  }
+
+  return {
+    sent: true,
+    reason: "sent",
+    resolvedIgHandle,
+    resolvedIgsid: igsid,
+    messageText,
+  };
+}

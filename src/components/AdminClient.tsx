@@ -29,6 +29,7 @@ import {
   Smartphone,
   Sun,
   Trash2,
+  Truck,
   Unlock,
   X,
 } from "lucide-react";
@@ -56,6 +57,7 @@ import type {
 import { AdminAnalyticsPanel } from "./AdminAnalyticsPanel";
 import { AdminOrdersPanel } from "./AdminOrdersPanel";
 import { AdminQrTestPanel } from "./AdminQrTestPanel";
+import { AdminShippingConfirmPanel } from "./AdminShippingConfirmPanel";
 import { AdminStorePreview } from "./AdminStorePreview";
 import { AdminVisualSearchPanel } from "./AdminVisualSearchPanel";
 
@@ -77,6 +79,7 @@ interface AdminClientProps {
 
 type AdminTab =
   | "web-orders"
+  | "shipping-confirm"
   | "in-store-scan"
   | "analytics"
   | "catalog"
@@ -86,6 +89,7 @@ type AdminTab =
 
 const TAB_TITLES: Record<AdminTab, { title: string; short: string }> = {
   "web-orders": { title: "ออเดอร์ & ลูกค้า", short: "ออเดอร์" },
+  "shipping-confirm": { title: "ยืนยันจัดส่ง & แจ้งลูกค้า", short: "จัดส่ง" },
   "in-store-scan": { title: "สแกนขายหน้าร้าน (AI)", short: "หน้าร้าน" },
   analytics: { title: "สถิติเว็บ & ผู้เข้าชม", short: "สถิติเว็บ" },
   catalog: { title: "จัดการสินค้า", short: "สินค้า" },
@@ -120,6 +124,7 @@ export function AdminClient({
   const [previewMode, setPreviewMode] = useState(false);
   const [analyticsMounted, setAnalyticsMounted] = useState(false);
   const [visualScanMounted, setVisualScanMounted] = useState(false);
+  const [shippingConfirmMounted, setShippingConfirmMounted] = useState(false);
   const [onlineNowCount, setOnlineNowCount] = useState<number | null>(null);
   const [isDark, setIsDark] = useState(false);
 
@@ -216,6 +221,7 @@ export function AdminClient({
     setDrawerOpen(false);
     if (tab === "analytics") setAnalyticsMounted(true);
     if (tab === "in-store-scan") setVisualScanMounted(true);
+    if (tab === "shipping-confirm") setShippingConfirmMounted(true);
     if (typeof window !== "undefined") {
       window.scrollTo({ top: 0, behavior: "instant" });
     }
@@ -617,6 +623,13 @@ export function AdminClient({
       badgeTone: ordersSummary.pendingOrders > 0 ? "amber" : "neutral",
     },
     {
+      id: "shipping-confirm",
+      label: "ยืนยันจัดส่ง",
+      icon: Truck,
+      badge: "แจ้ง IG",
+      badgeTone: "emerald",
+    },
+    {
       id: "in-store-scan",
       label: "สแกนขายหน้าร้าน",
       icon: Camera,
@@ -1000,6 +1013,13 @@ export function AdminClient({
               onOrderMutated={handleOrderMutated}
             />
           </div>
+
+          {/* ==================== TAB: SHIPPING CONFIRM & DISPATCH (PULL IG + TRACKING + AUTO DM) ==================== */}
+          {shippingConfirmMounted && (
+            <div className={activeTab === "shipping-confirm" ? "block" : "hidden"}>
+              <AdminShippingConfirmPanel />
+            </div>
+          )}
 
           {/* ==================== TAB: IN-STORE AI VISUAL SEARCH & QUICK SELL ==================== */}
           {visualScanMounted && (
@@ -1769,6 +1789,19 @@ export function AdminClient({
 
           <button
             type="button"
+            onClick={() => navigateTab("shipping-confirm")}
+            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition ${
+              activeTab === "shipping-confirm"
+                ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                : "text-stone-600 dark:text-stone-400"
+            }`}
+          >
+            <Truck className="h-4 w-4" />
+            <span>จัดส่ง</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => navigateTab("in-store-scan")}
             className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition ${
               activeTab === "in-store-scan"
@@ -1778,24 +1811,6 @@ export function AdminClient({
           >
             <Camera className="h-4 w-4" />
             <span>หน้าร้าน</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => navigateTab("analytics")}
-            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition ${
-              activeTab === "analytics"
-                ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
-                : "text-stone-600 dark:text-stone-400"
-            }`}
-          >
-            <BarChart3 className="h-4 w-4" />
-            <span>สถิติ</span>
-            {onlineNowCount !== null && onlineNowCount > 0 && (
-              <span className="absolute top-0.5 right-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-500 px-1 text-[9px] font-extrabold text-white">
-                {onlineNowCount}
-              </span>
-            )}
           </button>
 
           <button
@@ -1816,8 +1831,8 @@ export function AdminClient({
             onClick={() => setDrawerOpen(true)}
             className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition ${
               activeTab !== "web-orders" &&
+              activeTab !== "shipping-confirm" &&
               activeTab !== "in-store-scan" &&
-              activeTab !== "analytics" &&
               activeTab !== "catalog"
                 ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                 : "text-stone-600 dark:text-stone-400"

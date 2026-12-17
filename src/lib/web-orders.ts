@@ -337,8 +337,11 @@ export function formatShopPackingLabel(order: WebOrderRecord): string {
   const extracted = extractPostalCodeFromAddress(order.customer.address);
   const postal =
     normalizeThaiPostalCode(order.customer.postalCode || "") || extracted.postalCode || "";
-  const baseAddr = postal ? extracted.cleanAddress : order.customer.address.trim();
-  const addrWithPostal = postal ? `${baseAddr} ${postal}.` : `${baseAddr}.`;
+  const baseAddr = (postal ? extracted.cleanAddress : order.customer.address.trim())
+    .replace(/\s+(?:เบ|เบอร์|โทร)\.?\s*$/i, "")
+    .trim();
+  const addrWithPostal =
+    postal && !baseAddr.includes(postal) ? `${baseAddr} ${postal}.` : `${baseAddr}.`;
   const codesLine = order.items.map((it) => it.code).join(", ");
   return `${order.customer.name.trim()}\n${addrWithPostal}  ${order.customer.phone}\n\n${codesLine}`;
 }
@@ -1924,4 +1927,115 @@ export async function getCachedCatalogFromDb(): Promise<{
       });
   }
   return supaCatalogInflight;
+}
+
+// ==================== SHIPPING DISPATCHES (CONFIRM SHIPPED + TRACKING) ====================
+
+export interface ShippingDispatchRecord {
+  entryId: string;
+  source: "web" | "ig_dm";
+  orderRef: string;
+  customerName: string;
+  phone: string;
+  igHandle?: string;
+  igScopedId?: string;
+  itemCodes: string[];
+  trackingNumber?: string;
+  carrier?: string;
+  igDmSent: boolean;
+  igDmStatus?: string;
+  igDmError?: string;
+  messageText?: string;
+  shippedAt: string;
+  updatedAt: string;
+}
+
+interface RawShippingDispatchRow {
+  entry_id: string;
+  source: "web" | "ig_dm";
+  order_ref: string;
+  customer_name: string;
+  phone: string;
+  ig_handle?: string | null;
+  ig_scoped_id?: string | null;
+  item_codes?: string[] | null;
+  tracking_number?: string | null;
+  carrier?: string | null;
+  ig_dm_sent?: boolean;
+  ig_dm_status?: string | null;
+  ig_dm_error?: string | null;
+  message_text?: string | null;
+  shipped_at: string;
+  updated_at: string;
+}
+
+function mapDispatchRow(r: RawShippingDispatchRow): ShippingDispatchRecord {
+  return {
+    entryId: r.entry_id,
+    source: r.source === "web" ? "web" : "ig_dm",
+    orderRef: r.order_ref || "",
+    customerName: r.customer_name || "ลูกค้า",
+    phone: r.phone || "",
+    igHandle: r.ig_handle || undefined,
+    igScopedId: r.ig_scoped_id || undefined,
+    itemCodes: Array.isArray(r.item_codes) ? r.item_codes : [],
+    trackingNumber: r.tracking_number || undefined,
+    carrier: r.carrier || undefined,
+    igDmSent: Boolean(r.ig_dm_sent),
+    igDmStatus: r.ig_dm_status || undefined,
+    igDmError: r.ig_dm_error || undefined,
+    messageText: r.message_text || undefined,
+    shippedAt: r.shipped_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+export async function listShippingDispatches(limit = 200): Promise<ShippingDispatchRecord[]> {
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return [];
+  const rpc = await supaRpcCall<RawShippingDispatchRow[]>("list_shipping_dispatches", {
+    limit: Math.min(Math.max(limit, 1), 500),
+  });
+  if (!rpc.ok || !Array.isArray(rpc.data)) return [];
+  return rpc.data.map(mapDispatchRow);
+}
+
+export async function upsertShippingDispatch(params: {
+  entryId: string;
+  source: "web" | "ig_dm";
+  orderRef: string;
+  customerName: string;
+  phone: string;
+  igHandle?: string;
+  igScopedId?: string;
+  itemCodes: string[];
+  trackingNumber?: string;
+  carrier?: string;
+  igDmSent: boolean;
+  igDmStatus?: string;
+  igDmError?: string;
+  messageText?: string;
+  shippedAt?: string;
+}): Promise<ShippingDispatchRecord | null> {
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return null;
+  const rpc = await supaRpcCall<RawShippingDispatchRow>("upsert_shipping_dispatch", {
+    entry_id: params.entryId,
+    source: params.source,
+    order_ref: params.orderRef,
+    customer_name: params.customerName,
+    phone: params.phone,
+    ig_handle: params.igHandle || "",
+    ig_scoped_id: params.igScopedId || "",
+    item_codes: params.itemCodes,
+    tracking_number: params.trackingNumber || "",
+    carrier: params.carrier || "",
+    ig_dm_sent: params.igDmSent,
+    ig_dm_status: params.igDmStatus || "",
+    ig_dm_error: params.igDmError || "",
+    message_text: params.messageText || "",
+    shipped_at: params.shippedAt || new Date().toISOString(),
+  });
+  if (!rpc.ok || !rpc.data) return null;
+  return mapDispatchRow(rpc.data);
 }

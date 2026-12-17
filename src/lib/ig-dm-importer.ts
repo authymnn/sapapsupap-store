@@ -38,6 +38,7 @@ export interface IgDmConfirmedBatchOrder {
   address: string;
   postalCode?: string;
   igHandle?: string;
+  igScopedId?: string;
   itemCodes: string[];
   packingBlock: string;
 }
@@ -47,6 +48,14 @@ interface GraphDmMessage {
   message?: string;
   from?: { username?: string; id?: string };
   created_time?: string;
+  shares?: {
+    data?: Array<{
+      id?: string;
+      name?: string;
+      description?: string;
+      link?: string;
+    }>;
+  };
 }
 
 interface GraphDmConversation {
@@ -94,7 +103,7 @@ export function parseThaiShippingFromDmText(rawText: string): {
   const phone = Array.from(uniquePhones)[0];
 
   let withoutPhone = text.replace(
-    /(?:เบอร์(?:โทร(?:ศัพท์)?)?|โทร\.?|tel\.?|phone|contact)?\s*[:：]?\s*(?:\+?66|0)[\s.\-]?[689]\d[\s.\-]?\d{3}[\s.\-]?\d{4}\.?/gi,
+    /(?:เบอร์(?:โทร(?:ศัพท์)?)?|เบ\.?|โทร\.?|tel\.?|phone|contact)?\s*[:：]?\s*(?:\+?66|0)[\s.\-]?[689]\d[\s.\-]?\d{3}[\s.\-]?\d{4}\.?/gi,
     " "
   );
   withoutPhone = withoutPhone
@@ -169,6 +178,7 @@ export function parseThaiShippingFromDmText(rawText: string): {
   address = address
     .replace(/^(?:ที่อยู่(?:จัดส่ง)?)\s*[:：]?\s*/i, "")
     .replace(postalCode ? new RegExp(`\\s*${postalCode}\\.?\\s*$`) : /^$/, "")
+    .replace(/\s+(?:เบ|เบอร์|โทร)\.?\s*$/i, "")
     .replace(/\s+/g, " ")
     .replace(/[.,\s]+$/, "")
     .trim();
@@ -693,7 +703,7 @@ export async function scanConfirmedIgDmOrdersForBatch(
           const r = await fetch(
             `${baseHost}/${encodeURIComponent(
               conv.id
-            )}/messages?fields=id,message,from,created_time&limit=20&access_token=${encodeURIComponent(
+            )}/messages?fields=id,message,from,created_time,shares&limit=25&access_token=${encodeURIComponent(
               token
             )}`,
             { cache: "no-store", signal: AbortSignal.timeout(7000) }
@@ -731,8 +741,9 @@ export async function scanConfirmedIgDmOrdersForBatch(
         (p) => p.username?.replace(/^@/, "").toLowerCase() !== ownerHandle
       );
       const igHandle = customerParticipant?.username?.replace(/^@/, "") || undefined;
+      const igScopedId = customerParticipant?.id || undefined;
 
-      // Prefer the shop's own recent packing recap message (often has exact L239.xx codes)
+      // Prefer the shop's own recent packing recap message (often has exact L240.xx codes)
       const ownerMsgsInWindow = msgs.filter((m) => {
         const fromOwner =
           m.from?.username?.replace(/^@/, "").toLowerCase() === ownerHandle ||
@@ -747,27 +758,53 @@ export async function scanConfirmedIgDmOrdersForBatch(
       }
       if (!shipping) continue;
 
-      // Extract item codes (prioritize codes inside owner's recap messages in this window)
-      const codeSet = new Set<string>();
-      for (const m of ownerMsgsInWindow) {
-        for (const mt of (m.message || "").matchAll(/\b(L\d{2,4}\.\d{1,3}|HAT\s*#?\d+)\b/gi)) {
-          codeSet.add(mt[1].toUpperCase().replace(/\s+/g, " "));
+      const extractCodesFromMsg = (m: GraphDmMessage): string[] => {
+        const found: string[] = [];
+        const parts = [
+          m.message || "",
+          ...(m.shares?.data ?? []).flatMap((s) => [s.name || "", s.description || "", s.link || ""]),
+        ];
+        for (const text of parts) {
+          for (const mt of text.matchAll(/\b(L\d{1,4}\.\d{1,3}|HAT\s*#?\d+)\b/gi)) {
+            found.push(mt[1].toUpperCase().replace(/\s+/g, " "));
+          }
+        }
+        return found;
+      };
+
+      // Find the timestamp of the PREVIOUS shipped notification (if returning customer) so we only grab NEW order codes
+      const confirmTimeMs = confirmMsg.created_time ? new Date(confirmMsg.created_time).getTime() : Date.now();
+      let prevShippedMs = 0;
+      for (const m of msgs) {
+        const fromOwner =
+          m.from?.username?.replace(/^@/, "").toLowerCase() === ownerHandle ||
+          m.from?.id === igUserId;
+        if (!fromOwner || !m.message || !m.created_time) continue;
+        const ts = new Date(m.created_time).getTime();
+        if (ts < confirmTimeMs - 30 * 60 * 1000 && /จัดส่งให้แล้ว/.test(m.message)) {
+          if (ts > prevShippedMs) prevShippedMs = ts;
         }
       }
+
+      // Extract item codes: 1) owner recap in window, 2) any message/shared IG post since previous shipment (or last 7 days)
+      const codeSet = new Set<string>();
+      for (const m of ownerMsgsInWindow) {
+        for (const c of extractCodesFromMsg(m)) codeSet.add(c);
+      }
       if (codeSet.size === 0) {
+        const codeCutoff = Math.max(prevShippedMs, confirmTimeMs - 7 * 24 * 60 * 60 * 1000);
         for (const m of msgs) {
           const ts = m.created_time ? new Date(m.created_time).getTime() : 0;
-          if (ts > 0 && ts < cutoffMs - 24 * 60 * 60 * 1000) continue;
-          for (const mt of (m.message || "").matchAll(/\b(L\d{2,4}\.\d{1,3}|HAT\s*#?\d+)\b/gi)) {
-            codeSet.add(mt[1].toUpperCase().replace(/\s+/g, " "));
-          }
+          if (ts > 0 && ts < codeCutoff) continue;
+          for (const c of extractCodesFromMsg(m)) codeSet.add(c);
         }
       }
 
       const itemCodes = Array.from(codeSet);
-      const addrLine = shipping.postalCode
-        ? `${shipping.address} ${shipping.postalCode}.`
-        : `${shipping.address}.`;
+      const addrLine =
+        shipping.postalCode && !shipping.address.includes(shipping.postalCode)
+          ? `${shipping.address} ${shipping.postalCode}.`
+          : `${shipping.address}.`;
       const packingBlock = [
         shipping.name,
         `${addrLine}  ${shipping.phone}`,
@@ -784,6 +821,7 @@ export async function scanConfirmedIgDmOrdersForBatch(
         address: shipping.address,
         postalCode: shipping.postalCode,
         igHandle,
+        igScopedId,
         itemCodes,
         packingBlock,
       });

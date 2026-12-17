@@ -257,9 +257,9 @@ export async function sendTelegramBatchSummary(params: {
   }
 
   const header = `📦 <b>${escapeHtml(params.title)}</b> (${params.count} ออเดอร์)\n\n`;
-  // Split cleanly on double-newlines so no single Telegram message exceeds 4096 chars
+  // Split cleanly on numbered order blocks so sequence numbers (1., 2., 3.) NEVER break or drop!
   const chunks: string[] = [];
-  const blocks = params.batchText.split(/\n\n(?=\d+\.\n|ที่อยู่จัดส่ง:)/);
+  const blocks = params.batchText.split(/\n\n(?=\d+\.\s|\d+\.\n|ที่อยู่จัดส่ง)/);
   let current = "";
   for (const blk of blocks) {
     const candidate = current ? `${current}\n\n${blk}` : blk;
@@ -467,6 +467,53 @@ export async function sendTelegramInStoreSoldAlert(params: {
     return {
       ok: false,
       error: err instanceof Error ? err.message : "ส่งแจ้งเตือนขายหน้าร้านเข้า Telegram ไม่สำเร็จ",
+    };
+  }
+}
+
+export async function sendTelegramPackingPhotoSheets(
+  sheets: Array<{ buffer: Buffer; caption: string; pageIndex: number }>
+): Promise<{ ok: boolean; sentCount: number; error?: string }> {
+  if (sheets.length === 0) return { ok: true, sentCount: 0 };
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  if (!token || !chatId) {
+    return { ok: false, sentCount: 0, error: "ยังไม่ได้ตั้งค่า TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID" };
+  }
+
+  let sentCount = 0;
+  try {
+    for (const sheet of sheets) {
+      const form = new FormData();
+      form.append("chat_id", chatId);
+      form.append("caption", sheet.caption.slice(0, 1000));
+      form.append(
+        "photo",
+        new Blob([new Uint8Array(sheet.buffer)], { type: "image/jpeg" }),
+        `packing-sheet-${sheet.pageIndex}.jpg`
+      );
+
+      const res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+        method: "POST",
+        body: form,
+        signal: AbortSignal.timeout(15000),
+      });
+      if (!res.ok) {
+        const errTxt = await res.text().catch(() => "");
+        return {
+          ok: sentCount > 0,
+          sentCount,
+          error: `Telegram sendPhoto (${res.status}): ${errTxt.slice(0, 160)}`,
+        };
+      }
+      sentCount++;
+    }
+    return { ok: true, sentCount };
+  } catch (err) {
+    return {
+      ok: sentCount > 0,
+      sentCount,
+      error: err instanceof Error ? err.message : "ส่งรูป Packing Sheet เข้า Telegram ไม่สำเร็จ",
     };
   }
 }
