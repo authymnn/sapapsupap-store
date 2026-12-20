@@ -6,17 +6,27 @@ import {
   revalidateAllActiveCommentQueues,
   sendPaymentDmToQueuedCommenter,
 } from "@/lib/ig-automation";
+import { scanConfirmedIgDmOrdersForBatch } from "@/lib/ig-dm-importer";
+import { generatePackingPhotoSheets, type PackingPhotoOrderInput } from "@/lib/packing-sheet";
 import {
   answerTelegramCallbackQuery,
   editTelegramMessageReplyMarkup,
   getTelegramWebhookSecret,
   replyTelegramHtmlMessage,
   replyTelegramPhotoBuffer,
+  sendTelegramPackingPhotoSheets,
 } from "@/lib/telegram";
 import {
+  formatShopPackingLabel,
+  getCachedCatalogFromDb,
   getIgBotSettings,
   listIgCommentQueues,
+  listIgPulledOrders,
+  listShippingDispatches,
+  listWebOrders,
+  upsertIgPulledOrders,
   type IgCommentQueueRecord,
+  type ShippingDispatchRecord,
 } from "@/lib/web-orders";
 
 export const dynamic = "force-dynamic";
@@ -83,9 +93,10 @@ function extractCodeFromText(text: string): string | null {
 }
 
 function parseTelegramAdminCommand(rawText: string): {
-  cmd: "confirm" | "cancel" | "list_queues" | "check_deleted" | null;
+  cmd: "confirm" | "cancel" | "list_queues" | "check_deleted" | "pending_shipping" | null;
   argHandle?: string;
   argCode?: string;
+  argHours?: number;
 } {
   const cleaned = String(rawText || "")
     .trim()
@@ -124,7 +135,231 @@ function parseTelegramAdminCommand(rawText: string): {
     return { cmd: "check_deleted" };
   }
 
+  if (/^\/(?:pending|รอส่ง|รอจัดส่ง|โอนแล้ว|ออเดอร์|orders|shipping|ship)$/i.test(first)) {
+    const hrsMatch = rest.match(/(\d{1,3})/);
+    const hrs = hrsMatch ? Math.max(6, Math.min(Number(hrsMatch[1]), 168)) : undefined;
+    return { cmd: "pending_shipping", argHours: hrs };
+  }
+
   return { cmd: null };
+}
+
+interface PendingOrderItem {
+  id: string;
+  source: "web" | "ig_dm";
+  orderRef: string;
+  customerName: string;
+  phone: string;
+  igHandle?: string;
+  itemCodes: string[];
+  itemImages: Record<string, string>;
+  packingBlock: string;
+  confirmedAt: string;
+}
+
+async function loadPendingPaidOrders(options?: {
+  syncIgHours?: number;
+}): Promise<PendingOrderItem[]> {
+  const supaCatalog = await getCachedCatalogFromDb().catch(() => null);
+  const catalogImageByCode = new Map<string, string>();
+  for (const p of supaCatalog?.products ?? []) {
+    const k = p.code.trim().toUpperCase().replace(/\s+/g, " ");
+    if (!catalogImageByCode.has(k) && p.imageUrl) {
+      catalogImageByCode.set(k, p.imageUrl);
+    }
+  }
+
+  if (options?.syncIgHours && options.syncIgHours > 0) {
+    const liveIgOrders = await scanConfirmedIgDmOrdersForBatch(options.syncIgHours).catch(() => []);
+    if (liveIgOrders.length > 0) {
+      await upsertIgPulledOrders(
+        liveIgOrders.map((ig) => {
+          const codes = ig.itemCodes.map((c) => c.toUpperCase());
+          const imgs: Record<string, string> = {};
+          for (const c of codes) {
+            const url = catalogImageByCode.get(c);
+            if (url) imgs[c] = url;
+          }
+          return {
+            id: ig.id,
+            customerName: ig.customerName,
+            phone: ig.phone,
+            address: ig.address,
+            postalCode: ig.postalCode,
+            igHandle: ig.igHandle,
+            igScopedId: ig.igScopedId,
+            itemCodes: codes,
+            itemImages: imgs,
+            packingBlock: ig.packingBlock,
+            confirmedAt: ig.confirmedAt,
+          };
+        })
+      ).catch(() => {});
+    }
+  }
+
+  const [webOrders, savedIgOrders, dispatches] = await Promise.all([
+    listWebOrders(150),
+    listIgPulledOrders({ limit: 300, includeDismissed: false }),
+    listShippingDispatches(300).catch(() => [] as ShippingDispatchRecord[]),
+  ]);
+
+  const shippedIds = new Set(dispatches.map((d) => d.entryId));
+  const seenKeys = new Set<string>();
+  const pending: PendingOrderItem[] = [];
+
+  // 1. Confirmed Web Checkout orders not yet dispatched
+  for (const o of webOrders) {
+    if (o.status !== "confirmed") continue;
+    const entryId = `web_${o.orderId}`;
+    if (shippedIds.has(entryId)) continue;
+
+    const codes = o.items.map((it) => it.code.toUpperCase());
+    const itemImages: Record<string, string> = {};
+    for (const it of o.items) {
+      const k = it.code.toUpperCase();
+      const url = it.imageUrl || catalogImageByCode.get(k);
+      if (url) itemImages[k] = url;
+    }
+
+    const dedupKey = `${o.customer.phone}:${[...codes].sort().join(",")}`;
+    seenKeys.add(dedupKey);
+    for (const c of codes) seenKeys.add(`${o.customer.phone}:${c}`);
+
+    pending.push({
+      id: entryId,
+      source: "web",
+      orderRef: `#${o.orderId}`,
+      customerName: o.customer.name,
+      phone: o.customer.phone,
+      igHandle: o.customer.igHandle?.replace(/^@/, "") || o.slip?.igDmConfirmedHandle,
+      itemCodes: codes,
+      itemImages,
+      packingBlock: formatShopPackingLabel(o),
+      confirmedAt: o.updatedAt || o.createdAt,
+    });
+  }
+
+  // 2. Saved IG DM confirmed/auto-summarized orders not yet dispatched (deduplicated!)
+  for (const ig of savedIgOrders) {
+    if (shippedIds.has(ig.id)) continue;
+    const codes = (ig.itemCodes || []).map((c) => c.toUpperCase());
+    const exactKey = `${ig.phone}:${[...codes].sort().join(",")}`;
+    const overlapsExisting =
+      seenKeys.has(exactKey) ||
+      (codes.length > 0 && codes.every((c) => seenKeys.has(`${ig.phone}:${c}`)));
+    if (overlapsExisting) continue;
+
+    if (ig.phone) {
+      seenKeys.add(exactKey);
+      for (const c of codes) seenKeys.add(`${ig.phone}:${c}`);
+    }
+
+    const itemImages: Record<string, string> = { ...(ig.itemImages || {}) };
+    for (const c of codes) {
+      const freshUrl = catalogImageByCode.get(c);
+      if (freshUrl) itemImages[c] = freshUrl;
+    }
+
+    pending.push({
+      id: ig.id,
+      source: "ig_dm",
+      orderRef: ig.igHandle ? `@${ig.igHandle}` : "แชท IG",
+      customerName: ig.customerName,
+      phone: ig.phone,
+      igHandle: ig.igHandle,
+      itemCodes: codes,
+      itemImages,
+      packingBlock: ig.packingBlock,
+      confirmedAt: ig.confirmedAt,
+    });
+  }
+
+  // Chronological order (oldest confirmed = #1, newest = #N — natural packing order!)
+  pending.sort(
+    (a, b) => new Date(a.confirmedAt).getTime() - new Date(b.confirmedAt).getTime()
+  );
+  return pending;
+}
+
+async function sendPendingShippingSummaryToTelegram(params: {
+  chatId: string | number;
+  replyToMessageId?: number;
+  syncIgHours?: number;
+}): Promise<void> {
+  const orders = await loadPendingPaidOrders({ syncIgHours: params.syncIgHours });
+
+  if (orders.length === 0) {
+    await replyTelegramHtmlMessage({
+      chatId: params.chatId,
+      replyToMessageId: params.replyToMessageId,
+      text: `✨ ตอนนี้ไม่มีออเดอร์โอนแล้วค้างรอจัดส่งครับ`,
+      replyMarkup: {
+        inline_keyboard: [
+          [{ text: "🔄 ดึงแชท IG ล่าสุด (24 ชม.)", callback_data: "ship_sync:24" }],
+        ],
+      },
+    });
+    return;
+  }
+
+  // Build numbered packing blocks (cleanly stripping any stale leading number so numbering is 1..N!)
+  const numberedBlocks = orders.map((o, idx) => {
+    const num = idx + 1;
+    const cleanBlk = String(o.packingBlock || "")
+      .replace(/^\d+\.\s*\r?\n?/, "")
+      .replace(/^ที่อยู่จัดส่ง\s*[:：]?\s*\r?\n?/, "")
+      .trim();
+    const headerNote =
+      o.source === "web" ? ` (${o.orderRef})` : o.igHandle ? ` (@${o.igHandle})` : "";
+    return `${num}.${headerNote}\nที่อยู่จัดส่ง:\n${cleanBlk}`;
+  });
+
+  // Chunk safely so every message stays cleanly under Telegram's 4,096-char limit
+  const chunks: string[] = [];
+  let current = "";
+  for (const blk of numberedBlocks) {
+    const candidate = current ? `${current}\n\n${blk}` : blk;
+    if (candidate.length > 3300 && current) {
+      chunks.push(current);
+      current = blk;
+    } else {
+      current = candidate;
+    }
+  }
+  if (current) chunks.push(current);
+
+  const buttonsMarkup = {
+    inline_keyboard: [
+      [
+        {
+          text: `🖼️ ส่งรูปเสื้อแพ็คของ (${orders.length} ออเดอร์)`,
+          callback_data: "ship_photos:all",
+        },
+      ],
+      [
+        { text: "🔄 ดึงแชท IG ล่าสุด (24 ชม.)", callback_data: "ship_sync:24" },
+        { text: "🌐 เปิดหน้า /admin", url: "https://sapapsupap-store.vercel.app/admin" },
+      ],
+    ],
+  };
+
+  for (let i = 0; i < chunks.length; i++) {
+    const isFirst = i === 0;
+    const isLast = i === chunks.length - 1;
+    const titleLine = isFirst
+      ? `📦 <b>รายการลูกค้าโอนแล้ว · รอจัดส่ง (${orders.length} ออเดอร์)</b>${
+          params.syncIgHours ? ` <i>(ซิงก์แชท IG ${params.syncIgHours} ชม. ล่าสุดแล้ว)</i>` : ""
+        }\n<i>แตะในกล่องสีฟ้า 1 ครั้งเพื่อก๊อปทั้งหมด</i>\n\n`
+      : `📦 <b>รายการรอจัดส่ง (ต่อ ${i + 1}/${chunks.length})</b>\n\n`;
+
+    await replyTelegramHtmlMessage({
+      chatId: params.chatId,
+      replyToMessageId: isFirst ? params.replyToMessageId : undefined,
+      replyMarkup: isLast ? buttonsMarkup : undefined,
+      text: `${titleLine}<pre>${escapeHtml(chunks[i])}</pre>`,
+    });
+  }
 }
 
 async function sendConfirmOutcomeReply(params: {
@@ -316,6 +551,72 @@ async function processTelegramUpdate(update: TgUpdate): Promise<void> {
     }
 
     const [prefix, idStr] = data.split(":");
+
+    // Packing Photo Sheet & Live IG Sync buttons from /pending
+    if (prefix === "ship_photos") {
+      await answerTelegramCallbackQuery(cb.id, "🖼️ กำลังสร้างรูปเสื้อแพ็คของ...");
+      const orders = await loadPendingPaidOrders();
+      if (orders.length === 0) {
+        await replyTelegramHtmlMessage({
+          chatId,
+          replyToMessageId: msgId,
+          text: `✨ ไม่มีออเดอร์รอจัดส่งที่จะสร้างรูปครับ`,
+        });
+        return;
+      }
+      const photoInputs: PackingPhotoOrderInput[] = orders.map((o, idx) => ({
+        orderNumber: idx + 1,
+        customerName: o.customerName,
+        orderRef: o.orderRef,
+        itemCodes: o.itemCodes,
+        itemImages: o.itemImages,
+      }));
+      const { sheets, resolvedItems } = await generatePackingPhotoSheets(
+        photoInputs,
+        "รายการโอนแล้ว รอจัดส่ง"
+      );
+      if (sheets.length === 0) {
+        await replyTelegramHtmlMessage({
+          chatId,
+          replyToMessageId: msgId,
+          text: `⚠️ ยังไม่มีรหัสสินค้าสำหรับสร้างรูปเสื้อครับ`,
+        });
+        return;
+      }
+      const res = await sendTelegramPackingPhotoSheets(sheets);
+      if (!res.ok) {
+        await replyTelegramHtmlMessage({
+          chatId,
+          replyToMessageId: msgId,
+          text: `⚠️ ส่งรูปเสื้อไม่สำเร็จ: ${escapeHtml(res.error || "ไม่ทราบสาเหตุ")}`,
+        });
+      } else if (resolvedItems.filter((r) => !r.found).length > 0) {
+        const missing = resolvedItems
+          .filter((r) => !r.found)
+          .map((r) => `#${r.orderNumber} ${r.code}`)
+          .join(", ");
+        await replyTelegramHtmlMessage({
+          chatId,
+          replyToMessageId: msgId,
+          text: `ℹ️ ส่งรูปเสื้อครบ ${res.sentCount} แผ่นแล้ว (รายการที่ยังไม่พบรูป: ${escapeHtml(
+            missing
+          )})`,
+        });
+      }
+      return;
+    }
+
+    if (prefix === "ship_sync") {
+      const hrs = Math.max(6, Math.min(Number(idStr) || 24, 168));
+      await answerTelegramCallbackQuery(cb.id, `🔄 กำลังดึงแชท IG ล่าสุด ${hrs} ชม....`);
+      await sendPendingShippingSummaryToTelegram({
+        chatId,
+        replyToMessageId: msgId,
+        syncIgHours: hrs,
+      });
+      return;
+    }
+
     const queueId = Number(idStr);
     if (!Number.isFinite(queueId) || queueId <= 0) {
       await answerTelegramCallbackQuery(cb.id, "ไม่พบรหัสคิว");
@@ -475,6 +776,16 @@ async function processTelegramUpdate(update: TgUpdate): Promise<void> {
 
   const parsed = parseTelegramAdminCommand(text);
   if (!parsed.cmd) return;
+
+  // Command: /pending, /รอส่ง, /รอจัดส่ง, /โอนแล้ว
+  if (parsed.cmd === "pending_shipping") {
+    await sendPendingShippingSummaryToTelegram({
+      chatId,
+      replyToMessageId: msg.message_id,
+      syncIgHours: parsed.argHours,
+    });
+    return;
+  }
 
   // Command: /คิว or /queues
   if (parsed.cmd === "list_queues") {
