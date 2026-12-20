@@ -1,6 +1,7 @@
 import { recordWebhookLog } from "./cart-orders";
 import { sendIgDmTextToIgsid } from "./ig-customer-dm";
 import { parseThaiShippingFromDmText } from "./ig-dm-importer";
+import { buildSignedIgQrCardUrl } from "./ig-qr-card";
 import { extractSlipInfoWithAiVision } from "./slip-ai";
 import { detectThaiBankSlipMiniQr } from "./slip-verifier";
 import {
@@ -157,12 +158,103 @@ export async function replyToIgComment(
 }
 
 /**
- * Sends a Meta Instagram Private Reply DM triggered by a specific `comment_id`.
- * Works within 7 days even if the customer has NEVER messaged @sapapsupap.store before!
+ * Sends a Meta Instagram Private Reply DM with our crisp Payment QR Card image (`attachment.type = "image"`)
+ * triggered by a specific `comment_id` (works within 7 days even for brand-new customers!).
+ * Automatically falls back to Generic Template card -> Text with QR URL if Meta ever rejects direct image.
  */
-export async function sendIgPrivateReplyFromComment(
-  commentId: string,
-  text: string,
+export async function sendIgPrivateReplyQrCardFromComment(params: {
+  commentId: string;
+  qrImageUrl: string;
+  title: string;
+  subtitle: string;
+  fallbackText: string;
+  overrideIgAccountId?: string;
+}): Promise<{ ok: boolean; deliveryMode?: "image" | "template" | "text"; error?: string }> {
+  const cfg = getIgGraphCfg(params.overrideIgAccountId);
+  if (!cfg) return { ok: false, error: "Missing IG_ACCESS_TOKEN" };
+
+  const endpoint = `${cfg.baseHost}/${encodeURIComponent(cfg.igUserId)}/messages`;
+
+  const trySend = async (messagePayload: Record<string, unknown>) => {
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${cfg.token}`,
+        },
+        body: JSON.stringify({
+          recipient: { comment_id: params.commentId },
+          message: messagePayload,
+        }),
+        signal: AbortSignal.timeout(12000),
+      });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => "");
+        return { ok: false, error: `Meta Private Reply ${res.status}: ${errText.slice(0, 180)}` };
+      }
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : "ส่ง Private Reply ไม่สำเร็จ",
+      };
+    }
+  };
+
+  // 1. Primary: Direct Full-Size QR Card Image (1-tap save & scan in Thai banking apps!)
+  const imgAttempt = await trySend({
+    attachment: {
+      type: "image",
+      payload: {
+        url: params.qrImageUrl,
+      },
+    },
+  });
+  if (imgAttempt.ok) return { ok: true, deliveryMode: "image" };
+
+  // Don't retry with fallback if comment itself is invalid/expired/already replied
+  if (imgAttempt.error?.includes("2534025") || imgAttempt.error?.includes("already")) {
+    return imgAttempt;
+  }
+
+  // 2. Fallback 1: Generic Template Card with QR preview image + open button
+  const tplAttempt = await trySend({
+    attachment: {
+      type: "template",
+      payload: {
+        template_type: "generic",
+        elements: [
+          {
+            title: params.title.slice(0, 80),
+            subtitle: params.subtitle.slice(0, 80),
+            image_url: params.qrImageUrl,
+            buttons: [
+              {
+                type: "web_url",
+                url: params.qrImageUrl,
+                title: "เปิดรูป QR เต็มจอ",
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+  if (tplAttempt.ok) return { ok: true, deliveryMode: "template" };
+
+  // 3. Fallback 2: Plain text containing direct QR link
+  const txtAttempt = await trySend({
+    text: params.fallbackText.slice(0, 950),
+  });
+  if (txtAttempt.ok) return { ok: true, deliveryMode: "text" };
+
+  return { ok: false, error: txtAttempt.error || imgAttempt.error };
+}
+
+export async function sendIgImageToIgsid(
+  recipientIgsid: string,
+  imageUrl: string,
   overrideIgAccountId?: string
 ): Promise<{ ok: boolean; error?: string }> {
   const cfg = getIgGraphCfg(overrideIgAccountId);
@@ -176,20 +268,25 @@ export async function sendIgPrivateReplyFromComment(
         Authorization: `Bearer ${cfg.token}`,
       },
       body: JSON.stringify({
-        recipient: { comment_id: commentId },
-        message: { text: text.slice(0, 950) },
+        recipient: { id: recipientIgsid },
+        message: {
+          attachment: {
+            type: "image",
+            payload: { url: imageUrl },
+          },
+        },
       }),
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(12000),
     });
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
-      return { ok: false, error: `Meta Private Reply ${res.status}: ${errText.slice(0, 180)}` };
+      return { ok: false, error: `Meta Image DM ${res.status}: ${errText.slice(0, 180)}` };
     }
     return { ok: true };
   } catch (err) {
     return {
       ok: false,
-      error: err instanceof Error ? err.message : "ส่ง Private Reply DM ไม่สำเร็จ",
+      error: err instanceof Error ? err.message : "ส่งรูป QR เข้าแชท IG ไม่สำเร็จ",
     };
   }
 }
@@ -263,6 +360,7 @@ export function buildQueue1PrivateDmText(params: {
   productPrice: number | null;
   settings: IgBotSettings;
   queueNumber?: number;
+  qrImageUrl?: string;
 }): string {
   const qNum = params.queueNumber ?? 1;
   const ship = params.settings.shippingFee ?? 40;
@@ -271,24 +369,23 @@ export function buildQueue1PrivateDmText(params: {
       ? `💰 ราคาสินค้า: ฿${params.productPrice.toLocaleString()} + ค่าส่งเหมา ฿${ship} = รวม ฿${(
           params.productPrice + ship
         ).toLocaleString()} ครับ`
-      : `💰 ค่าส่งเหมา ฿${ship} (รอแอดมินแจ้งยอดรวมเพิ่มเติมหากยังไม่ระบุราคาครับ)`;
+      : `💰 ค่าส่งเหมา ฿${ship} (ระบุยอดตามราคาสินค้าได้เลยครับ)`;
 
   return [
     qNum === 1
       ? `สวัสดีครับ ได้รับสิทธิ์ คิว 1 รายการ [${params.productCode}] ${params.productTitle} แล้วครับ 🎉`
       : `สวัสดีครับ ถึงคิวของคุณแล้ว! (คิว ${qNum}) รายการ [${params.productCode}] ${params.productTitle} 🎉`,
     priceLine,
+    params.qrImageUrl ? `📲 เปิดรูป QR โอนเงิน: ${params.qrImageUrl}` : "",
     ``,
-    `📌 รบกวนยืนยันรับสินค้าโดยส่ง:`,
-    `1) ชื่อ-นามสกุล + ที่อยู่จัดส่ง + รหัสไปรษณีย์ + เบอร์โทร`,
-    `2) สลิปโอนเงิน`,
-    ``,
-    `💳 ช่องทางชำระเงิน:`,
-    params.settings.bankAccountInfo.trim(),
+    `📌 รบกวนส่งในแชทนี้เพื่อยืนยันออเดอร์:`,
+    `1) รูปสลิปโอนเงิน`,
+    `2) ชื่อ-นามสกุล + ที่อยู่จัดส่ง + รหัสไปรษณีย์ + เบอร์โทร`,
     ``,
     `เมื่อส่งสลิปพร้อมที่อยู่ครบ ระบบจะสรุปรายการและรันเลขออเดอร์ให้ทันทีครับ 🙏`,
     `SAPAPSUPAP.STORE`,
   ]
+    .filter((line) => line !== undefined)
     .join("\n")
     .slice(0, 950);
 }
@@ -379,18 +476,35 @@ export async function handleIgCommentWebhookEvent(
 
   if (qNum === 1) {
     // 1. Publicly reply to customer's comment
-    const pubMsg = `🤖 คิว 1 รอแอดมินยืนยันครับ 📩 ทักแชทส่งเลขบัญชีและขอที่อยู่ให้แล้วครับ`;
+    const pubMsg = `🤖 คิว 1 รอแอดมินยืนยันครับ 📩 ทักแชทส่งรูป QR โอนเงินและขอที่อยู่ให้แล้วครับ`;
     const pubRes = await replyToIgComment(commentId, pubMsg);
 
-    // 2. Send Private Reply DM with Bank Account Info + Shipping Address request
-    const dmText = buildQueue1PrivateDmText({
+    // 2. Build dynamic signed Tung Ngern QR Card image URL & send directly as Private Reply Image!
+    const qrImageUrl = buildSignedIgQrCardUrl({
+      code: product.code,
+      price: product.price,
+      ship: settings.shippingFee,
+      q: 1,
+      title: product.title,
+    });
+    const totalAmt =
+      product.price && product.price > 0 ? product.price + settings.shippingFee : null;
+    const fallbackText = buildQueue1PrivateDmText({
       productCode: product.code,
       productTitle: product.title,
       productPrice: product.price,
       settings,
       queueNumber: 1,
+      qrImageUrl,
     });
-    const dmRes = await sendIgPrivateReplyFromComment(commentId, dmText, entryAccountId);
+    const dmRes = await sendIgPrivateReplyQrCardFromComment({
+      commentId,
+      qrImageUrl,
+      title: `คิว 1 [${product.code}]${totalAmt ? ` · ยอดรวม ฿${totalAmt.toLocaleString()}` : ""}`,
+      subtitle: "สแกน QR โอนเงิน แล้วส่งสลิปพร้อมชื่อ-ที่อยู่-เบอร์โทรในแชทนี้ครับ",
+      fallbackText,
+      overrideIgAccountId: entryAccountId,
+    });
 
     // 3. Pre-seed DM session with product code so when they send Slip + Address, we ALREADY know the exact code!
     if (fromId) {
@@ -474,31 +588,64 @@ export async function handleIgCommentWebhookEvent(
 }
 
 /**
- * Admin helper: promotes a Queue 2+ commenter by sending them the Bank Account + Address request
+ * Admin helper: promotes a Queue 2+ commenter by sending them the Tung Ngern Payment QR Card Image
  * via Meta Private Reply (using their original comment_id) or direct DM fallback!
  */
 export async function sendPaymentDmToQueuedCommenter(
   queueRow: IgCommentQueueRecord
 ): Promise<{ ok: boolean; method: "private_reply" | "direct_dm" | "none"; error?: string }> {
   const settings = await getIgBotSettings();
+  const qrImageUrl = buildSignedIgQrCardUrl({
+    code: queueRow.productCode || "ITEM",
+    price: queueRow.productPrice,
+    ship: settings.shippingFee,
+    q: queueRow.queueNumber,
+    title: queueRow.productTitle || queueRow.productCode || "",
+  });
+  const totalAmt =
+    queueRow.productPrice && queueRow.productPrice > 0
+      ? queueRow.productPrice + settings.shippingFee
+      : null;
+
   const dmText = buildQueue1PrivateDmText({
     productCode: queueRow.productCode || "สินค้า",
     productTitle: queueRow.productTitle || queueRow.productCode || "",
     productPrice: queueRow.productPrice,
     settings,
     queueNumber: queueRow.queueNumber,
+    qrImageUrl,
   });
 
-  let dmRes = await sendIgPrivateReplyFromComment(queueRow.commentId, dmText);
+  let dmRes: { ok: boolean; error?: string } = await sendIgPrivateReplyQrCardFromComment({
+    commentId: queueRow.commentId,
+    qrImageUrl,
+    title: `คิว ${queueRow.queueNumber} [${queueRow.productCode || "IG"}]${
+      totalAmt ? ` · ยอดรวม ฿${totalAmt.toLocaleString()}` : ""
+    }`,
+    subtitle: "สแกน QR โอนเงิน แล้วส่งสลิปพร้อมชื่อ-ที่อยู่-เบอร์โทรในแชทนี้ครับ",
+    fallbackText: dmText,
+  });
   let method: "private_reply" | "direct_dm" | "none" = dmRes.ok ? "private_reply" : "none";
 
   if (!dmRes.ok && queueRow.commenterIgsid) {
-    const directRes = await sendIgDmTextToIgsid(queueRow.commenterIgsid, dmText);
-    if (directRes.ok) {
+    const imgDirect = await sendIgImageToIgsid(queueRow.commenterIgsid, qrImageUrl);
+    if (imgDirect.ok) {
+      await sendIgDmTextToIgsid(
+        queueRow.commenterIgsid,
+        `สวัสดีครับ ถึงคิวของคุณแล้ว (คิว ${queueRow.queueNumber}) รายการ [${
+          queueRow.productCode || "สินค้า"
+        }] สแกน QR ด้านบนแล้วส่งรูปสลิป + ชื่อ-ที่อยู่-รหัสไปรษณีย์-เบอร์โทร กลับมาในแชทนี้ได้เลยครับ 🙏`
+      ).catch(() => {});
       dmRes = { ok: true };
       method = "direct_dm";
     } else {
-      dmRes = { ok: false, error: directRes.error || dmRes.error };
+      const directRes = await sendIgDmTextToIgsid(queueRow.commenterIgsid, dmText);
+      if (directRes.ok) {
+        dmRes = { ok: true };
+        method = "direct_dm";
+      } else {
+        dmRes = { ok: false, error: directRes.error || imgDirect.error || dmRes.error };
+      }
     }
   }
 

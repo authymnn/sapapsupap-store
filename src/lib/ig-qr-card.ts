@@ -1,0 +1,96 @@
+import crypto from "node:crypto";
+
+const PUBLIC_BASE_URL = "https://sapapsupap-store.vercel.app";
+
+export interface IgQrCardParams {
+  code: string;
+  price: number | null;
+  ship: number;
+  q: number;
+  title?: string;
+}
+
+function getQrSigningSecret(): string {
+  return (
+    process.env.ADMIN_SESSION_SECRET?.trim() ||
+    process.env.SUPABASE_BRIDGE_SECRET?.trim() ||
+    process.env.IG_ACCESS_TOKEN?.trim()?.slice(0, 32) ||
+    "sapapsupap-ig-qr-sign-2026"
+  );
+}
+
+function normalizeQrSignPayload(p: {
+  code: string;
+  price: string;
+  ship: string;
+  q: string;
+  title: string;
+}): string {
+  return `${p.code}|${p.price}|${p.ship}|${p.q}|${p.title}`;
+}
+
+export function signIgQrCardParams(p: {
+  code: string;
+  price: string;
+  ship: string;
+  q: string;
+  title: string;
+}): string {
+  return crypto
+    .createHmac("sha256", getQrSigningSecret())
+    .update(normalizeQrSignPayload(p))
+    .digest("hex")
+    .slice(0, 24);
+}
+
+export function verifyIgQrCardSignature(
+  p: { code: string; price: string; ship: string; q: string; title: string },
+  sig: string | null
+): boolean {
+  if (!sig || sig.length !== 24) return false;
+  const expected = signIgQrCardParams(p);
+  try {
+    return crypto.timingSafeEqual(Buffer.from(expected, "utf8"), Buffer.from(sig, "utf8"));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Builds a public, tamper-proof HTTPS URL to `/api/ig-qr` that returns a crisp PNG
+ * Thai QR Payment Card (Krungthai Tung Ngern with exact pre-filled total amount).
+ */
+export function buildSignedIgQrCardUrl(
+  params: IgQrCardParams,
+  options?: { relative?: boolean }
+): string {
+  const cleanCode = (params.code || "ITEM").trim().slice(0, 24);
+  const cleanPrice =
+    params.price !== null && Number.isFinite(params.price) && params.price > 0
+      ? String(Math.round(params.price))
+      : "0";
+  const cleanShip = String(Math.max(0, Math.min(500, Math.round(params.ship || 0))));
+  const cleanQ = String(Math.max(1, Math.min(99, Math.round(params.q || 1))));
+  const cleanTitle = (params.title || "").trim().replace(/\s+/g, " ").slice(0, 44);
+
+  const sig = signIgQrCardParams({
+    code: cleanCode,
+    price: cleanPrice,
+    ship: cleanShip,
+    q: cleanQ,
+    title: cleanTitle,
+  });
+
+  const sp = new URLSearchParams({
+    code: cleanCode,
+    price: cleanPrice,
+    ship: cleanShip,
+    q: cleanQ,
+    ...(cleanTitle ? { title: cleanTitle } : {}),
+    sig,
+  });
+
+  return options?.relative
+    ? `/api/ig-qr?${sp.toString()}`
+    : `${PUBLIC_BASE_URL}/api/ig-qr?${sp.toString()}`;
+}

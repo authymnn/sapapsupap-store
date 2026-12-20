@@ -560,11 +560,11 @@ export async function sendTelegramIgCommentQueueAlert(params: {
     `• ตอบใต้โพสต์: 🤖 คิว ${params.queueNumber} รอแอดมินยืนยันแล้ว`,
     isFirst
       ? params.privateDmSent
-        ? `• แชท IG: ✅ บอททักแชทส่งเลขบัญชี + ขอที่อยู่จัดส่งให้คิว 1 แล้ว`
-        : `• แชท IG: ⚠️ ทักแชทอัตโนมัติไม่สำเร็จ (${escapeHtml(
+        ? `• แชท IG: ✅ บอทส่งรูป QR โอนเงิน (ถุงเงิน) + ขอที่อยู่ให้คิว 1 ในแชทแล้ว`
+        : `• แชท IG: ⚠️ ส่งรูป QR อัตโนมัติไม่สำเร็จ (${escapeHtml(
             params.privateDmError || "Meta ปฏิเสธ"
           )}) — แอดมินกดทักลูกค้าที่ https://ig.me/m/${encodeURIComponent(handle)}`
-      : `• แชท IG: รอคิว 1 โอนก่อน (หากคิว 1 หลุด กด "ทักคิวถัดไป" ในหน้า /admin ได้เลย)`,
+      : `• แชท IG: รอคิว 1 โอนก่อน (หากคิว 1 หลุด กด "ทักส่งรูป QR" ให้คิวนี้ในหน้า /admin ได้เลย)`,
     params.igPermalink
       ? `🔗 <a href="${escapeHtml(params.igPermalink)}">เปิดโพสต์ IG</a>`
       : "",

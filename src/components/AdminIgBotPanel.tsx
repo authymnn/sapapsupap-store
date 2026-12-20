@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Loader2,
   MessageSquare,
+  QrCode,
   RefreshCw,
   Save,
   Send,
@@ -88,7 +89,8 @@ export default function AdminIgBotPanel({
   const [busyQueueId, setBusyQueueId] = useState<number | null>(null);
   const [settings, setSettings] = useState<IgBotSettings | null>(null);
   const [queues, setQueues] = useState<IgCommentQueueRecord[]>([]);
-  const [bankInfoDraft, setBankInfoDraft] = useState("");
+  const [qrPreviewUrl, setQrPreviewUrl] = useState<string | null>(null);
+  const [hasTungNgernQr, setHasTungNgernQr] = useState(true);
   const [shippingFeeDraft, setShippingFeeDraft] = useState("40");
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; text: string } | null>(
@@ -103,14 +105,21 @@ export default function AdminIgBotPanel({
       const data = (await res.json()) as {
         settings?: IgBotSettings;
         queues?: IgCommentQueueRecord[];
+        qrPreviewUrl?: string;
+        hasTungNgernQr?: boolean;
       };
       if (data.settings) {
         setSettings(data.settings);
-        setBankInfoDraft(data.settings.bankAccountInfo);
         setShippingFeeDraft(String(data.settings.shippingFee ?? 40));
       }
       if (Array.isArray(data.queues)) {
         setQueues(data.queues);
+      }
+      if (data.qrPreviewUrl) {
+        setQrPreviewUrl(data.qrPreviewUrl);
+      }
+      if (typeof data.hasTungNgernQr === "boolean") {
+        setHasTungNgernQr(data.hasTungNgernQr);
       }
     } finally {
       setLoading(false);
@@ -142,7 +151,7 @@ export default function AdminIgBotPanel({
       setSettings(data.settings);
       const label =
         field === "enableCommentFBot"
-          ? "บอทตอบเม้นต์ F + ทักคิว 1"
+          ? "บอทตอบเม้นต์ F + ส่งรูป QR คิว 1"
           : "บอทสรุปออเดอร์แชท IG อัตโนมัติ";
       const msg = `${nextVal ? "เปิดใช้งาน" : "ปิดชั่วคราว"} ${label} แล้ว`;
       setFeedback({ type: "success", text: msg });
@@ -152,7 +161,7 @@ export default function AdminIgBotPanel({
     }
   };
 
-  const handleSaveBankInfo = async (e: React.FormEvent) => {
+  const handleSaveShippingFee = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setFeedback(null);
@@ -161,22 +170,19 @@ export default function AdminIgBotPanel({
       const res = await fetch("/api/admin/ig-bot", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          bankAccountInfo: bankInfoDraft.trim(),
-          shippingFee: feeNum,
-        }),
+        body: JSON.stringify({ shippingFee: feeNum }),
       });
       const data = (await res.json()) as { settings?: IgBotSettings; error?: string };
       if (!res.ok || !data.settings) {
-        setFeedback({ type: "error", text: data.error || "บันทึกเลขบัญชีไม่สำเร็จ" });
+        setFeedback({ type: "error", text: data.error || "บันทึกค่าส่งไม่สำเร็จ" });
         return;
       }
       setSettings(data.settings);
-      setBankInfoDraft(data.settings.bankAccountInfo);
       setShippingFeeDraft(String(data.settings.shippingFee));
-      const msg = "บันทึกข้อมูลเลขบัญชีโอน + ค่าส่งเรียบร้อยแล้ว!";
+      const msg = `บันทึกค่าส่งเหมา ${data.settings.shippingFee} บาท สำหรับรูป QR อัตโนมัติแล้ว!`;
       setFeedback({ type: "success", text: msg });
       onToast?.(msg);
+      void loadData();
     } finally {
       setSaving(false);
     }
@@ -222,8 +228,6 @@ export default function AdminIgBotPanel({
     }
   };
 
-  const needsBankSetup = bankInfoDraft.includes("กรุณาใส่เลขบัญชี");
-
   return (
     <div className="space-y-4 lg:col-span-12">
       {/* Main IG Auto-Bot Controls Card */}
@@ -233,7 +237,7 @@ export default function AdminIgBotPanel({
             <div className="flex items-center gap-2">
               <Bot className="h-4.5 w-4.5 text-emerald-600 dark:text-emerald-400" />
               <h3 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
-                บอทอัตโนมัติ IG (ตอบเม้นต์ F คิว 1/2 + สรุปออเดอร์เมื่อส่งสลิปพร้อมที่อยู่)
+                บอทอัตโนมัติ IG (ตอบเม้นต์ F ส่งรูป QR ถุงเงิน + สรุปออเดอร์เมื่อส่งสลิปพร้อมที่อยู่)
               </h3>
             </div>
             <p className="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
@@ -259,11 +263,11 @@ export default function AdminIgBotPanel({
               <div className="flex items-center gap-1.5">
                 <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
                 <p className="text-xs font-extrabold text-[#181715] dark:text-stone-100">
-                  1. บอทตอบเม้นต์ F (คิว 1 / คิว 2)
+                  1. บอทตอบเม้นต์ F + ส่งรูป QR (คิว 1 / คิว 2)
                 </p>
               </div>
               <p className="mt-1 text-[11px] leading-relaxed text-stone-600 dark:text-stone-400">
-                ลูกค้าเม้นต์ F/CF/เอฟ/รับ → บอทตอบ <strong>🤖 คิว 1 รอแอดมินยืนยัน</strong> + ทักแชทส่งเลขบัญชีขอที่อยู่ทันที · คนถัดไปตอบ <strong>🤖 คิว 2</strong>
+                ลูกค้าเม้นต์ F/CF/เอฟ/รับ → บอทตอบ <strong>🤖 คิว 1 รอแอดมินยืนยัน</strong> + ส่ง <strong>รูป QR ถุงเงินระบุยอดอัตโนมัติ</strong> เข้าแชท IG ทันที · คนถัดไปตอบ <strong>🤖 คิว 2</strong>
               </p>
             </div>
             <button
@@ -322,30 +326,32 @@ export default function AdminIgBotPanel({
           </div>
         </div>
 
-        {/* Bank Account Info Form */}
-        <form onSubmit={handleSaveBankInfo} className="mt-4 space-y-2.5 border-t border-[#EEE8DD] pt-4 dark:border-[#2B2824]">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label className="text-xs font-extrabold text-[#181715] dark:text-stone-100">
-              ข้อความเลขบัญชีโอนเงิน (บอทจะส่งให้คิว 1 ในแชท IG อัตโนมัติ)
-            </label>
-            {needsBankSetup && (
-              <span className="rounded-full border border-amber-300 bg-amber-50 px-2.5 py-0.5 text-[10.5px] font-bold text-amber-800 dark:border-amber-700/70 dark:bg-amber-950/50 dark:text-amber-200">
-                กรุณาใส่เลขบัญชีจริงของร้านแล้วกดบันทึก
-              </span>
-            )}
-          </div>
+        {/* Live QR Card Preview + Shipping Fee Config */}
+        <div className="mt-4 grid grid-cols-1 gap-4 border-t border-[#EEE8DD] pt-4 sm:grid-cols-12 dark:border-[#2B2824]">
+          <div className="space-y-3 sm:col-span-7">
+            <div className="flex items-center gap-2">
+              <QrCode className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              <p className="text-xs font-extrabold text-[#181715] dark:text-stone-100">
+                รูป QR โอนเงินถุงเงิน (ส่งอัตโนมัติเข้าแชทลูกค้าคิว 1)
+              </p>
+            </div>
 
-          <textarea
-            rows={4}
-            value={bankInfoDraft}
-            onChange={(e) => setBankInfoDraft(e.target.value)}
-            placeholder="เช่น ธนาคารกรุงไทย 123-4-56789-0 ชื่อบัญชี น.ส. ญาณิศา เนื่องโนราช"
-            className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-2.5 text-xs leading-relaxed font-medium text-[#181715] focus:border-[#181715] focus:bg-white focus:outline-none dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
-          />
+            <div
+              className={`rounded-xl border px-3 py-2.5 text-xs leading-relaxed font-semibold ${
+                hasTungNgernQr
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-200"
+                  : "border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-200"
+              }`}
+            >
+              {hasTungNgernQr
+                ? "✅ เชื่อมต่อ QR ถุงเงิน (กรุงไทย · น.ส. ญาณิศา เนื่องโนราช) พร้อมใช้งานแล้ว — บอทจะสร้างรูป QR พร้อมล็อกยอดโอน (ราคาสินค้า + ค่าส่งเหมา) ส่งเข้าแชทคิว 1 ให้อัตโนมัติ ไม่ต้องกรอกเลขบัญชี"
+                : "⚠️ ยังไม่ได้ตั้งค่า TUNGNGERN_QR_PAYLOAD บนเซิร์ฟเวอร์"}
+            </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 text-xs">
-              <label className="font-bold text-stone-600 dark:text-stone-400">ค่าส่งเหมา (บาท):</label>
+            <form onSubmit={handleSaveShippingFee} className="flex flex-wrap items-center gap-2.5">
+              <label className="text-xs font-bold text-stone-600 dark:text-stone-400">
+                ค่าส่งเหมาที่บวกใน QR (บาท):
+              </label>
               <input
                 type="number"
                 min={0}
@@ -354,22 +360,56 @@ export default function AdminIgBotPanel({
                 onChange={(e) => setShippingFeeDraft(e.target.value)}
                 className="w-20 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-bold text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
               />
-            </div>
+              <button
+                type="submit"
+                disabled={saving || loading}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#181715] px-3.5 py-1.5 text-xs font-bold text-white transition hover:opacity-90 disabled:opacity-50 dark:bg-[#F3EFE8] dark:text-[#111110]"
+              >
+                {saving ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Save className="h-3.5 w-3.5" />
+                )}
+                <span>บันทึกค่าส่ง</span>
+              </button>
+            </form>
 
-            <button
-              type="submit"
-              disabled={saving || loading}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#181715] px-4 py-2 text-xs font-bold text-white transition hover:opacity-90 disabled:opacity-50 dark:bg-[#F3EFE8] dark:text-[#111110]"
-            >
-              {saving ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Save className="h-3.5 w-3.5" />
-              )}
-              <span>บันทึกข้อความเลขบัญชี</span>
-            </button>
+            {qrPreviewUrl && (
+              <div className="pt-1">
+                <a
+                  href={qrPreviewUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-1.5 text-xs font-bold text-[#181715] hover:border-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  <span>เปิดดูรูป QR ตัวอย่างเต็มจอ</span>
+                </a>
+              </div>
+            )}
           </div>
-        </form>
+
+          {/* Live Thumbnail Preview of the Exact QR Card Sent to IG DM */}
+          {qrPreviewUrl && (
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-[#E6E0D5] bg-[#FAF8F4] p-3 sm:col-span-5 dark:border-[#2E2B27] dark:bg-[#22201D]">
+              <p className="mb-2 text-[11px] font-bold text-stone-500 dark:text-stone-400">
+                ตัวอย่างรูป QR ที่ส่งเข้าแชทลูกค้าคิว 1
+              </p>
+              <a
+                href={qrPreviewUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="block overflow-hidden rounded-xl border border-[#DFD8CC] shadow-sm transition hover:scale-[1.01] dark:border-[#34312D]"
+              >
+                <img
+                  src={qrPreviewUrl}
+                  alt="ตัวอย่างรูป QR ถุงเงินที่ส่งให้ลูกค้าคิว 1"
+                  className="h-auto w-52 sm:w-56"
+                />
+              </a>
+            </div>
+          )}
+        </div>
 
         {feedback && (
           <div
@@ -383,17 +423,25 @@ export default function AdminIgBotPanel({
           </div>
         )}
 
-        {/* 3-Step Meta Webhook Reminder */}
+        {/* Meta Webhook Verification Reminder with Direct App Link */}
         <div className="mt-4 rounded-2xl border border-indigo-200/80 bg-indigo-50/70 p-3.5 text-[11.5px] leading-relaxed text-indigo-950 dark:border-indigo-900/60 dark:bg-indigo-950/30 dark:text-indigo-200">
-          <p className="font-extrabold">
-            เช็กการเปิด Webhook บน Meta Developers (ทำครั้งเดียวเพื่อให้บอททำงานอัตโนมัติ):
-          </p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="font-extrabold">
+              ลิงก์ตรวจตั้งค่า Webhook บน Meta Developers (แอป sapapsupap.store):
+            </p>
+            <a
+              href="https://developers.facebook.com/apps/1116941697841564/webhooks/"
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-indigo-700"
+            >
+              <span>เปิดหน้า Webhooks</span>
+              <ExternalLink className="h-3 w-3" />
+            </a>
+          </div>
           <ol className="mt-1.5 list-decimal space-y-1 pl-4">
             <li>
-              เข้า <strong>developers.facebook.com</strong> → เลือกแอปของร้าน → เมนู <strong>Instagram → API setup with Instagram login / Webhooks</strong>
-            </li>
-            <li>
-              ตรวจสอบว่าใส่ Callback URL{" "}
+              ตรวจ Callback URL:{" "}
               <button
                 type="button"
                 onClick={() =>
@@ -401,14 +449,14 @@ export default function AdminIgBotPanel({
                 }
                 className="inline-flex items-center gap-1 rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-indigo-900 hover:bg-white dark:bg-indigo-900/50 dark:text-indigo-100"
               >
-                <span>/api/ig-webhook</span>
+                <span>https://sapapsupap-store.vercel.app/api/ig-webhook</span>
                 {copiedKey === "url" ? (
                   <Check className="h-3 w-3 text-emerald-600" />
                 ) : (
                   <Copy className="h-3 w-3" />
                 )}
               </button>{" "}
-              และ Verify Token{" "}
+              · Verify Token:{" "}
               <button
                 type="button"
                 onClick={() => void copyText("token", "sapapsupap_ig_verify_2026")}
@@ -423,7 +471,10 @@ export default function AdminIgBotPanel({
               </button>
             </li>
             <li>
-              กด <strong>Subscribe (เปิดใช้งาน)</strong> ให้ครบทั้ง 2 หัวข้อ: <strong>comments</strong> (สำหรับบอทคิว F) และ <strong>messages</strong> (สำหรับบอทตรวจสลิป+ที่อยู่)
+              เลือก Object ด้านบนเป็น <strong>Instagram</strong> → ตรวจว่าปุ่ม <strong>Subscribe</strong> ของ <strong>comments</strong> และ <strong>messages</strong> เปิดอยู่ทั้งคู่
+            </li>
+            <li>
+              ตรวจสวิตช์ด้านบนสุดของหน้า Meta Developers ให้เป็นโหมด <strong>ใช้งานจริง (Live)</strong> เพื่อให้ลูกค้าทุกคนใช้งานได้
             </li>
           </ol>
         </div>
@@ -437,7 +488,7 @@ export default function AdminIgBotPanel({
               คิวลูกค้าเม้นต์ F ล่าสุด ({queues.length})
             </h3>
             <p className="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
-              ถ้าคิว 1 หลุดหรือยกเลิก สามารถกดปุ่ม <strong>ทักส่งเลขบัญชี</strong> ให้คิว 2 ต่อได้ทันที
+              ถ้าคิว 1 หลุดหรือยกเลิก สามารถกดปุ่ม <strong>ทักส่งรูป QR</strong> ให้คิว 2 ต่อได้ทันที
             </p>
           </div>
         </div>
@@ -483,14 +534,14 @@ export default function AdminIgBotPanel({
                       </span>
                       {q.privateDmSent ? (
                         <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
-                          ส่งเลขบัญชีในแชทแล้ว
+                          ส่งรูป QR ในแชทแล้ว
                         </span>
                       ) : q.privateDmError ? (
                         <span
                           title={q.privateDmError}
                           className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300"
                         >
-                          ส่งแชทไม่สำเร็จ
+                          ส่งรูป QR ไม่สำเร็จ
                         </span>
                       ) : null}
                     </div>
@@ -512,7 +563,7 @@ export default function AdminIgBotPanel({
                           void handleQueueAction(
                             q.id,
                             { action: "send_payment_dm" },
-                            `ส่งข้อความเลขบัญชีให้ @${handle || "ลูกค้า"} (คิว ${q.queueNumber}) แล้ว!`
+                            `ส่งรูป QR โอนเงินให้ @${handle || "ลูกค้า"} (คิว ${q.queueNumber}) แล้ว!`
                           )
                         }
                         className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
@@ -522,7 +573,7 @@ export default function AdminIgBotPanel({
                         ) : (
                           <Send className="h-3 w-3" />
                         )}
-                        <span>ทักส่งเลขบัญชี</span>
+                        <span>ทักส่งรูป QR</span>
                       </button>
                     )}
 

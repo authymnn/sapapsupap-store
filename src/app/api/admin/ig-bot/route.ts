@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { requireAdminAuth } from "@/lib/admin-auth";
 import { getRecentWebhookLogs } from "@/lib/cart-orders";
 import { sendPaymentDmToQueuedCommenter } from "@/lib/ig-automation";
+import { buildSignedIgQrCardUrl } from "@/lib/ig-qr-card";
 import {
   getIgBotSettings,
   listIgCommentQueues,
@@ -20,10 +21,23 @@ export async function GET() {
     listIgCommentQueues({ limit: 60 }),
   ]);
 
+  const qrPreviewUrl = buildSignedIgQrCardUrl(
+    {
+      code: "L240.48",
+      price: 250,
+      ship: settings.shippingFee ?? 40,
+      q: 1,
+      title: "กระเป๋าเป้สะพายได้ทรงสวย",
+    },
+    { relative: true }
+  );
+
   return NextResponse.json({
     ok: true,
     settings,
     queues,
+    qrPreviewUrl,
+    hasTungNgernQr: Boolean(process.env.TUNGNGERN_QR_PAYLOAD?.trim()),
     webhookLogs: getRecentWebhookLogs(),
   });
 }
