@@ -1,5 +1,140 @@
+import crypto from "node:crypto";
 import sharp from "sharp";
 import { formatShopPackingLabel, type WebOrderRecord } from "./web-orders";
+
+export function getTelegramWebhookSecret(): string {
+  const explicit = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
+  if (explicit) return explicit;
+  const seed =
+    process.env.TELEGRAM_BOT_TOKEN?.trim() ||
+    process.env.ADMIN_SESSION_SECRET?.trim() ||
+    "sapapsupap-tg-wh-2026";
+  return crypto
+    .createHmac("sha256", "sapapsupap-tg-webhook-secret-v1")
+    .update(seed)
+    .digest("hex")
+    .slice(0, 40);
+}
+
+export async function replyTelegramHtmlMessage(params: {
+  chatId: string | number;
+  text: string;
+  replyToMessageId?: number;
+  replyMarkup?: Record<string, unknown>;
+}): Promise<{ ok: boolean; messageId?: number; error?: string }> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!token) return { ok: false, error: "Missing TELEGRAM_BOT_TOKEN" };
+
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: params.chatId,
+        text: params.text,
+        parse_mode: "HTML",
+        disable_web_page_preview: true,
+        ...(params.replyToMessageId
+          ? { reply_parameters: { message_id: params.replyToMessageId, allow_sending_without_reply: true } }
+          : {}),
+        ...(params.replyMarkup ? { reply_markup: params.replyMarkup } : {}),
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+    const json = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      result?: { message_id?: number };
+      description?: string;
+    } | null;
+    if (!res.ok || !json?.ok) {
+      return { ok: false, error: json?.description || `Telegram ${res.status}` };
+    }
+    return { ok: true, messageId: json.result?.message_id };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Telegram sendMessage error" };
+  }
+}
+
+export async function replyTelegramPhotoBuffer(params: {
+  chatId: string | number;
+  photoBuffer: Buffer;
+  filename?: string;
+  caption?: string;
+  replyToMessageId?: number;
+  replyMarkup?: Record<string, unknown>;
+}): Promise<{ ok: boolean; error?: string }> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!token) return { ok: false, error: "Missing TELEGRAM_BOT_TOKEN" };
+
+  try {
+    const form = new FormData();
+    form.append("chat_id", String(params.chatId));
+    if (params.caption) form.append("caption", params.caption.slice(0, 1000));
+    form.append("parse_mode", "HTML");
+    if (params.replyToMessageId) {
+      form.append(
+        "reply_parameters",
+        JSON.stringify({ message_id: params.replyToMessageId, allow_sending_without_reply: true })
+      );
+    }
+    if (params.replyMarkup) {
+      form.append("reply_markup", JSON.stringify(params.replyMarkup));
+    }
+    form.append(
+      "photo",
+      new Blob([new Uint8Array(params.photoBuffer)], { type: "image/png" }),
+      params.filename || "sapap-qr.png"
+    );
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendPhoto`, {
+      method: "POST",
+      body: form,
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!res.ok) {
+      const txt = await res.text().catch(() => "");
+      return { ok: false, error: `Telegram sendPhoto (${res.status}): ${txt.slice(0, 160)}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Telegram sendPhoto error" };
+  }
+}
+
+export async function answerTelegramCallbackQuery(
+  callbackQueryId: string,
+  text?: string
+): Promise<void> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!token || !callbackQueryId) return;
+  await fetch(`https://api.telegram.org/bot${token}/answerCallbackQuery`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      callback_query_id: callbackQueryId,
+      ...(text ? { text: text.slice(0, 180) } : {}),
+    }),
+    signal: AbortSignal.timeout(5000),
+  }).catch(() => {});
+}
+
+export async function editTelegramMessageReplyMarkup(params: {
+  chatId: string | number;
+  messageId: number;
+  replyMarkup?: Record<string, unknown>;
+}): Promise<void> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!token) return;
+  await fetch(`https://api.telegram.org/bot${token}/editMessageReplyMarkup`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      chat_id: params.chatId,
+      message_id: params.messageId,
+      reply_markup: params.replyMarkup ?? { inline_keyboard: [] },
+    }),
+    signal: AbortSignal.timeout(6000),
+  }).catch(() => {});
+}
 
 function escapeHtml(text: string): string {
   return String(text || "")
@@ -519,6 +654,7 @@ export async function sendTelegramPackingPhotoSheets(
 }
 
 export async function sendTelegramIgCommentQueueAlert(params: {
+  queueId?: number;
   queueNumber: number;
   productCode: string;
   productTitle: string;
@@ -577,14 +713,46 @@ export async function sendTelegramIgCommentQueueAlert(params: {
         : `• แชท IG: ⚠️ ทักแชทอัตโนมัติไม่สำเร็จ (${escapeHtml(
             params.privateDmError || "Meta ปฏิเสธ"
           )}) — แอดมินกดทักลูกค้าที่ https://ig.me/m/${encodeURIComponent(handle)}`
-      : `• แชท IG: รอคิว 1 ก่อน (หากคิว 1 หลุด กด "ทักส่งรูป QR" ให้คิวนี้ในหน้า /admin ได้เลย)`,
+      : `• แชท IG: รอคิว 1 ก่อน (หากคิว 1 หลุด บอทจะเลื่อนให้อัตโนมัติ หรือกดปุ่มด้านล่างได้เลย)`,
     isFirst
-      ? `👉 <a href="https://sapapsupap-store.vercel.app/admin">กดยืนยันรวมยอด + ส่ง QR ในหน้า /admin</a>`
+      ? `💡 <i>ตอบกลับข้อความนี้พิมพ์ <code>/ยืนยัน</code> หรือ <code>cf</code> (หรือกดปุ่มด้านล่าง) เพื่อรวมยอด + ส่งรูป QR ให้ลูกค้าทันที</i>`
       : "",
     params.igPermalink
-      ? `🔗 <a href="${escapeHtml(params.igPermalink)}">เปิดโพสต์ IG</a>`
-      : "",
+      ? `🔗 <a href="${escapeHtml(params.igPermalink)}">เปิดโพสต์ IG</a> · <a href="https://sapapsupap-store.vercel.app/admin">เปิดหน้า /admin</a>`
+      : `👉 <a href="https://sapapsupap-store.vercel.app/admin">เปิดหน้า /admin</a>`,
   ].filter(Boolean);
+
+  const validIgHandle = /^[a-zA-Z0-9._]{2,35}$/.test(handle) ? handle : "";
+  const inlineKeyboard: Array<Array<Record<string, string>>> = [];
+
+  if (params.queueId && params.queueId > 0) {
+    if (isFirst) {
+      inlineKeyboard.push([
+        {
+          text:
+            accCodes.length > 1
+              ? `✅ ยืนยันรวม ${accCodes.length} ชิ้น + ส่ง QR`
+              : `✅ ยืนยัน + ส่งรูป QR ให้ลูกค้า`,
+          callback_data: `cf_q:${params.queueId}`,
+        },
+      ]);
+      const row2: Array<Record<string, string>> = [
+        { text: `❌ ยกเลิกคิว (เลื่อนคิว 2)`, callback_data: `cc_q:${params.queueId}` },
+      ];
+      if (validIgHandle) {
+        row2.push({ text: `💬 แชท @${validIgHandle}`, url: `https://ig.me/m/${validIgHandle}` });
+      }
+      inlineKeyboard.push(row2);
+    } else {
+      const row: Array<Record<string, string>> = [
+        { text: `⚡ ทักส่งรูป QR ให้คิวนี้`, callback_data: `pr_q:${params.queueId}` },
+      ];
+      if (validIgHandle) {
+        row.push({ text: `💬 แชท IG`, url: `https://ig.me/m/${validIgHandle}` });
+      }
+      inlineKeyboard.push(row);
+    }
+  }
 
   try {
     const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
@@ -595,6 +763,9 @@ export async function sendTelegramIgCommentQueueAlert(params: {
         parse_mode: "HTML",
         text: lines.join("\n"),
         disable_web_page_preview: true,
+        ...(inlineKeyboard.length > 0
+          ? { reply_markup: { inline_keyboard: inlineKeyboard } }
+          : {}),
       }),
       signal: AbortSignal.timeout(9000),
     });

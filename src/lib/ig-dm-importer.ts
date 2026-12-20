@@ -1,5 +1,6 @@
 import {
   bulkImportIgCustomers,
+  getCachedCatalogFromDb,
   listIgCommentQueues,
   normalizeThaiPhone,
   normalizeThaiPostalCode,
@@ -104,7 +105,7 @@ export function parseThaiShippingFromDmText(rawText: string): {
   const phone = Array.from(uniquePhones)[0];
 
   let withoutPhone = text.replace(
-    /(?:เบอร์(?:โทร(?:ศัพท์)?)?|เบ\.?|โทร\.?|tel\.?|phone|contact)?\s*[:：]?\s*(?:\+?66|0)[\s.\-]?[689]\d[\s.\-]?\d{3}[\s.\-]?\d{4}\.?/gi,
+    /(?:เบอร์(?:ติดต่อ|โทร(?:ศัพท์)?)?|เบ\.?|โทร\.?|tel\.?|phone|contact)?\s*[:：]?\s*(?:\+?66|0)[\s.\-]?[689]\d[\s.\-]?\d{3}[\s.\-]?\d{4}\.?/gi,
     " "
   );
   withoutPhone = withoutPhone
@@ -121,7 +122,7 @@ export function parseThaiShippingFromDmText(rawText: string): {
     .filter(
       (l) =>
         l.length > 0 &&
-        !/^(?:ที่อยู่จัดส่ง|ที่อยู่|จัดส่ง|ส่ง|ชื่อที่อยู่|รบกวนขอชื่อที่อยู่|ชื่อผู้รับ|ผู้รับ|เบอร์โทร|โทร)[:：]?$/i.test(
+        !/^(?:ที่อยู่จัดส่ง|ที่อยู่|จัดส่ง|ส่ง|ชื่อที่อยู่|รบกวนขอชื่อที่อยู่|ชื่อผู้รับ|ผู้รับ|เบอร์ติดต่อ|เบอร์โทร|โทร)[:：]?$/i.test(
           l
         )
     );
@@ -233,7 +234,7 @@ export function parseThaiShippingFromDmText(rawText: string): {
   address = address
     .replace(/^(?:ที่อยู่(?:จัดส่ง)?)\s*[:：]?\s*/i, "")
     .replace(postalCode ? new RegExp(`\\s*${postalCode}\\.?\\s*$`) : /^$/, "")
-    .replace(/\s+(?:เบ|เบอร์|โทร)\.?\s*$/i, "")
+    .replace(/\s+(?:เบ|เบอร์|เบอร์ติดต่อ|เบอร์โทร|โทร)\.?\s*$/i, "")
     .replace(/\s+/g, " ")
     .replace(/[.,\s]+$/, "")
     .trim();
@@ -694,6 +695,111 @@ export async function importCustomersFromIgDms(options?: {
   };
 }
 
+const IG_SHARE_URL_RE = /https?:\/\/(?:www\.)?instagram\.com\/share\/[A-Za-z0-9_-]+/gi;
+const IG_POST_SHORTCODE_RE = /instagram\.com\/(?:p|reel)\/([A-Za-z0-9_-]+)/gi;
+const shareShortcodeCache = new Map<string, string | null>();
+
+/**
+ * Resolves any Instagram post/reel/share URLs inside text (e.g. `https://www.instagram.com/share/OqVn4V52O`
+ * or `https://www.instagram.com/p/DhK-PsKn45C/`) into exact shop product codes (`L241.4`, `HAT #18`)
+ * by matching the shortcode against Supabase `catalog_products` (with live IG media fallback for brand-new posts!).
+ */
+export async function resolveProductCodesFromIgUrls(rawText: string): Promise<string[]> {
+  const text = String(rawText || "");
+  if (!text.includes("instagram.com/")) return [];
+
+  const shortcodes = new Set<string>();
+  for (const m of text.matchAll(IG_POST_SHORTCODE_RE)) {
+    if (m[1]) shortcodes.add(m[1]);
+  }
+
+  const shareUrls = Array.from(new Set(text.match(IG_SHARE_URL_RE) ?? [])).slice(0, 6);
+  if (shareUrls.length > 0) {
+    await Promise.all(
+      shareUrls.map(async (shareUrl) => {
+        if (shareShortcodeCache.has(shareUrl)) {
+          const cached = shareShortcodeCache.get(shareUrl);
+          if (cached) shortcodes.add(cached);
+          return;
+        }
+        try {
+          const res = await fetch(shareUrl, {
+            method: "GET",
+            redirect: "manual",
+            headers: { "User-Agent": "Mozilla/5.0" },
+            signal: AbortSignal.timeout(4500),
+          });
+          const loc = res.headers.get("location") || "";
+          const m = loc.match(/instagram\.com\/(?:p|reel)\/([A-Za-z0-9_-]+)/i);
+          const sc = m?.[1] || null;
+          shareShortcodeCache.set(shareUrl, sc);
+          if (sc) shortcodes.add(sc);
+        } catch {
+          // ignore transient share redirect error
+        }
+      })
+    );
+  }
+
+  if (shortcodes.size === 0) return [];
+
+  const resolvedCodes = new Set<string>();
+  const unmatched = new Set<string>(shortcodes);
+
+  // 1. Fast match against Supabase catalog_products (cached in memory)
+  const catalog = await getCachedCatalogFromDb().catch(() => null);
+  if (catalog?.products) {
+    for (const sc of Array.from(unmatched)) {
+      const hit = catalog.products.find(
+        (p) => p.igPermalink && p.igPermalink.includes(`/${sc}`)
+      );
+      if (hit?.code) {
+        resolvedCodes.add(hit.code.toUpperCase());
+        unmatched.delete(sc);
+      }
+    }
+  }
+
+  // 2. Live fallback for brand-new posts not yet synced to catalog cache (checks latest 35 IG posts)
+  if (unmatched.size > 0) {
+    const token = process.env.IG_ACCESS_TOKEN?.trim();
+    const igUserId = process.env.IG_USER_ID?.trim() || "17841464540746251";
+    if (token) {
+      const baseHost = token.startsWith("EAA")
+        ? "https://graph.facebook.com/v22.0"
+        : "https://graph.instagram.com/v22.0";
+      try {
+        const res = await fetch(
+          `${baseHost}/${encodeURIComponent(
+            igUserId
+          )}/media?fields=id,caption,permalink&limit=35&access_token=${encodeURIComponent(token)}`,
+          { cache: "no-store", signal: AbortSignal.timeout(6000) }
+        );
+        if (res.ok) {
+          const json = (await res.json()) as {
+            data?: Array<{ caption?: string; permalink?: string }>;
+          };
+          for (const post of json.data ?? []) {
+            if (!post.permalink || !post.caption) continue;
+            for (const sc of Array.from(unmatched)) {
+              if (post.permalink.includes(`/${sc}`)) {
+                for (const mt of post.caption.matchAll(/\b(L\d{1,4}\.\d{1,3}|HAT\s*#?\d+)\b/gi)) {
+                  resolvedCodes.add(mt[1].toUpperCase().replace(/\s+/g, " "));
+                }
+                unmatched.delete(sc);
+              }
+            }
+          }
+        }
+      } catch {
+        // non-fatal
+      }
+    }
+  }
+
+  return Array.from(resolvedCodes);
+}
+
 /**
  * Scans recent Instagram DM conversations (within `hoursBack` hours) for confirmed shop orders
  * (where @sapapsupap.store replied "รับยอดเรียบร้อย" / "ยืนยันออเดอร์" / sent a packing block)
@@ -855,7 +961,24 @@ export async function scanConfirmedIgDmOrdersForBatch(
           for (const c of extractCodesFromMsg(m)) codeSet.add(c);
         }
       }
-      // Extra fallback: match customer's recent F comment queue records so "(ดูรหัสในแชท)" rarely occurs!
+      // Extra fallback 1: resolve IG post/share URLs sent inside recent DM messages (e.g. instagram.com/share/...)!
+      if (codeSet.size === 0) {
+        const codeCutoff = Math.max(prevShippedMs, confirmTimeMs - 7 * 24 * 60 * 60 * 1000);
+        const urlParts: string[] = [];
+        for (const m of msgs) {
+          const ts = m.created_time ? new Date(m.created_time).getTime() : 0;
+          if (ts > 0 && ts < codeCutoff) continue;
+          if (m.message && m.message.includes("instagram.com/")) urlParts.push(m.message);
+          for (const s of m.shares?.data ?? []) {
+            if (s.link && s.link.includes("instagram.com/")) urlParts.push(s.link);
+          }
+        }
+        if (urlParts.length > 0) {
+          const urlCodes = await resolveProductCodesFromIgUrls(urlParts.join(" "));
+          for (const c of urlCodes) codeSet.add(c);
+        }
+      }
+      // Extra fallback 2: match customer's recent F comment queue records so "(ดูรหัสในแชท)" rarely occurs!
       if (codeSet.size === 0 && (igScopedId || igHandle)) {
         const handleLower = igHandle?.toLowerCase();
         const queueCutoff = confirmTimeMs - 7 * 24 * 60 * 60 * 1000;

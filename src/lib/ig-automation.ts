@@ -1,6 +1,9 @@
 import { recordWebhookLog } from "./cart-orders";
 import { sendIgDmTextToIgsid } from "./ig-customer-dm";
-import { parseThaiShippingFromDmText } from "./ig-dm-importer";
+import {
+  parseThaiShippingFromDmText,
+  resolveProductCodesFromIgUrls,
+} from "./ig-dm-importer";
 import { buildSignedIgQrCardUrl } from "./ig-qr-card";
 import { extractSlipInfoWithAiVision } from "./slip-ai";
 import { detectThaiBankSlipMiniQr } from "./slip-verifier";
@@ -602,6 +605,7 @@ export async function cancelQueueAndAutoPromoteNext(params: {
   cancelReason: "deleted_comment" | "admin_cancelled";
   replacedByNewCommenter?: string;
   entryAccountId?: string;
+  skipTelegramAlert?: boolean;
 }): Promise<{
   ok: boolean;
   cancelledRow: IgCommentQueueRecord | null;
@@ -706,20 +710,22 @@ export async function cancelQueueAndAutoPromoteNext(params: {
     break;
   }
 
-  // Notify Telegram Admin group
-  await sendTelegramIgDeletedAndPromotedAlert({
-    reason: params.cancelReason,
-    productCode: res.cancelledRow.productCode || params.targetRow.productCode,
-    productTitle: res.cancelledRow.productTitle || params.targetRow.productTitle,
-    cancelledUsername: res.cancelledRow.commenterUsername || res.cancelledRow.commenterIgsid,
-    cancelledQueueNum: params.targetRow.queueNumber,
-    ccStrikes: res.ccStrikes,
-    promotedUsername: promotedRow?.commenterUsername || promotedRow?.commenterIgsid,
-    promotedFromQueue: promotedRow?.promotedFromQueue ?? 2,
-    promotedDmSent,
-    promotedDmError,
-    replacedByNewCommenter: !promotedRow ? params.replacedByNewCommenter : undefined,
-  }).catch(() => {});
+  // Notify Telegram Admin group (skipped when Telegram webhook itself will reply directly)
+  if (!params.skipTelegramAlert) {
+    await sendTelegramIgDeletedAndPromotedAlert({
+      reason: params.cancelReason,
+      productCode: res.cancelledRow.productCode || params.targetRow.productCode,
+      productTitle: res.cancelledRow.productTitle || params.targetRow.productTitle,
+      cancelledUsername: res.cancelledRow.commenterUsername || res.cancelledRow.commenterIgsid,
+      cancelledQueueNum: params.targetRow.queueNumber,
+      ccStrikes: res.ccStrikes,
+      promotedUsername: promotedRow?.commenterUsername || promotedRow?.commenterIgsid,
+      promotedFromQueue: promotedRow?.promotedFromQueue ?? 2,
+      promotedDmSent,
+      promotedDmError,
+      replacedByNewCommenter: !promotedRow ? params.replacedByNewCommenter : undefined,
+    }).catch(() => {});
+  }
 
   recordWebhookLog({
     at: new Date().toISOString(),
@@ -1010,6 +1016,7 @@ export async function handleIgCommentWebhookEvent(
       : null;
 
     await sendTelegramIgCommentQueueAlert({
+      queueId: qRow.id,
       queueNumber: 1,
       productCode: product.code,
       productTitle: product.title,
@@ -1049,6 +1056,7 @@ export async function handleIgCommentWebhookEvent(
   }).catch(() => {});
 
   await sendTelegramIgCommentQueueAlert({
+    queueId: qRow.id,
     queueNumber: qNum,
     productCode: product.code,
     productTitle: product.title,
@@ -1165,6 +1173,7 @@ export async function confirmAndSendCustomerQueueBundle(params: {
   triggeredBy: "customer" | "admin";
   overrideSenderIgsid?: string;
   overrideIgAccountId?: string;
+  skipTelegramAlert?: boolean;
 }): Promise<{
   ok: boolean;
   allDeleted?: boolean;
@@ -1335,18 +1344,20 @@ export async function confirmAndSendCustomerQueueBundle(params: {
     }).catch(() => {});
   }
 
-  // 4. Notify Telegram Admin Group
-  await sendTelegramIgBundleConfirmedAlert({
-    triggeredBy: params.triggeredBy,
-    igHandle: igHandle || igsid,
-    itemCodes: summaryBase.codes,
-    subtotal: summaryBase.subtotal,
-    shippingFee: settings.shippingFee,
-    grandTotal: summaryBase.grandTotal,
-    dmSent,
-    qrSent,
-    dmError,
-  }).catch(() => {});
+  // 4. Notify Telegram Admin Group (skipped when Telegram webhook replies directly!)
+  if (!params.skipTelegramAlert) {
+    await sendTelegramIgBundleConfirmedAlert({
+      triggeredBy: params.triggeredBy,
+      igHandle: igHandle || igsid,
+      itemCodes: summaryBase.codes,
+      subtotal: summaryBase.subtotal,
+      shippingFee: settings.shippingFee,
+      grandTotal: summaryBase.grandTotal,
+      dmSent,
+      qrSent,
+      dmError,
+    }).catch(() => {});
+  }
 
   recordWebhookLog({
     at: new Date().toISOString(),
@@ -1399,30 +1410,49 @@ async function resolveIgUsernameFromGraph(senderIgsid: string): Promise<string |
   }
 }
 
-async function scanRecentDmThreadCodes(senderIgsid: string): Promise<string[]> {
+async function scanRecentDmThreadCodes(
+  senderIgsid: string,
+  igHandle?: string
+): Promise<string[]> {
   const cfg = getIgGraphCfg();
-  if (!cfg || !senderIgsid) return [];
+  if (!cfg || (!senderIgsid && !igHandle)) return [];
   try {
+    // List latest 25 IG conversations and match EXACT participant by IGSID or @username
+    // (Avoids Meta's ?user_id= quirk that can return an unrelated conversation!)
     const convRes = await fetch(
       `${cfg.baseHost}/${encodeURIComponent(
         cfg.igUserId
-      )}/conversations?platform=instagram&user_id=${encodeURIComponent(
-        senderIgsid
-      )}&fields=id&limit=1&access_token=${encodeURIComponent(cfg.token)}`,
-      { cache: "no-store", signal: AbortSignal.timeout(6000) }
+      )}/conversations?platform=instagram&fields=id,updated_time,participants&limit=25&access_token=${encodeURIComponent(
+        cfg.token
+      )}`,
+      { cache: "no-store", signal: AbortSignal.timeout(6500) }
     );
     if (!convRes.ok) return [];
-    const convJson = (await convRes.json()) as { data?: Array<{ id?: string }> };
-    const convId = convJson.data?.[0]?.id;
+    const convJson = (await convRes.json()) as {
+      data?: Array<{
+        id?: string;
+        participants?: { data?: Array<{ id?: string; username?: string }> };
+      }>;
+    };
+    const targetHandleLower = igHandle?.trim().replace(/^@/, "").toLowerCase() || "";
+    const matchedConv = (convJson.data ?? []).find((c) =>
+      (c.participants?.data ?? []).some(
+        (p) =>
+          (senderIgsid && p.id === senderIgsid) ||
+          (targetHandleLower &&
+            p.username?.replace(/^@/, "").toLowerCase() === targetHandleLower)
+      )
+    );
+    const convId = matchedConv?.id;
     if (!convId) return [];
 
     const msgRes = await fetch(
       `${cfg.baseHost}/${encodeURIComponent(
         convId
-      )}/messages?fields=id,message,created_time,shares&limit=15&access_token=${encodeURIComponent(
+      )}/messages?fields=id,message,created_time,shares&limit=20&access_token=${encodeURIComponent(
         cfg.token
       )}`,
-      { cache: "no-store", signal: AbortSignal.timeout(6000) }
+      { cache: "no-store", signal: AbortSignal.timeout(6500) }
     );
     if (!msgRes.ok) return [];
     const msgJson = (await msgRes.json()) as {
@@ -1435,6 +1465,8 @@ async function scanRecentDmThreadCodes(senderIgsid: string): Promise<string[]> {
 
     const cutoff = Date.now() - 48 * 60 * 60 * 1000;
     const found = new Set<string>();
+    const igUrlTexts: string[] = [];
+
     for (const m of msgJson.data ?? []) {
       const ts = m.created_time ? new Date(m.created_time).getTime() : 0;
       if (ts > 0 && ts < cutoff) continue;
@@ -1445,8 +1477,16 @@ async function scanRecentDmThreadCodes(senderIgsid: string): Promise<string[]> {
       ];
       for (const t of texts) {
         for (const c of extractCodesFromText(t)) found.add(c);
+        if (t.includes("instagram.com/")) igUrlTexts.push(t);
       }
     }
+
+    // Resolve any shared IG post/share URLs (e.g. https://www.instagram.com/share/OqVn4V52O -> L241.4!)
+    if (igUrlTexts.length > 0) {
+      const resolvedUrlCodes = await resolveProductCodesFromIgUrls(igUrlTexts.join(" "));
+      for (const c of resolvedUrlCodes) found.add(c);
+    }
+
     return Array.from(found);
   } catch {
     return [];
@@ -1551,6 +1591,8 @@ export async function handleIgDmWebhookEvent(
 
   const discoveredCodes = new Set<string>(extractCodesFromText(text));
   const discoveredPostIds = new Set<string>();
+  const urlCandidates: string[] = [];
+  if (text.includes("instagram.com/")) urlCandidates.push(text);
 
   // Check shared IG posts / reels inside attachments for product codes
   for (const att of attachments) {
@@ -1559,6 +1601,7 @@ export async function handleIgDmWebhookEvent(
     }
     if (att.payload?.url) {
       for (const c of extractCodesFromText(att.payload.url)) discoveredCodes.add(c);
+      if (att.payload.url.includes("instagram.com/")) urlCandidates.push(att.payload.url);
     }
     const mediaId = att.payload?.ig_post_media_id || att.payload?.reel_video_id;
     if (mediaId) {
@@ -1566,6 +1609,11 @@ export async function handleIgDmWebhookEvent(
       const prod = await resolveProductByIgPostId(mediaId);
       if (prod?.code) discoveredCodes.add(prod.code);
     }
+  }
+
+  if (urlCandidates.length > 0) {
+    const resolvedFromUrls = await resolveProductCodesFromIgUrls(urlCandidates.join(" "));
+    for (const c of resolvedFromUrls) discoveredCodes.add(c);
   }
 
   // Parse shipping address (supports single-message AND split 2-bubble address -> phone!)
@@ -1729,20 +1777,27 @@ export async function handleIgDmWebhookEvent(
   // ===== BOTH SLIP + ADDRESS ARE COMPLETE -> TRIGGER AUTOMATIC ORDER SUMMARY! =====
   const codeSet = new Set<string>(updatedSession.itemCodes);
 
-  // Enrich item codes from customer's active F-comment queues if any
+  // Enrich item codes from customer's active F-comment queues (last 48h, non-cancelled)
   const activeQueues = await listIgCommentQueues({
     commenterIgsid: senderId,
     commenterUsername: igHandle,
     onlyActive: true,
     limit: 20,
   }).catch(() => []);
+  const qCutoff = Date.now() - 48 * 60 * 60 * 1000;
   for (const q of activeQueues) {
-    if (q.productCode) codeSet.add(q.productCode.toUpperCase());
+    if (
+      q.productCode &&
+      q.status !== "cancelled" &&
+      new Date(q.createdAt).getTime() >= qCutoff
+    ) {
+      codeSet.add(q.productCode.toUpperCase());
+    }
   }
 
-  // If still no code, quickly scan last 15 messages of this IG thread for shared posts or codes
+  // If still no code, quickly scan last 20 messages of this exact IG thread (including shared IG URLs!)
   if (codeSet.size === 0) {
-    const threadCodes = await scanRecentDmThreadCodes(senderId);
+    const threadCodes = await scanRecentDmThreadCodes(senderId, igHandle);
     for (const c of threadCodes) codeSet.add(c);
   }
 
