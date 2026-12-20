@@ -153,10 +153,16 @@ export async function GET(req: Request) {
 
       const codes = (ig.itemCodes || []).map((c) => c.toUpperCase());
       const exactKey = `${ig.phone}:${[...codes].sort().join(",")}`;
-      const overlapsWeb =
+      const overlapsExisting =
         seenKeys.has(exactKey) ||
         (codes.length > 0 && codes.every((c) => seenKeys.has(`${ig.phone}:${c}`)));
-      if (overlapsWeb) continue;
+      if (overlapsExisting) continue;
+
+      // Also record this IG order in seenKeys so auto-summary + live DM sync never show duplicates!
+      if (ig.phone) {
+        seenKeys.add(exactKey);
+        for (const c of codes) seenKeys.add(`${ig.phone}:${c}`);
+      }
 
       const itemImages: Record<string, string> = { ...(ig.itemImages || {}) };
       for (const c of codes) {
