@@ -1,7 +1,10 @@
 import { NextResponse } from "next/server";
 import { requireAdminAuth } from "@/lib/admin-auth";
 import { getRecentWebhookLogs } from "@/lib/cart-orders";
-import { sendPaymentDmToQueuedCommenter } from "@/lib/ig-automation";
+import {
+  confirmAndSendCustomerQueueBundle,
+  sendPaymentDmToQueuedCommenter,
+} from "@/lib/ig-automation";
 import { buildSignedIgQrCardUrl } from "@/lib/ig-qr-card";
 import {
   getIgBotSettings,
@@ -18,16 +21,16 @@ export async function GET() {
 
   const [settings, queues] = await Promise.all([
     getIgBotSettings(),
-    listIgCommentQueues({ limit: 60 }),
+    listIgCommentQueues({ limit: 80 }),
   ]);
 
   const qrPreviewUrl = buildSignedIgQrCardUrl(
     {
-      code: "L240.48",
-      price: 250,
+      code: "L240.48, L240.50",
+      price: 550,
       ship: settings.shippingFee ?? 40,
       q: 1,
-      title: "กระเป๋าเป้สะพายได้ทรงสวย",
+      count: 2,
     },
     { relative: true }
   );
@@ -55,18 +58,63 @@ export async function PATCH(req: Request) {
 
   const action = typeof body.action === "string" ? body.action : "update_settings";
 
+  if (action === "confirm_and_send_bundle") {
+    const rawIds = Array.isArray(body.queueIds) ? body.queueIds : [];
+    const queueIds = rawIds
+      .map((x) => Number(x))
+      .filter((n) => Number.isFinite(n) && n > 0);
+
+    if (queueIds.length === 0) {
+      return NextResponse.json(
+        { error: "กรุณาเลือกอย่างน้อย 1 รายการเพื่อรวมยอดส่งให้ลูกค้า" },
+        { status: 400 }
+      );
+    }
+
+    const queues = await listIgCommentQueues({ limit: 150 });
+    const idSet = new Set(queueIds);
+    const targetItems = queues.filter((q) => idSet.has(q.id) && q.status !== "cancelled");
+    if (targetItems.length === 0) {
+      return NextResponse.json(
+        { error: "ไม่พบรายการคิวที่เลือกในระบบ" },
+        { status: 404 }
+      );
+    }
+
+    const res = await confirmAndSendCustomerQueueBundle({
+      items: targetItems,
+      triggeredBy: "admin",
+    });
+    const updatedQueues = await listIgCommentQueues({ limit: 80 });
+
+    return NextResponse.json({
+      ok: res.ok,
+      dmSent: res.dmSent,
+      qrSent: res.qrSent,
+      needsManualCopy: res.needsManualCopy,
+      summaryText: res.summaryText,
+      qrImageUrl: res.qrImageUrl,
+      igHandle: res.igHandle,
+      subtotal: res.subtotal,
+      grandTotal: res.grandTotal,
+      itemCodes: res.itemCodes,
+      error: res.error,
+      queues: updatedQueues,
+    });
+  }
+
   if (action === "send_payment_dm") {
     const queueId = Number(body.queueId);
     if (!Number.isFinite(queueId) || queueId <= 0) {
       return NextResponse.json({ error: "ไม่พบรหัสคิวที่ต้องการทักแชท" }, { status: 400 });
     }
-    const queues = await listIgCommentQueues({ limit: 120 });
+    const queues = await listIgCommentQueues({ limit: 150 });
     const target = queues.find((q) => q.id === queueId);
     if (!target) {
       return NextResponse.json({ error: "ไม่พบข้อมูลคิวนี้ในระบบ" }, { status: 404 });
     }
     const res = await sendPaymentDmToQueuedCommenter(target);
-    const updatedQueues = await listIgCommentQueues({ limit: 60 });
+    const updatedQueues = await listIgCommentQueues({ limit: 80 });
     return NextResponse.json({
       ok: res.ok,
       method: res.method,
@@ -89,7 +137,7 @@ export async function PATCH(req: Request) {
       id: queueId,
       status: status as "queued" | "paid" | "confirmed" | "cancelled",
     });
-    const updatedQueues = await listIgCommentQueues({ limit: 60 });
+    const updatedQueues = await listIgCommentQueues({ limit: 80 });
     return NextResponse.json({
       ok: Boolean(updated),
       queue: updated,

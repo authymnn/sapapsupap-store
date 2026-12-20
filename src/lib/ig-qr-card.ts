@@ -3,10 +3,11 @@ import crypto from "node:crypto";
 const PUBLIC_BASE_URL = "https://sapapsupap-store.vercel.app";
 
 export interface IgQrCardParams {
-  code: string;
-  price: number | null;
+  code: string; // Single code "L240.48" or comma-separated multi-item codes "L240.48, L240.50"
+  price: number | null; // Subtotal of all items (before shipping)
   ship: number;
   q: number;
+  count?: number; // Number of items in bundle (defaults to 1)
   title?: string;
 }
 
@@ -24,9 +25,10 @@ function normalizeQrSignPayload(p: {
   price: string;
   ship: string;
   q: string;
+  count: string;
   title: string;
 }): string {
-  return `${p.code}|${p.price}|${p.ship}|${p.q}|${p.title}`;
+  return `${p.code}|${p.price}|${p.ship}|${p.q}|${p.count}|${p.title}`;
 }
 
 export function signIgQrCardParams(p: {
@@ -34,6 +36,7 @@ export function signIgQrCardParams(p: {
   price: string;
   ship: string;
   q: string;
+  count: string;
   title: string;
 }): string {
   return crypto
@@ -44,7 +47,7 @@ export function signIgQrCardParams(p: {
 }
 
 export function verifyIgQrCardSignature(
-  p: { code: string; price: string; ship: string; q: string; title: string },
+  p: { code: string; price: string; ship: string; q: string; count: string; title: string },
   sig: string | null
 ): boolean {
   if (!sig || sig.length !== 24) return false;
@@ -58,26 +61,29 @@ export function verifyIgQrCardSignature(
 
 /**
  * Builds a public, tamper-proof HTTPS URL to `/api/ig-qr` that returns a crisp PNG
- * Thai QR Payment Card (Krungthai Tung Ngern with exact pre-filled total amount).
+ * Thai QR Payment Card (Krungthai Tung Ngern with exact pre-filled total amount)
+ * for either a single item or a combined multi-item F-queue order bundle!
  */
 export function buildSignedIgQrCardUrl(
   params: IgQrCardParams,
   options?: { relative?: boolean }
 ): string {
-  const cleanCode = (params.code || "ITEM").trim().slice(0, 24);
+  const cleanCode = (params.code || "ITEM").trim().slice(0, 96);
   const cleanPrice =
     params.price !== null && Number.isFinite(params.price) && params.price > 0
       ? String(Math.round(params.price))
       : "0";
   const cleanShip = String(Math.max(0, Math.min(500, Math.round(params.ship || 0))));
   const cleanQ = String(Math.max(1, Math.min(99, Math.round(params.q || 1))));
-  const cleanTitle = (params.title || "").trim().replace(/\s+/g, " ").slice(0, 44);
+  const cleanCount = String(Math.max(1, Math.min(50, Math.round(params.count || 1))));
+  const cleanTitle = (params.title || "").trim().replace(/\s+/g, " ").slice(0, 52);
 
   const sig = signIgQrCardParams({
     code: cleanCode,
     price: cleanPrice,
     ship: cleanShip,
     q: cleanQ,
+    count: cleanCount,
     title: cleanTitle,
   });
 
@@ -86,6 +92,7 @@ export function buildSignedIgQrCardUrl(
     price: cleanPrice,
     ship: cleanShip,
     q: cleanQ,
+    count: cleanCount,
     ...(cleanTitle ? { title: cleanTitle } : {}),
     sig,
   });

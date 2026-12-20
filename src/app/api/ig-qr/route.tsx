@@ -50,21 +50,22 @@ function loadAssets(): LoadedAssets {
 
 /**
  * Generates a crisp, scannable 760x1060 PNG Thai QR Payment Card (Krungthai Tung Ngern)
- * for Instagram Private Reply DMs when a customer comments "F" (Queue 1).
+ * supporting both single items and combined multi-item F-queue bundles!
  */
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
-  const code = (searchParams.get("code") || "").trim().slice(0, 24);
+  const code = (searchParams.get("code") || "").trim().slice(0, 96);
   const priceStr = (searchParams.get("price") || "0").trim();
   const shipStr = (searchParams.get("ship") || "40").trim();
   const qStr = (searchParams.get("q") || "1").trim();
-  const title = (searchParams.get("title") || "").trim().slice(0, 44);
+  const countStr = (searchParams.get("count") || "1").trim();
+  const title = (searchParams.get("title") || "").trim().slice(0, 52);
   const sig = searchParams.get("sig");
 
   if (
     !code ||
     !verifyIgQrCardSignature(
-      { code, price: priceStr, ship: shipStr, q: qStr, title },
+      { code, price: priceStr, ship: shipStr, q: qStr, count: countStr, title },
       sig
     )
   ) {
@@ -79,10 +80,20 @@ export async function GET(req: Request) {
     );
   }
 
-  const itemPrice = Math.max(0, Math.round(Number(priceStr) || 0));
+  const subtotalPrice = Math.max(0, Math.round(Number(priceStr) || 0));
   const shipFee = Math.max(0, Math.min(500, Math.round(Number(shipStr) || 40)));
   const queueNum = Math.max(1, Math.min(99, Math.round(Number(qStr) || 1)));
-  const grandTotal = itemPrice > 0 ? itemPrice + shipFee : null;
+  const itemCount = Math.max(1, Math.min(50, Math.round(Number(countStr) || 1)));
+  const grandTotal = subtotalPrice > 0 ? subtotalPrice + shipFee : null;
+
+  const codeList = code
+    .split(",")
+    .map((c) => c.trim())
+    .filter(Boolean);
+  const isMulti = itemCount > 1 || codeList.length > 1;
+  const displayCount = Math.max(itemCount, codeList.length);
+  const visibleCodes = codeList.slice(0, 4);
+  const extraCodesCount = Math.max(0, codeList.length - visibleCodes.length);
 
   const built = buildThaiQrWithAmount(
     basePayload,
@@ -172,7 +183,7 @@ export async function GET(req: Request) {
               display: "flex",
               alignItems: "center",
               justifyContent: "center",
-              backgroundColor: queueNum === 1 ? "#F59E0B" : "#10B981",
+              backgroundColor: isMulti ? "#10B981" : queueNum === 1 ? "#F59E0B" : "#10B981",
               color: "#111110",
               borderRadius: "999px",
               padding: "10px 22px",
@@ -180,7 +191,7 @@ export async function GET(req: Request) {
               fontWeight: 700,
             }}
           >
-            คิว {queueNum}
+            {isMulti ? `รวม ${displayCount} ชิ้น` : `คิว ${queueNum}`}
           </div>
         </div>
 
@@ -188,45 +199,87 @@ export async function GET(req: Request) {
         <div
           style={{
             display: "flex",
-            flexDirection: "row",
-            alignItems: "center",
+            flexDirection: isMulti ? "column" : "row",
+            alignItems: isMulti ? "flex-start" : "center",
             justifyContent: "space-between",
             backgroundColor: "#FFFFFF",
             border: "2px solid #E6E0D5",
             borderRadius: "20px",
             padding: "16px 24px",
             marginTop: "18px",
+            gap: isMulti ? "10px" : "12px",
           }}
         >
-          <div style={{ display: "flex", flexDirection: "column", maxWidth: "500px" }}>
+          <div style={{ display: "flex", flexDirection: "column", maxWidth: isMulti ? "660px" : "500px" }}>
             <div style={{ display: "flex", fontSize: "15px", color: "#78716C", fontWeight: 700 }}>
-              รายการที่คุณจองได้สิทธิ์คิวที่ {queueNum}
+              {isMulti
+                ? `สรุปรวมยอดสินค้าทั้งหมด ${displayCount} ชิ้น (ค่าส่งเหมาครั้งเดียว)`
+                : `รายการที่คุณจองได้สิทธิ์คิวที่ ${queueNum}`}
             </div>
+            {!isMulti ? (
+              <div
+                style={{
+                  display: "flex",
+                  fontSize: "22px",
+                  fontWeight: 700,
+                  color: "#181715",
+                  marginTop: "2px",
+                }}
+              >
+                {title ? title : `สินค้าสภาพสุภาพ รหัส ${code}`}
+              </div>
+            ) : null}
+          </div>
+
+          {isMulti ? (
+            <div style={{ display: "flex", flexDirection: "row", flexWrap: "wrap", gap: "8px" }}>
+              {visibleCodes.map((c) => (
+                <div
+                  key={c}
+                  style={{
+                    display: "flex",
+                    backgroundColor: "#181715",
+                    color: "#FFFFFF",
+                    borderRadius: "12px",
+                    padding: "6px 16px",
+                    fontSize: "20px",
+                    fontWeight: 700,
+                  }}
+                >
+                  {c}
+                </div>
+              ))}
+              {extraCodesCount > 0 ? (
+                <div
+                  style={{
+                    display: "flex",
+                    backgroundColor: "#E7E5E4",
+                    color: "#181715",
+                    borderRadius: "12px",
+                    padding: "6px 14px",
+                    fontSize: "18px",
+                    fontWeight: 700,
+                  }}
+                >
+                  +{extraCodesCount} ตัว
+                </div>
+              ) : null}
+            </div>
+          ) : (
             <div
               style={{
                 display: "flex",
-                fontSize: "22px",
+                backgroundColor: "#181715",
+                color: "#FFFFFF",
+                borderRadius: "14px",
+                padding: "10px 20px",
+                fontSize: "24px",
                 fontWeight: 700,
-                color: "#181715",
-                marginTop: "2px",
               }}
             >
-              {title ? title : `สินค้าสภาพสุภาพ รหัส ${code}`}
+              {code}
             </div>
-          </div>
-          <div
-            style={{
-              display: "flex",
-              backgroundColor: "#181715",
-              color: "#FFFFFF",
-              borderRadius: "14px",
-              padding: "10px 20px",
-              fontSize: "24px",
-              fontWeight: 700,
-            }}
-          >
-            {code}
-          </div>
+          )}
         </div>
 
         {/* Center Scannable Thai QR Card */}
@@ -264,14 +317,14 @@ export async function GET(req: Request) {
               display: "flex",
               flexDirection: "column",
               alignItems: "center",
-              padding: "18px 24px 20px 24px",
+              padding: "16px 24px 18px 24px",
               width: "100%",
             }}
           >
             <img
               src={qrDataUrl}
-              width={390}
-              height={390}
+              width={385}
+              height={385}
               alt="Thai QR Payment"
               style={{ display: "flex" }}
             />
@@ -310,7 +363,7 @@ export async function GET(req: Request) {
             </div>
             <div style={{ display: "flex", fontSize: "15px", color: "#047857", marginTop: "2px" }}>
               {grandTotal !== null
-                ? `ค่าสินค้า ${itemPrice.toLocaleString()} บาท + ค่าส่งเหมา ${shipFee.toLocaleString()} บาท`
+                ? `ค่าสินค้า ${displayCount} ชิ้น ${subtotalPrice.toLocaleString()} บาท + ค่าส่งเหมา ${shipFee.toLocaleString()} บาท`
                 : `ค่าส่งเหมา ${shipFee.toLocaleString()} บาท · ระบุยอดตามราคาสินค้าได้เลย`}
             </div>
           </div>
@@ -394,7 +447,6 @@ export async function GET(req: Request) {
     }
   );
 
-  // Set clean public caching headers so Meta's image crawler fetches quickly & reliably
   imgRes.headers.set("Cache-Control", "public, max-age=3600, s-maxage=3600");
   return imgRes;
 }

@@ -529,6 +529,8 @@ export async function sendTelegramIgCommentQueueAlert(params: {
   igPermalink?: string;
   privateDmSent: boolean;
   privateDmError?: string;
+  accumulatedCodes?: string[];
+  accumulatedSubtotal?: number | null;
 }): Promise<{ ok: boolean; error?: string }> {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
@@ -538,9 +540,11 @@ export async function sendTelegramIgCommentQueueAlert(params: {
 
   const handle = params.commenterUsername.replace(/^@/, "");
   const isFirst = params.queueNumber === 1;
-  const totalWithShip =
-    params.productPrice && params.productPrice > 0
-      ? params.productPrice + params.shippingFee
+  const accCodes = params.accumulatedCodes ?? [];
+  const hasMulti = isFirst && accCodes.length > 1;
+  const bundleGrandTotal =
+    params.accumulatedSubtotal && params.accumulatedSubtotal > 0
+      ? params.accumulatedSubtotal + params.shippingFee
       : null;
 
   const lines = [
@@ -548,23 +552,31 @@ export async function sendTelegramIgCommentQueueAlert(params: {
       ? `🔥 <b>ลูกค้าเม้นต์ F — คิว 1!</b> <code>[${escapeHtml(params.productCode || "IG")}]</code>`
       : `⏳ <b>ลูกค้าเม้นต์ F — คิว ${params.queueNumber}</b> <code>[${escapeHtml(params.productCode || "IG")}]</code>`,
     `• สินค้า: ${escapeHtml(params.productTitle || params.productCode)}${
-      params.productPrice
-        ? ` · ฿${params.productPrice.toLocaleString()}${
-            totalWithShip ? ` (รวมส่ง ฿${totalWithShip.toLocaleString()})` : ""
-          }`
-        : ""
+      params.productPrice ? ` · ฿${params.productPrice.toLocaleString()}` : ""
     }`,
     `• ลูกค้า: <b>@${escapeHtml(handle || "ไม่ระบุชื่อ")}</b> (เม้นต์: "${escapeHtml(
       params.commentText.slice(0, 60)
     )}")`,
+    hasMulti
+      ? `• 🛍️ สะสมคิว 1 แล้ว <b>${accCodes.length} ชิ้น</b>: <code>${escapeHtml(
+          accCodes.join(", ")
+        )}</code>${
+          bundleGrandTotal
+            ? ` (รวมส่ง ฿${bundleGrandTotal.toLocaleString()})`
+            : ""
+        }`
+      : "",
     `• ตอบใต้โพสต์: 🤖 คิว ${params.queueNumber} รอแอดมินยืนยันแล้ว`,
     isFirst
       ? params.privateDmSent
-        ? `• แชท IG: ✅ บอทส่งรูป QR โอนเงิน (ถุงเงิน) + ขอที่อยู่ให้คิว 1 ในแชทแล้ว`
-        : `• แชท IG: ⚠️ ส่งรูป QR อัตโนมัติไม่สำเร็จ (${escapeHtml(
+        ? `• แชท IG: ✅ แจ้งคิว 1 ในแชทแล้ว (แจ้งลูกค้าว่า F เพิ่มได้ หรือพิมพ์ "ยืนยัน" เพื่อรับยอดรวม + รูป QR ทันที)`
+        : `• แชท IG: ⚠️ ทักแชทอัตโนมัติไม่สำเร็จ (${escapeHtml(
             params.privateDmError || "Meta ปฏิเสธ"
           )}) — แอดมินกดทักลูกค้าที่ https://ig.me/m/${encodeURIComponent(handle)}`
-      : `• แชท IG: รอคิว 1 โอนก่อน (หากคิว 1 หลุด กด "ทักส่งรูป QR" ให้คิวนี้ในหน้า /admin ได้เลย)`,
+      : `• แชท IG: รอคิว 1 ก่อน (หากคิว 1 หลุด กด "ทักส่งรูป QR" ให้คิวนี้ในหน้า /admin ได้เลย)`,
+    isFirst
+      ? `👉 <a href="https://sapapsupap-store.vercel.app/admin">กดยืนยันรวมยอด + ส่ง QR ในหน้า /admin</a>`
+      : "",
     params.igPermalink
       ? `🔗 <a href="${escapeHtml(params.igPermalink)}">เปิดโพสต์ IG</a>`
       : "",
@@ -715,6 +727,74 @@ export async function sendTelegramIgDmAutoOrderAlert(params: {
     return {
       ok: false,
       error: err instanceof Error ? err.message : "ส่งแจ้งเตือนออเดอร์แชท IG เข้า Telegram ไม่สำเร็จ",
+    };
+  }
+}
+
+export async function sendTelegramIgBundleConfirmedAlert(params: {
+  triggeredBy: "customer" | "admin";
+  igHandle: string;
+  itemCodes: string[];
+  subtotal: number | null;
+  shippingFee: number;
+  grandTotal: number | null;
+  dmSent: boolean;
+  qrSent: boolean;
+  dmError?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  if (!token || !chatId) {
+    return { ok: false, error: "ยังไม่ได้ตั้งค่า TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID" };
+  }
+
+  const handle = params.igHandle.replace(/^@/, "");
+  const header =
+    params.triggeredBy === "customer"
+      ? `🧾 <b>ลูกค้าพิมพ์ "ยืนยัน" รวมยอด + รับรูป QR แล้ว!</b>`
+      : `✅ <b>แอดมินยืนยันรวมยอดคิว F ส่งให้ลูกค้าแล้ว!</b>`;
+
+  const lines = [
+    header,
+    `• ลูกค้า: <b>@${escapeHtml(handle || "ลูกค้า IG")}</b>`,
+    `• รายการทั้งหมด (${params.itemCodes.length} ชิ้น): <code>${escapeHtml(
+      params.itemCodes.join(", ")
+    )}</code>`,
+    params.grandTotal
+      ? `• ยอดรวมสุทธิ: <b>฿${params.grandTotal.toLocaleString()}</b> (สินค้า ฿${(
+          params.subtotal ?? 0
+        ).toLocaleString()} + ส่ง ฿${params.shippingFee})`
+      : `• ค่าส่งเหมา ฿${params.shippingFee}`,
+    params.dmSent
+      ? params.qrSent
+        ? `• แชท IG: ✅ ส่งสรุปรวมยอด + รูป QR ถุงเงินเข้าแชทลูกค้าแล้ว รอลูกค้าโอนส่งสลิป + ที่อยู่ครับ`
+        : `• แชท IG: ✅ ส่งสรุปรวมยอดพร้อมลิงก์รูป QR เข้าแชทลูกค้าแล้ว`
+      : `• แชท IG: ⚠️ ยังส่งอัตโนมัติไม่ได้ (${escapeHtml(
+          params.dmError || "ลูกค้ายังไม่เคยตอบกลับในแชท"
+        )}) — แอดมินก๊อปข้อความ+รูป QR ส่งในหน้า /admin ได้เลย`,
+  ];
+
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        parse_mode: "HTML",
+        text: lines.join("\n"),
+        disable_web_page_preview: true,
+      }),
+      signal: AbortSignal.timeout(9000),
+    });
+    if (!res.ok) {
+      const txt = await res.text();
+      return { ok: false, error: `Telegram error (${res.status}): ${txt.slice(0, 160)}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "ส่งแจ้งเตือนรวมยอดเข้า Telegram ไม่สำเร็จ",
     };
   }
 }

@@ -5,6 +5,7 @@ import { buildSignedIgQrCardUrl } from "./ig-qr-card";
 import { extractSlipInfoWithAiVision } from "./slip-ai";
 import { detectThaiBankSlipMiniQr } from "./slip-verifier";
 import {
+  sendTelegramIgBundleConfirmedAlert,
   sendTelegramIgCommentQueueAlert,
   sendTelegramIgDmAutoOrderAlert,
 } from "./telegram";
@@ -71,6 +72,12 @@ const QUESTION_OR_INQUIRY_RE =
 const CLAIM_F_COMMENT_RE =
   /^(?:f+|cf+|เอฟ|เอฟครับ|เอฟค่ะ|เอฟคับ|เอฟค่า|รับ|รับครับ|รับค่ะ|รับคับ|รับค่า|รับตัวนี้|รับใบนี้|รับครับผม|จอง|จองครับ|จองค่ะ|จองคับ|จองค่า|เอาตัวนี้|เอาใบนี้)(?:[\s!.,🙏🤎🔥❤️🤍🖤👍✨]*(?:ครับ|ค่ะ|คับ|ค่า|ค้าบ|คร้าบ|จ้า|นะ|นะครับ|นะคะ|ตัวนี้|ใบนี้|ด้วย|เลย|1|q1|คิว\s*1)?)*[\s!.,🙏🤎🔥❤️🤍🖤👍✨]*$/i;
 
+const CONFIRM_BUNDLE_REJECT_RE =
+  /[?？]|ไหม|มั้ย|ม้าย|ดูเพิ่ม|ดูอีก|รอแป๊บ|รอแปป|ยังก่อน|ขอเลือก|ยังดูอยู่|เดี๋ยวดู|เพิ่มเติม/i;
+
+const CONFIRM_BUNDLE_CMD_RE =
+  /^(?:ยืนยัน|ยืนยันครับ|ยืนยันค่ะ|ยืนยันคับ|ยืนยันค่า|ยืนยันออเดอร์|ยืนยันเลย|ยืนยันแค่นี้|สรุปยอด|สรุปยอดเลย|สรุปยอดครับ|สรุปยอดค่ะ|สรุปเลย|สรุปได้เลย|แค่นี้|แค่นี้ครับ|แค่นี้ค่ะ|แค่นี้คับ|แค่นี้ค่า|พอแค่นี้|พอแล้ว|เอาแค่นี้|เอาเท่านี้|เท่านี้|เท่านี้ครับ|เท่านี้ค่ะ|จบแค่นี้|คิดเงิน|คิดเงินเลย|ขอ\s*qr|ขอคิวอาร์|ส่ง\s*qr|ส่งคิวอาร์|โอนเลย|confirm|ok\s*ยืนยัน)(?:[\s!.,🙏🤎🔥❤️🤍🖤👍✨]*(?:ครับ|ค่ะ|คับ|ค่า|ค้าบ|คร้าบ|จ้า|นะ|นะครับ|นะคะ|เลย|ด้วย|qr|คิวอาร์)?)*[\s!.,🙏🤎🔥❤️🤍🖤👍✨]*$/i;
+
 const CODE_EXTRACT_RE = /\b(L\d{1,4}\.\d{1,3}|HAT\s*#?\d+)\b/gi;
 const ADDRESS_PARTIAL_RE =
   /(?:ต\.|ตำบล|แขวง|อ\.|อำเภอ|เขต|จ\.|จังหวัด|กทม|กรุงเทพ|หมู่|ซอย|ซ\.|ถนน|ถ\.|บ้านเลขที่|เลขที่|คอนโด|หอพัก|\d+\/\d+)/;
@@ -105,6 +112,17 @@ export function isClaimFComment(rawText: string): boolean {
   const withoutCode = text.replace(CODE_EXTRACT_RE, "").trim();
   if (!withoutCode) return false;
   return CLAIM_F_COMMENT_RE.test(withoutCode);
+}
+
+/**
+ * Detects when a customer in IG DM replies "ยืนยัน" / "สรุปยอด" / "แค่นี้" / "ขอ QR"
+ * to finalize all their active Queue 1 items and immediately receive the combined total + QR image!
+ */
+export function isCustomerConfirmBundleCommand(rawText: string): boolean {
+  const text = String(rawText || "").trim();
+  if (!text || text.length > 38) return false;
+  if (CONFIRM_BUNDLE_REJECT_RE.test(text)) return false;
+  return CONFIRM_BUNDLE_CMD_RE.test(text);
 }
 
 export function extractCodesFromText(text: string): string[] {
@@ -153,6 +171,44 @@ export async function replyToIgComment(
     return {
       ok: false,
       error: err instanceof Error ? err.message : "ตอบคอมเมนต์ IG ไม่สำเร็จ",
+    };
+  }
+}
+
+/**
+ * Sends a clean plain-text Private Reply DM triggered by a specific `comment_id`
+ * (works within 7 days even if the customer has NEVER messaged @sapapsupap.store before!).
+ */
+export async function sendIgPrivateReplyTextFromComment(
+  commentId: string,
+  text: string,
+  overrideIgAccountId?: string
+): Promise<{ ok: boolean; error?: string }> {
+  const cfg = getIgGraphCfg(overrideIgAccountId);
+  if (!cfg) return { ok: false, error: "Missing IG_ACCESS_TOKEN" };
+
+  try {
+    const res = await fetch(`${cfg.baseHost}/${encodeURIComponent(cfg.igUserId)}/messages`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${cfg.token}`,
+      },
+      body: JSON.stringify({
+        recipient: { comment_id: commentId },
+        message: { text: text.slice(0, 950) },
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      return { ok: false, error: `Meta Private Reply ${res.status}: ${errText.slice(0, 180)}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "ส่ง Private Reply DM ไม่สำเร็จ",
     };
   }
 }
@@ -354,6 +410,97 @@ async function resolveProductByIgPostId(igPostId: string): Promise<ResolvedIgPro
   }
 }
 
+export function buildQueue1HoldPrivateDmText(params: {
+  latestQueue: IgCommentQueueRecord;
+  allCustomerQueuedItems: IgCommentQueueRecord[];
+  shippingFee: number;
+}): string {
+  const latest = params.latestQueue;
+  const items =
+    params.allCustomerQueuedItems.length > 0 ? params.allCustomerQueuedItems : [latest];
+  const priceTag = latest.productPrice ? ` (฿${latest.productPrice.toLocaleString()})` : "";
+
+  const lines: string[] = [
+    `ได้รับสิทธิ์ คิว 1 รายการ [${latest.productCode}] ${latest.productTitle}${priceTag} แล้วครับ 🎉`,
+    `สถานะ: รอแอดมินยืนยัน`,
+  ];
+
+  if (items.length > 1) {
+    const listText = items
+      .slice(0, 8)
+      .map(
+        (it, idx) =>
+          `${idx + 1}. [${it.productCode}]${it.productPrice ? ` ฿${it.productPrice.toLocaleString()}` : ""}`
+      )
+      .join("\n");
+    lines.push(``, `📦 รายการคิว 1 ที่คุณจองไว้ตอนนี้ (${items.length} ชิ้น):`, listText);
+  }
+
+  lines.push(
+    ``,
+    `✨ สามารถไปเม้นต์ F ตัวอื่นเพิ่ม แล้วรอแอดมินรวมยอดยืนยันทีเดียวได้เลยครับ (ค่าส่งเหมา ฿${params.shippingFee} ไม่จำกัดชิ้น)`,
+    ``,
+    `👉 หรือถ้าจะ F แค่นี้ พิมพ์คำว่า "ยืนยัน" ส่งมาในแชทนี้ได้เลยครับ บอทจะรวมยอดทั้งหมดพร้อมส่งรูป QR โอนเงินให้ทันที!`,
+    `SAPAPSUPAP.STORE`
+  );
+
+  return lines.join("\n").slice(0, 950);
+}
+
+export function buildCustomerBundleSummaryText(params: {
+  items: IgCommentQueueRecord[];
+  shippingFee: number;
+  qrImageUrl?: string;
+  includeQrLink?: boolean;
+}): {
+  text: string;
+  subtotal: number | null;
+  grandTotal: number | null;
+  codes: string[];
+} {
+  const codes = params.items.map((it) => it.productCode || "IG").filter(Boolean);
+  const allPriced =
+    params.items.length > 0 && params.items.every((it) => typeof it.productPrice === "number" && it.productPrice > 0);
+  const knownSubtotal = params.items.reduce((sum, it) => sum + (it.productPrice ?? 0), 0);
+  const subtotal = allPriced ? knownSubtotal : knownSubtotal > 0 ? knownSubtotal : null;
+  const grandTotal = allPriced && subtotal !== null ? subtotal + params.shippingFee : null;
+
+  const itemLines = params.items
+    .map((it, idx) => {
+      const pStr = it.productPrice ? ` · ฿${it.productPrice.toLocaleString()}` : "";
+      const tStr = it.productTitle ? ` ${it.productTitle}` : "";
+      return `${idx + 1}. [${it.productCode}]${tStr}${pStr}`;
+    })
+    .join("\n");
+
+  const totalLine =
+    grandTotal !== null
+      ? `💰 รวมสินค้า ${params.items.length} ชิ้น: ฿${subtotal!.toLocaleString()} + ค่าส่งเหมา ฿${params.shippingFee} = ยอดโอนสุทธิ ฿${grandTotal.toLocaleString()} ครับ`
+      : subtotal !== null
+      ? `💰 ยอดสินค้าที่ระบุราคา: ฿${subtotal.toLocaleString()} + ค่าส่งเหมา ฿${params.shippingFee} (บางรายการรอแอดมินแจ้งราคาเพิ่ม)`
+      : `💰 ค่าส่งเหมา ฿${params.shippingFee} (ระบุยอดตามราคาสินค้าได้เลยครับ)`;
+
+  const lines = [
+    `✅ สรุปยอดรายการทั้งหมด (${params.items.length} ชิ้น) สภาพสุภาพ.สโตร์`,
+    itemLines,
+    ``,
+    totalLine,
+    params.includeQrLink && params.qrImageUrl ? `📲 เปิดรูป QR โอนเงิน: ${params.qrImageUrl}` : "",
+    ``,
+    `📌 สแกน QR โอนเงินแล้วส่งกลับมาในแชทนี้ได้เลยครับ:`,
+    `1) รูปสลิปโอนเงิน`,
+    `2) ชื่อ-นามสกุล + ที่อยู่จัดส่ง + รหัสไปรษณีย์ + เบอร์โทร`,
+    `เมื่อส่งสลิปพร้อมที่อยู่ครบ ระบบจะสรุปรายการและรันเลขออเดอร์ให้ทันทีครับ 🙏`,
+  ].filter((l) => l !== "");
+
+  return {
+    text: lines.join("\n").slice(0, 950),
+    subtotal,
+    grandTotal,
+    codes,
+  };
+}
+
 export function buildQueue1PrivateDmText(params: {
   productCode: string;
   productTitle: string;
@@ -476,47 +623,48 @@ export async function handleIgCommentWebhookEvent(
 
   if (qNum === 1) {
     // 1. Publicly reply to customer's comment
-    const pubMsg = `🤖 คิว 1 รอแอดมินยืนยันครับ 📩 ทักแชทส่งรูป QR โอนเงินและขอที่อยู่ให้แล้วครับ`;
+    const pubMsg = `🤖 คิว 1 รอแอดมินยืนยันครับ 📩 ทักแชทแจ้งรายละเอียดไว้ให้แล้วครับ`;
     const pubRes = await replyToIgComment(commentId, pubMsg);
 
-    // 2. Build dynamic signed Tung Ngern QR Card image URL & send directly as Private Reply Image!
-    const qrImageUrl = buildSignedIgQrCardUrl({
-      code: product.code,
-      price: product.price,
-      ship: settings.shippingFee,
-      q: 1,
-      title: product.title,
-    });
-    const totalAmt =
-      product.price && product.price > 0 ? product.price + settings.shippingFee : null;
-    const fallbackText = buildQueue1PrivateDmText({
-      productCode: product.code,
-      productTitle: product.title,
-      productPrice: product.price,
-      settings,
-      queueNumber: 1,
-      qrImageUrl,
-    });
-    const dmRes = await sendIgPrivateReplyQrCardFromComment({
-      commentId,
-      qrImageUrl,
-      title: `คิว 1 [${product.code}]${totalAmt ? ` · ยอดรวม ฿${totalAmt.toLocaleString()}` : ""}`,
-      subtitle: "สแกน QR โอนเงิน แล้วส่งสลิปพร้อมชื่อ-ที่อยู่-เบอร์โทรในแชทนี้ครับ",
-      fallbackText,
-      overrideIgAccountId: entryAccountId,
-    });
+    // 2. Collect ALL active Queue 1 items this customer holds so multi-F orders show together!
+    const activeForCustomer = await listIgCommentQueues({
+      commenterIgsid: fromId || undefined,
+      commenterUsername: !fromId ? fromUsername || undefined : undefined,
+      onlyActive: true,
+      limit: 30,
+    }).catch(() => []);
+    const customerQ1Items = activeForCustomer
+      .filter((q) => q.status === "queued" && q.queueNumber === 1)
+      .sort((a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime());
+    if (!customerQ1Items.some((q) => q.commentId === qRow.commentId)) {
+      customerQ1Items.push(qRow);
+    }
 
-    // 3. Pre-seed DM session with product code so when they send Slip + Address, we ALREADY know the exact code!
+    // 3. Send Private Reply TEXT DM ("รอแอดมินยืนยัน / F ตัวอื่นเพิ่มได้ / พิมพ์ ยืนยัน เพื่อรับยอดรวม + รูป QR ทันที")
+    const holdDmText = buildQueue1HoldPrivateDmText({
+      latestQueue: qRow,
+      allCustomerQueuedItems: customerQ1Items,
+      shippingFee: settings.shippingFee,
+    });
+    const dmRes = await sendIgPrivateReplyTextFromComment(commentId, holdDmText, entryAccountId);
+
+    // 4. Pre-seed DM session with ALL accumulated item codes!
+    const allAccumCodes = Array.from(
+      new Set(customerQ1Items.map((q) => q.productCode).filter(Boolean))
+    );
+    const allAccumPosts = Array.from(
+      new Set(customerQ1Items.map((q) => q.igPostId).filter(Boolean))
+    );
     if (fromId) {
       await upsertIgDmSession({
         senderIgsid: fromId,
         igHandle: fromUsername || undefined,
-        itemCodes: [product.code],
-        activePostIds: [igPostId],
+        itemCodes: allAccumCodes.length > 0 ? allAccumCodes : [product.code],
+        activePostIds: allAccumPosts.length > 0 ? allAccumPosts : [igPostId],
       }).catch(() => {});
     }
 
-    // 4. Persist reply/DM results
+    // 5. Persist reply/DM results
     await updateIgCommentQueue({
       commentId,
       publicReplyId: pubRes.replyId,
@@ -524,7 +672,14 @@ export async function handleIgCommentWebhookEvent(
       privateDmError: dmRes.ok ? "" : dmRes.error || "Private Reply failed",
     }).catch(() => {});
 
-    // 5. Notify Telegram Admin group
+    // 6. Notify Telegram Admin group (showing accumulated multi-F bundle!)
+    const accAllPriced =
+      customerQ1Items.length > 0 &&
+      customerQ1Items.every((it) => typeof it.productPrice === "number" && it.productPrice > 0);
+    const accSubtotal = accAllPriced
+      ? customerQ1Items.reduce((sum, it) => sum + (it.productPrice ?? 0), 0)
+      : null;
+
     await sendTelegramIgCommentQueueAlert({
       queueNumber: 1,
       productCode: product.code,
@@ -536,6 +691,8 @@ export async function handleIgCommentWebhookEvent(
       igPermalink: product.igPermalink,
       privateDmSent: dmRes.ok,
       privateDmError: dmRes.error,
+      accumulatedCodes: allAccumCodes,
+      accumulatedSubtotal: accSubtotal,
     }).catch(() => {});
 
     recordWebhookLog({
@@ -544,12 +701,12 @@ export async function handleIgCommentWebhookEvent(
       ref: product.code,
       senderId: fromUsername || fromId,
       ok: pubRes.ok,
-      detail: `คิว 1 [${product.code}] @${fromUsername || fromId} — เม้นต์ตอบ: ${
+      detail: `คิว 1 [${product.code}] @${fromUsername || fromId} (สะสม ${customerQ1Items.length} ชิ้น) — เม้นต์ตอบ: ${
         pubRes.ok ? "สำเร็จ" : pubRes.error
-      } · ทัก DM: ${dmRes.ok ? "ส่งแล้ว" : dmRes.error}`,
+      } · ทัก DM: ${dmRes.ok ? "แจ้งรอคอนเฟิร์มแล้ว" : dmRes.error}`,
     });
 
-    return { handled: true, action: "queue_1_replied_and_dmed" };
+    return { handled: true, action: "queue_1_replied_and_hold_dmed" };
   }
 
   // Queue 2, 3, ...: Public reply only + Telegram alert (wait until Queue 1 pays or drops!)
@@ -665,6 +822,180 @@ export async function sendPaymentDmToQueuedCommenter(
   }).catch(() => {});
 
   return { ok: dmRes.ok, method, error: dmRes.error };
+}
+
+/**
+ * Combines ALL selected F-queue items for a single customer into 1 bundled total (single flat shipping fee!),
+ * generates the multi-item Tung Ngern QR Card image, sends Summary + QR Image into their IG DM,
+ * marks all selected queues as `confirmed`, and alerts Telegram!
+ */
+export async function confirmAndSendCustomerQueueBundle(params: {
+  items: IgCommentQueueRecord[];
+  triggeredBy: "customer" | "admin";
+  overrideSenderIgsid?: string;
+  overrideIgAccountId?: string;
+}): Promise<{
+  ok: boolean;
+  dmSent: boolean;
+  qrSent: boolean;
+  needsManualCopy?: boolean;
+  summaryText: string;
+  qrImageUrl: string;
+  igHandle: string;
+  subtotal: number | null;
+  grandTotal: number | null;
+  itemCodes: string[];
+  error?: string;
+}> {
+  const settings = await getIgBotSettings();
+  const validItems = params.items.filter((it) => it.status !== "cancelled");
+  const sortedItems = [...validItems].sort(
+    (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+  );
+
+  const igHandle =
+    sortedItems.find((it) => it.commenterUsername)?.commenterUsername?.replace(/^@/, "") || "";
+  const igsid =
+    params.overrideSenderIgsid?.trim() ||
+    sortedItems.find((it) => it.commenterIgsid)?.commenterIgsid?.trim() ||
+    "";
+
+  const summaryBase = buildCustomerBundleSummaryText({
+    items: sortedItems,
+    shippingFee: settings.shippingFee,
+  });
+
+  const qrImageUrl = buildSignedIgQrCardUrl({
+    code: summaryBase.codes.join(", ") || "ITEM",
+    price: summaryBase.subtotal,
+    ship: settings.shippingFee,
+    q: sortedItems[0]?.queueNumber ?? 1,
+    count: sortedItems.length,
+    title: sortedItems.length === 1 ? sortedItems[0]?.productTitle : undefined,
+  });
+
+  const summaryWithFallbackLink = buildCustomerBundleSummaryText({
+    items: sortedItems,
+    shippingFee: settings.shippingFee,
+    qrImageUrl,
+    includeQrLink: true,
+  });
+
+  let dmSent = false;
+  let qrSent = false;
+  let dmError: string | undefined;
+
+  // 1. Primary: Direct DM (always works when customer typed "ยืนยัน" or replied within 24h!)
+  if (igsid) {
+    const txtRes = await sendIgDmTextToIgsid(
+      igsid,
+      summaryBase.text,
+      params.overrideIgAccountId
+    );
+    if (txtRes.ok) {
+      dmSent = true;
+      const imgRes = await sendIgImageToIgsid(igsid, qrImageUrl, params.overrideIgAccountId);
+      if (imgRes.ok) {
+        qrSent = true;
+      } else {
+        // Fallback: send clickable QR URL if image attachment failed
+        await sendIgDmTextToIgsid(
+          igsid,
+          `📲 แตะเปิดรูป QR โอนเงิน: ${qrImageUrl}`,
+          params.overrideIgAccountId
+        ).catch(() => {});
+      }
+    } else {
+      dmError = txtRes.outside24h
+        ? "ลูกค้ายังไม่เคยพิมพ์ตอบในแชท (ติดกรอบ 24 ชม. ของ Meta)"
+        : txtRes.error;
+    }
+  }
+
+  // 2. Fallback (for Admin confirm): if Direct DM wasn't open yet, check if any item in the bundle
+  //    hasn't used its 1 Meta Private Reply on `comment_id` (e.g. a promoted Queue 2!)
+  if (!dmSent) {
+    const unusedCommentRow = sortedItems.find((it) => !it.privateDmSent && it.commentId);
+    if (unusedCommentRow) {
+      const prRes = await sendIgPrivateReplyQrCardFromComment({
+        commentId: unusedCommentRow.commentId,
+        qrImageUrl,
+        title: `รวมยอด ${sortedItems.length} ชิ้น${
+          summaryBase.grandTotal ? ` · ฿${summaryBase.grandTotal.toLocaleString()}` : ""
+        }`,
+        subtitle: "สแกน QR โอนเงิน แล้วส่งสลิปพร้อมชื่อ-ที่อยู่-เบอร์โทรในแชทนี้ครับ",
+        fallbackText: summaryWithFallbackLink.text,
+        overrideIgAccountId: params.overrideIgAccountId,
+      });
+      if (prRes.ok) {
+        dmSent = true;
+        qrSent = prRes.deliveryMode === "image" || prRes.deliveryMode === "template";
+        dmError = undefined;
+      } else {
+        dmError = prRes.error || dmError;
+      }
+    }
+  }
+
+  // 3. Persist confirmed status + pre-seed ALL combined item codes into ig_dm_order_sessions!
+  await Promise.all(
+    sortedItems.map((it) =>
+      updateIgCommentQueue({
+        id: it.id,
+        status: "confirmed",
+        ...(dmSent ? { privateDmSent: true, privateDmError: "" } : {}),
+      }).catch(() => {})
+    )
+  );
+
+  if (igsid && summaryBase.codes.length > 0) {
+    await upsertIgDmSession({
+      senderIgsid: igsid,
+      igHandle: igHandle || undefined,
+      itemCodes: summaryBase.codes,
+      activePostIds: sortedItems.map((it) => it.igPostId).filter(Boolean),
+    }).catch(() => {});
+  }
+
+  // 4. Notify Telegram Admin Group
+  await sendTelegramIgBundleConfirmedAlert({
+    triggeredBy: params.triggeredBy,
+    igHandle: igHandle || igsid,
+    itemCodes: summaryBase.codes,
+    subtotal: summaryBase.subtotal,
+    shippingFee: settings.shippingFee,
+    grandTotal: summaryBase.grandTotal,
+    dmSent,
+    qrSent,
+    dmError,
+  }).catch(() => {});
+
+  recordWebhookLog({
+    at: new Date().toISOString(),
+    type: "dm_order",
+    ref: summaryBase.codes.join(",") || "BUNDLE",
+    senderId: igHandle || igsid,
+    ok: dmSent,
+    detail: `${
+      params.triggeredBy === "customer" ? 'ลูกค้าพิมพ์ "ยืนยัน"' : "แอดมินกดยืนยันรวมยอด"
+    } ${sortedItems.length} ชิ้น (${summaryBase.codes.join(", ")}) — ส่งแชท+QR: ${
+      dmSent ? (qrSent ? "สำเร็จครบ" : "ส่งข้อความแล้ว") : dmError || "ไม่สำเร็จ"
+    }`,
+  });
+
+  return {
+    ok: true,
+    dmSent,
+    qrSent,
+    needsManualCopy: !dmSent,
+    summaryText: summaryWithFallbackLink.text,
+    qrImageUrl,
+    igHandle,
+    subtotal: summaryBase.subtotal,
+    grandTotal: summaryBase.grandTotal,
+    itemCodes: summaryBase.codes,
+    error: dmSent ? undefined : dmError,
+  };
 }
 
 // ==================== PART 1: IG DM SLIP + ADDRESS AUTO-SUMMARY BOT ====================
@@ -796,6 +1127,45 @@ export async function handleIgDmWebhookEvent(
   let igHandle = existingSession?.igHandle;
   if (!igHandle) {
     igHandle = await resolveIgUsernameFromGraph(senderId);
+  }
+
+  // ===== CHECK SELF-CONFIRM COMMAND ("ยืนยัน" / "สรุปยอด" / "แค่นี้") =====
+  // When customer says "ยืนยัน", automatically combine ALL their active Queue 1 items
+  // and immediately send itemized summary + combined multi-item Tung Ngern QR image!
+  if (text && attachments.length === 0 && isCustomerConfirmBundleCommand(text)) {
+    const activeQueues = await listIgCommentQueues({
+      commenterIgsid: senderId,
+      commenterUsername: igHandle,
+      onlyActive: true,
+      limit: 30,
+    }).catch(() => []);
+
+    const eligibleQueued = activeQueues.filter(
+      (q) => q.status === "queued" && (q.queueNumber === 1 || q.privateDmSent)
+    );
+    // Also allow re-fetching QR if recently confirmed (< 24h) and not yet paid
+    const fallbackConfirmed =
+      eligibleQueued.length === 0
+        ? activeQueues.filter(
+            (q) =>
+              q.status === "confirmed" &&
+              Date.now() - new Date(q.updatedAt).getTime() <= 24 * 60 * 60 * 1000
+          )
+        : [];
+    const targetBundle = eligibleQueued.length > 0 ? eligibleQueued : fallbackConfirmed;
+
+    if (targetBundle.length > 0) {
+      await confirmAndSendCustomerQueueBundle({
+        items: targetBundle,
+        triggeredBy: "customer",
+        overrideSenderIgsid: senderId,
+        overrideIgAccountId: entryAccountId,
+      });
+      return {
+        handled: true,
+        action: `customer_confirmed_bundle_${targetBundle.length}_items`,
+      };
+    }
   }
 
   const discoveredCodes = new Set<string>(extractCodesFromText(text));
