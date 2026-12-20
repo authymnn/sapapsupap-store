@@ -26,7 +26,7 @@ export interface StoredCartOrder {
 
 export interface WebhookLogEntry {
   at: string;
-  type: "referral" | "postback" | "message" | "error";
+  type: "referral" | "postback" | "message" | "comment" | "dm_order" | "error";
   ref?: string;
   senderId?: string;
   ok: boolean;

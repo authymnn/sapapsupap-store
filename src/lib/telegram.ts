@@ -517,3 +517,204 @@ export async function sendTelegramPackingPhotoSheets(
     };
   }
 }
+
+export async function sendTelegramIgCommentQueueAlert(params: {
+  queueNumber: number;
+  productCode: string;
+  productTitle: string;
+  productPrice: number | null;
+  shippingFee: number;
+  commenterUsername: string;
+  commentText: string;
+  igPermalink?: string;
+  privateDmSent: boolean;
+  privateDmError?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  if (!token || !chatId) {
+    return { ok: false, error: "ยังไม่ได้ตั้งค่า TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID" };
+  }
+
+  const handle = params.commenterUsername.replace(/^@/, "");
+  const isFirst = params.queueNumber === 1;
+  const totalWithShip =
+    params.productPrice && params.productPrice > 0
+      ? params.productPrice + params.shippingFee
+      : null;
+
+  const lines = [
+    isFirst
+      ? `🔥 <b>ลูกค้าเม้นต์ F — คิว 1!</b> <code>[${escapeHtml(params.productCode || "IG")}]</code>`
+      : `⏳ <b>ลูกค้าเม้นต์ F — คิว ${params.queueNumber}</b> <code>[${escapeHtml(params.productCode || "IG")}]</code>`,
+    `• สินค้า: ${escapeHtml(params.productTitle || params.productCode)}${
+      params.productPrice
+        ? ` · ฿${params.productPrice.toLocaleString()}${
+            totalWithShip ? ` (รวมส่ง ฿${totalWithShip.toLocaleString()})` : ""
+          }`
+        : ""
+    }`,
+    `• ลูกค้า: <b>@${escapeHtml(handle || "ไม่ระบุชื่อ")}</b> (เม้นต์: "${escapeHtml(
+      params.commentText.slice(0, 60)
+    )}")`,
+    `• ตอบใต้โพสต์: 🤖 คิว ${params.queueNumber} รอแอดมินยืนยันแล้ว`,
+    isFirst
+      ? params.privateDmSent
+        ? `• แชท IG: ✅ บอททักแชทส่งเลขบัญชี + ขอที่อยู่จัดส่งให้คิว 1 แล้ว`
+        : `• แชท IG: ⚠️ ทักแชทอัตโนมัติไม่สำเร็จ (${escapeHtml(
+            params.privateDmError || "Meta ปฏิเสธ"
+          )}) — แอดมินกดทักลูกค้าที่ https://ig.me/m/${encodeURIComponent(handle)}`
+      : `• แชท IG: รอคิว 1 โอนก่อน (หากคิว 1 หลุด กด "ทักคิวถัดไป" ในหน้า /admin ได้เลย)`,
+    params.igPermalink
+      ? `🔗 <a href="${escapeHtml(params.igPermalink)}">เปิดโพสต์ IG</a>`
+      : "",
+  ].filter(Boolean);
+
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        parse_mode: "HTML",
+        text: lines.join("\n"),
+        disable_web_page_preview: true,
+      }),
+      signal: AbortSignal.timeout(9000),
+    });
+    if (!res.ok) {
+      const txt = await res.text();
+      return { ok: false, error: `Telegram error (${res.status}): ${txt.slice(0, 160)}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "ส่งแจ้งเตือนคิว F เข้า Telegram ไม่สำเร็จ",
+    };
+  }
+}
+
+export async function sendTelegramIgDmAutoOrderAlert(params: {
+  orderSeq: number;
+  igHandle?: string;
+  customerName: string;
+  phone: string;
+  itemCodes: string[];
+  packingBlock: string;
+  slipBankName?: string;
+  slipTransRef?: string;
+  slipAmount?: number | null;
+  slipDateRaw?: string;
+  slipRecipientName?: string;
+  dmSentOk: boolean;
+  dmError?: string;
+  slipImageBuffer?: Buffer | null;
+}): Promise<{ ok: boolean; error?: string }> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  if (!token || !chatId) {
+    return { ok: false, error: "ยังไม่ได้ตั้งค่า TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID" };
+  }
+
+  const baseUrl = `https://api.telegram.org/bot${token}`;
+
+  try {
+    // 1. Send customer's actual Slip Photo first (just like web checkout!)
+    if (params.slipImageBuffer && params.slipImageBuffer.length > 0) {
+      let jpegBuf = params.slipImageBuffer;
+      try {
+        jpegBuf = await sharp(params.slipImageBuffer, { failOn: "none" })
+          .rotate()
+          .resize({ width: 1280, withoutEnlargement: true })
+          .jpeg({ quality: 84 })
+          .toBuffer();
+      } catch {
+        // fallback to raw buffer
+      }
+
+      const caption = [
+        `🧾 สลิปออเดอร์แชท IG #${params.orderSeq}${
+          params.slipAmount ? ` · ยอด ฿${params.slipAmount.toLocaleString()}` : ""
+        }`,
+        `👤 ${params.customerName}${
+          params.igHandle ? ` (@${params.igHandle.replace(/^@/, "")})` : ""
+        } · ${formatPhoneDisplay(params.phone)}`,
+        params.slipBankName
+          ? `🏦 ${params.slipBankName}${params.slipTransRef ? ` · Ref: ${params.slipTransRef}` : ""}`
+          : "",
+        params.slipDateRaw ? `⏱️ เวลาบนสลิป: ${params.slipDateRaw}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n")
+        .slice(0, 1000);
+
+      const form = new FormData();
+      form.append("chat_id", chatId);
+      form.append("caption", caption);
+      form.append(
+        "photo",
+        new Blob([new Uint8Array(jpegBuf)], { type: "image/jpeg" }),
+        `ig-slip-${params.orderSeq}.jpg`
+      );
+      await fetch(`${baseUrl}/sendPhoto`, {
+        method: "POST",
+        body: form,
+        signal: AbortSignal.timeout(12000),
+      }).catch((err) => console.warn("[Telegram] IG DM sendPhoto warning:", err));
+    }
+
+    const codesDisplay =
+      params.itemCodes.length > 0 ? params.itemCodes.join(", ") : "(ดูรหัสในแชท)";
+    const lines = [
+      `📩 <b>ออเดอร์ใหม่จากแชท IG (สลิป + ที่อยู่ครบ!)</b> <code>#${params.orderSeq}</code>`,
+      `🕒 ${escapeHtml(formatThaiDateTime(new Date().toISOString()))}`,
+      params.igHandle
+        ? `👤 ลูกค้า IG: <b>@${escapeHtml(params.igHandle.replace(/^@/, ""))}</b>`
+        : "",
+      `👕 รหัสสินค้า: <b>${escapeHtml(codesDisplay)}</b>`,
+      params.slipAmount
+        ? `💵 ยอดที่อ่านจากสลิป: <b>฿${params.slipAmount.toLocaleString()}</b>`
+        : "",
+      params.slipBankName
+        ? `🏦 ธนาคาร: ${escapeHtml(params.slipBankName)}${
+            params.slipTransRef ? ` (Ref: <code>${escapeHtml(params.slipTransRef)}</code>)` : ""
+          }`
+        : "",
+      params.slipDateRaw ? `⏱️ เวลาโอนบนสลิป: ${escapeHtml(params.slipDateRaw)}` : "",
+      params.slipRecipientName
+        ? `🏪 บัญชีผู้รับบนสลิป: ${escapeHtml(params.slipRecipientName)}`
+        : "",
+      params.dmSentOk
+        ? `✅ ส่งสรุปออเดอร์ที่ #${params.orderSeq} ให้ลูกค้าในแชท IG อัตโนมัติแล้ว + บันทึกเข้าหน้ารอจัดส่ง (/admin) แล้ว`
+        : `⚠️ บันทึกเข้าหน้ารอจัดส่งแล้ว แต่ส่งสรุปเข้าแชทลูกค้าไม่สำเร็จ (${escapeHtml(
+            params.dmError || "ไม่ทราบสาเหตุ"
+          )})`,
+      ``,
+      `📋 <b>สรุปออเดอร์ (แตะ 1 ครั้งเพื่อก๊อป)</b>`,
+      `<pre>${escapeHtml(params.packingBlock)}</pre>`,
+    ].filter(Boolean);
+
+    const res = await fetch(`${baseUrl}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        parse_mode: "HTML",
+        text: lines.join("\n"),
+        disable_web_page_preview: true,
+      }),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) {
+      const txt = await res.text();
+      return { ok: false, error: `Telegram error (${res.status}): ${txt.slice(0, 160)}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "ส่งแจ้งเตือนออเดอร์แชท IG เข้า Telegram ไม่สำเร็จ",
+    };
+  }
+}

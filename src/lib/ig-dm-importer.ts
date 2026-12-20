@@ -1,5 +1,6 @@
 import {
   bulkImportIgCustomers,
+  listIgCommentQueues,
   normalizeThaiPhone,
   normalizeThaiPostalCode,
   type CustomerIgOrderSession,
@@ -130,13 +131,52 @@ export function parseThaiShippingFromDmText(rawText: string): {
   let name = "";
   let address = "";
 
+  // Special case: province/address starts on line 1 AND customer name is inside parentheses e.g. "(อัศม์เดช)"
+  // Example: "จังหวัดนนทบุรี อำเภอบางบัวทอง\nตำบลพิมลราช 11110 165/236หมู่ 3 หมู่บ้านวิโรจน์วิลล์ (อัศม์เดช).  0863589491"
+  // NOTE: Check explicit address prefixes (avoid matching bare province names inside Thai surnames like "หลียะลา" -> "ยะลา"!)
+  const EXPLICIT_ADDR_LINE_RE =
+    /(?:ต\.|ตำบล|แขวง|อ\.|อำเภอ|เขต|จ\.|จังหวัด|หมู่(?:บ้าน)?|ม\.\s*\d|ซอย|ซ\.|ถนน|ถ\.|บ้านเลขที่|เลขที่|คอนโด|หอพัก|อาคาร|ตึก|อพาร์ท|ห้อง\s*\d|\d+\/\d+|^(?:กทม|กรุงเทพ))/;
+  const joinedAll = rawLines.join(" ");
+  const firstLineLooksLikeAddress = EXPLICIT_ADDR_LINE_RE.test(rawLines[0]);
+  const parenNameMatches = Array.from(joinedAll.matchAll(/\(([^()]{2,50})\)/g));
+  const lastParenCandidate =
+    parenNameMatches.length > 0 ? parenNameMatches[parenNameMatches.length - 1][1].trim() : "";
+  const validParenName =
+    lastParenCandidate &&
+    !ADDRESS_SIGNAL_RE.test(lastParenCandidate) &&
+    !/\d{3,}/.test(lastParenCandidate) &&
+    !/(?:ส่ง|หน้าป้อม|รปภ|ฝาก|วาง|โทร|ข้าง|ใกล้|แยก|ชั้น|ห้อง|ตึก|อาคาร)/i.test(lastParenCandidate)
+      ? lastParenCandidate
+      : "";
+
   if (rawLines.length >= 2) {
     const firstLine = rawLines[0]
       .replace(/^(?:ชื่อ(?:-?สกุล|-?นามสกุล)?|ผู้รับ|ส่งถึง|คุณ)\s*[:：]?\s*/i, "")
       .trim();
 
     const houseIdx = firstLine.search(HOUSE_START_RE);
-    if (houseIdx > 2) {
+    if (firstLineLooksLikeAddress && (houseIdx === -1 || houseIdx === 0)) {
+      const lastLine = rawLines[rawLines.length - 1]
+        .replace(/^(?:ชื่อ(?:-?สกุล|-?นามสกุล)?|ผู้รับ|คุณ)\s*[:：]?\s*/i, "")
+        .trim();
+      if (
+        lastLine.length >= 2 &&
+        lastLine.length <= 50 &&
+        !ADDRESS_SIGNAL_RE.test(lastLine) &&
+        !/\d{3,}/.test(lastLine)
+      ) {
+        name = lastLine;
+        address = rawLines.slice(0, -1).join(" ");
+      } else if (validParenName) {
+        name = validParenName;
+        address = joinedAll.replace(
+          new RegExp(`\\(\\s*${validParenName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\)`),
+          " "
+        );
+      } else {
+        return null;
+      }
+    } else if (houseIdx > 2) {
       name = firstLine.slice(0, houseIdx).trim();
       const restOfFirst = firstLine.slice(houseIdx).trim();
       address = [restOfFirst, ...rawLines.slice(1)].join(" ");
@@ -152,6 +192,12 @@ export function parseThaiShippingFromDmText(rawText: string): {
       ) {
         name = lastLine;
         address = rawLines.slice(0, -1).join(" ");
+      } else if (validParenName) {
+        name = validParenName;
+        address = joinedAll.replace(
+          new RegExp(`\\(\\s*${validParenName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\)`),
+          " "
+        );
       } else {
         return null;
       }
@@ -164,9 +210,17 @@ export function parseThaiShippingFromDmText(rawText: string): {
       .replace(/^(?:ชื่อ(?:-?สกุล|-?นามสกุล)?|ผู้รับ|ส่งถึง)\s*[:：]?\s*/i, "")
       .trim();
     const houseIdx = single.search(HOUSE_START_RE);
-    if (houseIdx < 3) return null;
-    name = single.slice(0, houseIdx).trim();
-    address = single.slice(houseIdx).trim();
+    if (firstLineLooksLikeAddress && validParenName && houseIdx < 3) {
+      name = validParenName;
+      address = single.replace(
+        new RegExp(`\\(\\s*${validParenName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\)`),
+        " "
+      );
+    } else {
+      if (houseIdx < 3) return null;
+      name = single.slice(0, houseIdx).trim();
+      address = single.slice(houseIdx).trim();
+    }
   }
 
   name = name
@@ -694,7 +748,8 @@ export async function scanConfirmedIgDmOrdersForBatch(
   }
 
   const results: IgDmConfirmedBatchOrder[] = [];
-  const confirmRe = /รับยอดเรียบร้อย|ยืนยันออเดอร์|จัดส่งแล้วจะแจ้ง/;
+  const confirmRe = /รับยอดเรียบร้อย|รับยอดเบื้องต้นเรียบร้อย|ยืนยันออเดอร์|จัดส่งแล้วจะแจ้ง/;
+  const recentQueues = await listIgCommentQueues({ limit: 200 }).catch(() => []);
 
   for (let i = 0; i < recentConvs.length; i += 10) {
     const slice = recentConvs.slice(i, i + 10);
@@ -798,6 +853,22 @@ export async function scanConfirmedIgDmOrdersForBatch(
           const ts = m.created_time ? new Date(m.created_time).getTime() : 0;
           if (ts > 0 && ts < codeCutoff) continue;
           for (const c of extractCodesFromMsg(m)) codeSet.add(c);
+        }
+      }
+      // Extra fallback: match customer's recent F comment queue records so "(ดูรหัสในแชท)" rarely occurs!
+      if (codeSet.size === 0 && (igScopedId || igHandle)) {
+        const handleLower = igHandle?.toLowerCase();
+        const queueCutoff = confirmTimeMs - 7 * 24 * 60 * 60 * 1000;
+        for (const q of recentQueues) {
+          if (q.status === "cancelled" || !q.productCode) continue;
+          const qTs = new Date(q.createdAt).getTime();
+          if (qTs < queueCutoff || qTs > confirmTimeMs + 6 * 60 * 60 * 1000) continue;
+          if (
+            (igScopedId && q.commenterIgsid === igScopedId) ||
+            (handleLower && q.commenterUsername.toLowerCase() === handleLower)
+          ) {
+            codeSet.add(q.productCode.toUpperCase());
+          }
         }
       }
 

@@ -56,6 +56,7 @@ import type {
   SyncLogEntry,
 } from "@/lib/types";
 import { AdminAnalyticsPanel } from "./AdminAnalyticsPanel";
+import AdminIgBotPanel from "./AdminIgBotPanel";
 import { AdminOrdersPanel } from "./AdminOrdersPanel";
 import { AdminQrTestPanel } from "./AdminQrTestPanel";
 import { AdminStorePreview } from "./AdminStorePreview";
@@ -1590,6 +1591,8 @@ export function AdminClient({
           {/* ==================== TAB: SECURITY & IG WEBHOOK ==================== */}
           {activeTab === "security" && (
             <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+              <AdminIgBotPanel onToast={showToast} />
+
               <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs sm:p-5 lg:col-span-7 dark:border-[#2C2A26] dark:bg-[#191816]">
                 <div className="flex items-center gap-2">
                   <KeyRound className="h-4 w-4 text-[#233754] dark:text-[#D5C5B2]" />

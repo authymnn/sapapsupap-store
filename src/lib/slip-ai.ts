@@ -62,11 +62,15 @@ function getBangkokNowInfo() {
 
 function buildSlipPrompt(expectedAmount: number): string {
   const bkk = getBangkokNowInfo();
+  const amountLine =
+    expectedAmount > 0
+      ? `- ยอดที่ลูกค้าต้องโอนสำหรับออเดอร์นี้: ${expectedAmount.toFixed(2)} บาท`
+      : `- ยอดที่ลูกค้าต้องโอน: (ไม่ระบุล่วงหน้า — ให้อ่านยอดเงินจริงที่ปรากฏบนสลิปตรงๆ)`;
   return `คุณคือระบบ AI ตรวจสอบสลิปโอนเงินธนาคารไทยสำหรับร้าน "สภาพสุภาพ.สโตร์" (ชื่อบัญชี น.ส. ญาณิศา เนื่องโนราช / SAPAPSUPAP.STORE)
 
 ข้อมูลเวลาปัจจุบัน (โซนเวลาไทย UTC+7):
 - วันเวลาปัจจุบัน: ${bkk.isoBkk} (พ.ศ. ${bkk.yearBe} หรือย่อ "${bkk.yearBeShort}")
-- ยอดที่ลูกค้าต้องโอนสำหรับออเดอร์นี้: ${expectedAmount.toFixed(2)} บาท
+${amountLine}
 
 จงอ่านรูปภาพที่แนบอย่างละเอียดและตอบเป็น JSON ตาม Schema เท่านั้น:
 กฎสำคัญ:
@@ -523,6 +527,38 @@ export function isAiSlipVisionConfigured(): {
     return { configured: true, providerLabel: "Vercel AI Gateway (Gemini 3 Flash)" };
   }
   return { configured: false, providerLabel: "ยังไม่เปิดใช้งาน Vision AI" };
+}
+
+/**
+ * Lightweight Vision AI slip extractor for IG DM slips (reads Baht amount, bank, time,
+ * sender/recipient without requiring an expectedAmount upfront). Fails gracefully to null.
+ */
+export async function extractSlipInfoWithAiVision(
+  imageBuffer: Buffer,
+  expectedAmount = 0
+): Promise<AiSlipExtraction | null> {
+  let base64Jpeg: string;
+  try {
+    base64Jpeg = await prepareSlipJpegBase64(imageBuffer);
+  } catch {
+    return null;
+  }
+
+  if (process.env.GEMINI_API_KEY?.trim()) {
+    try {
+      const { extraction } = await callGeminiDirect(base64Jpeg, expectedAmount);
+      return extraction;
+    } catch (err) {
+      console.warn("[Slip AI DM] Direct Gemini fallback:", err);
+    }
+  }
+
+  try {
+    const { extraction } = await callVercelAiGateway(base64Jpeg, expectedAmount);
+    return extraction;
+  } catch {
+    return null;
+  }
 }
 
 // ==================== TAMPER-PROOF INSPECT TOKEN (AVOIDS DOUBLE AI CALL) ====================

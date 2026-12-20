@@ -303,6 +303,33 @@ async function verifyWithSlipOk(
 }
 
 /**
+ * Fast, deterministic local check for whether an arbitrary image (e.g., from an IG DM)
+ * is a genuine Thai bank e-slip containing a valid Bank of Thailand Mini-QR + CRC.
+ * Unlike verifyBankSlipBuffer, this does NOT reject on expectedAmount so garment photos
+ * return { isSlip: false } cleanly and real bank slips always return bankCode + transRef.
+ */
+export async function detectThaiBankSlipMiniQr(buffer: Buffer): Promise<{
+  isSlip: boolean;
+  parsed?: ParsedThaiSlipQr;
+}> {
+  const qrPayload = await decodeQrFromImageBuffer(buffer);
+  if (!qrPayload) return { isSlip: false };
+  const parsed = parseThaiSlipMiniQr(qrPayload);
+  if (
+    !parsed.validMiniQr ||
+    !parsed.sendingBankCode ||
+    !parsed.transRef ||
+    parsed.transRef.length < 6
+  ) {
+    return { isSlip: false };
+  }
+  if (!verifySlipCrcIfPresent(parsed.rawPayload)) {
+    return { isSlip: false };
+  }
+  return { isSlip: true, parsed };
+}
+
+/**
  * Full slip verification pipeline:
  * 1) Decode QR from uploaded image buffer
  * 2) Validate Bank of Thailand standard Mini-QR (Tag 00=000001, BankCode, TransRef, CRC)

@@ -1,0 +1,116 @@
+import { NextResponse } from "next/server";
+import { requireAdminAuth } from "@/lib/admin-auth";
+import { getRecentWebhookLogs } from "@/lib/cart-orders";
+import { sendPaymentDmToQueuedCommenter } from "@/lib/ig-automation";
+import {
+  getIgBotSettings,
+  listIgCommentQueues,
+  updateIgBotSettings,
+  updateIgCommentQueue,
+} from "@/lib/web-orders";
+
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  const denied = await requireAdminAuth();
+  if (denied) return denied;
+
+  const [settings, queues] = await Promise.all([
+    getIgBotSettings(),
+    listIgCommentQueues({ limit: 60 }),
+  ]);
+
+  return NextResponse.json({
+    ok: true,
+    settings,
+    queues,
+    webhookLogs: getRecentWebhookLogs(),
+  });
+}
+
+export async function PATCH(req: Request) {
+  const denied = await requireAdminAuth();
+  if (denied) return denied;
+
+  let body: Record<string, unknown>;
+  try {
+    body = (await req.json()) as Record<string, unknown>;
+  } catch {
+    return NextResponse.json({ error: "ข้อมูลคำขอไม่ถูกต้อง" }, { status: 400 });
+  }
+
+  const action = typeof body.action === "string" ? body.action : "update_settings";
+
+  if (action === "send_payment_dm") {
+    const queueId = Number(body.queueId);
+    if (!Number.isFinite(queueId) || queueId <= 0) {
+      return NextResponse.json({ error: "ไม่พบรหัสคิวที่ต้องการทักแชท" }, { status: 400 });
+    }
+    const queues = await listIgCommentQueues({ limit: 120 });
+    const target = queues.find((q) => q.id === queueId);
+    if (!target) {
+      return NextResponse.json({ error: "ไม่พบข้อมูลคิวนี้ในระบบ" }, { status: 404 });
+    }
+    const res = await sendPaymentDmToQueuedCommenter(target);
+    const updatedQueues = await listIgCommentQueues({ limit: 60 });
+    return NextResponse.json({
+      ok: res.ok,
+      method: res.method,
+      error: res.error,
+      queues: updatedQueues,
+    });
+  }
+
+  if (action === "update_queue_status") {
+    const queueId = Number(body.queueId);
+    const status = String(body.status || "");
+    if (
+      !Number.isFinite(queueId) ||
+      queueId <= 0 ||
+      !["queued", "paid", "confirmed", "cancelled"].includes(status)
+    ) {
+      return NextResponse.json({ error: "พารามิเตอร์สถานะคิวไม่ถูกต้อง" }, { status: 400 });
+    }
+    const updated = await updateIgCommentQueue({
+      id: queueId,
+      status: status as "queued" | "paid" | "confirmed" | "cancelled",
+    });
+    const updatedQueues = await listIgCommentQueues({ limit: 60 });
+    return NextResponse.json({
+      ok: Boolean(updated),
+      queue: updated,
+      queues: updatedQueues,
+    });
+  }
+
+  // Default: update settings
+  const patch: {
+    enableCommentFBot?: boolean;
+    enableDmAutoSummary?: boolean;
+    bankAccountInfo?: string;
+    shippingFee?: number;
+  } = {};
+
+  if (typeof body.enableCommentFBot === "boolean") {
+    patch.enableCommentFBot = body.enableCommentFBot;
+  }
+  if (typeof body.enableDmAutoSummary === "boolean") {
+    patch.enableDmAutoSummary = body.enableDmAutoSummary;
+  }
+  if (typeof body.bankAccountInfo === "string") {
+    patch.bankAccountInfo = body.bankAccountInfo.slice(0, 700);
+  }
+  if (body.shippingFee !== undefined && Number.isFinite(Number(body.shippingFee))) {
+    patch.shippingFee = Math.max(0, Math.min(500, Math.round(Number(body.shippingFee))));
+  }
+
+  const saved = await updateIgBotSettings(patch);
+  if (!saved) {
+    return NextResponse.json(
+      { error: "บันทึกการตั้งค่าไม่สำเร็จ (กรุณาตรวจสอบการเชื่อมต่อ Supabase)" },
+      { status: 500 }
+    );
+  }
+
+  return NextResponse.json({ ok: true, settings: saved });
+}

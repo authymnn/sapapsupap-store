@@ -2189,3 +2189,392 @@ export async function patchIgPulledOrder(
   if (!rpc.ok || !rpc.data) return null;
   return mapIgPulledOrderRow(rpc.data);
 }
+
+// ==================== IG REAL-TIME BOT AUTOMATION (F QUEUE + DM SLIP AUTO-SUMMARY) ====================
+
+export interface IgBotSettings {
+  id: string;
+  enableCommentFBot: boolean;
+  enableDmAutoSummary: boolean;
+  bankAccountInfo: string;
+  shippingFee: number;
+  updatedAt?: string;
+}
+
+export interface IgCommentQueueRecord {
+  id: number;
+  commentId: string;
+  igPostId: string;
+  productCode: string;
+  productTitle: string;
+  productPrice: number | null;
+  commenterIgsid: string;
+  commenterUsername: string;
+  commentText: string;
+  queueNumber: number;
+  status: "queued" | "paid" | "confirmed" | "cancelled";
+  publicReplyId?: string;
+  privateDmSent: boolean;
+  privateDmError?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface IgDmOrderSessionRecord {
+  senderIgsid: string;
+  igHandle?: string;
+  itemCodes: string[];
+  activePostIds: string[];
+  slipUrl?: string;
+  slipTransRef?: string;
+  slipBankName?: string;
+  slipAmount?: number | null;
+  slipDateRaw?: string;
+  slipReceivedAt?: string;
+  shippingName?: string;
+  shippingPhone?: string;
+  shippingAddress?: string;
+  shippingPostalCode?: string;
+  addressReceivedAt?: string;
+  lastOrderSeq?: number | null;
+  lastSummarizedAt?: string;
+  lastSummarizedSlipRef?: string;
+  updatedAt: string;
+}
+
+interface RawIgBotSettingsRow {
+  id?: string;
+  enable_comment_f_bot?: boolean;
+  enable_dm_auto_summary?: boolean;
+  bank_account_info?: string;
+  shipping_fee?: number;
+  updated_at?: string;
+}
+
+interface RawIgCommentQueueRow {
+  id: number;
+  comment_id: string;
+  ig_post_id: string;
+  product_code?: string | null;
+  product_title?: string | null;
+  product_price?: number | null;
+  commenter_igsid?: string | null;
+  commenter_username?: string | null;
+  comment_text?: string | null;
+  queue_number: number;
+  status?: string | null;
+  public_reply_id?: string | null;
+  private_dm_sent?: boolean;
+  private_dm_error?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+interface RawIgDmSessionRow {
+  sender_igsid: string;
+  ig_handle?: string | null;
+  item_codes?: string[] | null;
+  active_post_ids?: string[] | null;
+  slip_url?: string | null;
+  slip_trans_ref?: string | null;
+  slip_bank_name?: string | null;
+  slip_amount?: number | null;
+  slip_date_raw?: string | null;
+  slip_received_at?: string | null;
+  shipping_name?: string | null;
+  shipping_phone?: string | null;
+  shipping_address?: string | null;
+  shipping_postal_code?: string | null;
+  address_received_at?: string | null;
+  last_order_seq?: number | null;
+  last_summarized_at?: string | null;
+  last_summarized_slip_ref?: string | null;
+  updated_at: string;
+}
+
+export const DEFAULT_IG_BOT_BANK_INFO = `🏦 ธนาคารกรุงไทย (ถุงเงิน / พร้อมเพย์)
+ชื่อบัญชี: น.ส. ญาณิศา เนื่องโนราช (สภาพสุภาพ.สโตร์)
+เลขบัญชี: (กรุณาใส่เลขบัญชีในหน้าหลังบ้าน /admin → รหัสผ่าน & แชท IG)
+หรือสแกน QR ชำระบนเว็บ: https://sapapsupap-store.vercel.app`;
+
+function mapIgBotSettings(r: RawIgBotSettingsRow | null | undefined): IgBotSettings {
+  return {
+    id: r?.id || "default",
+    enableCommentFBot: r?.enable_comment_f_bot !== false,
+    enableDmAutoSummary: r?.enable_dm_auto_summary !== false,
+    bankAccountInfo:
+      typeof r?.bank_account_info === "string" && r.bank_account_info.trim()
+        ? r.bank_account_info
+        : DEFAULT_IG_BOT_BANK_INFO,
+    shippingFee:
+      typeof r?.shipping_fee === "number" && Number.isFinite(r.shipping_fee) && r.shipping_fee >= 0
+        ? r.shipping_fee
+        : 40,
+    updatedAt: r?.updated_at || undefined,
+  };
+}
+
+function mapIgCommentQueueRow(r: RawIgCommentQueueRow): IgCommentQueueRecord {
+  const rawStatus = r.status || "queued";
+  const status: IgCommentQueueRecord["status"] =
+    rawStatus === "paid" || rawStatus === "confirmed" || rawStatus === "cancelled"
+      ? rawStatus
+      : "queued";
+  return {
+    id: Number(r.id),
+    commentId: r.comment_id,
+    igPostId: r.ig_post_id,
+    productCode: r.product_code || "",
+    productTitle: r.product_title || "",
+    productPrice:
+      typeof r.product_price === "number" && Number.isFinite(r.product_price)
+        ? r.product_price
+        : null,
+    commenterIgsid: r.commenter_igsid || "",
+    commenterUsername: r.commenter_username || "",
+    commentText: r.comment_text || "",
+    queueNumber: Number(r.queue_number) || 1,
+    status,
+    publicReplyId: r.public_reply_id || undefined,
+    privateDmSent: Boolean(r.private_dm_sent),
+    privateDmError: r.private_dm_error || undefined,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+function mapIgDmSessionRow(r: RawIgDmSessionRow): IgDmOrderSessionRecord {
+  return {
+    senderIgsid: r.sender_igsid,
+    igHandle: r.ig_handle || undefined,
+    itemCodes: Array.isArray(r.item_codes) ? r.item_codes : [],
+    activePostIds: Array.isArray(r.active_post_ids) ? r.active_post_ids : [],
+    slipUrl: r.slip_url || undefined,
+    slipTransRef: r.slip_trans_ref || undefined,
+    slipBankName: r.slip_bank_name || undefined,
+    slipAmount:
+      typeof r.slip_amount === "number" && Number.isFinite(r.slip_amount) ? r.slip_amount : null,
+    slipDateRaw: r.slip_date_raw || undefined,
+    slipReceivedAt: r.slip_received_at || undefined,
+    shippingName: r.shipping_name || undefined,
+    shippingPhone: r.shipping_phone || undefined,
+    shippingAddress: r.shipping_address || undefined,
+    shippingPostalCode: r.shipping_postal_code || undefined,
+    addressReceivedAt: r.address_received_at || undefined,
+    lastOrderSeq:
+      typeof r.last_order_seq === "number" && Number.isFinite(r.last_order_seq)
+        ? r.last_order_seq
+        : null,
+    lastSummarizedAt: r.last_summarized_at || undefined,
+    lastSummarizedSlipRef: r.last_summarized_slip_ref || undefined,
+    updatedAt: r.updated_at,
+  };
+}
+
+export async function getIgBotSettings(): Promise<IgBotSettings> {
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") {
+    return mapIgBotSettings(null);
+  }
+  const rpc = await supaRpcCall<RawIgBotSettingsRow>("get_ig_bot_settings", {});
+  return mapIgBotSettings(rpc.ok ? rpc.data : null);
+}
+
+export async function updateIgBotSettings(patch: {
+  enableCommentFBot?: boolean;
+  enableDmAutoSummary?: boolean;
+  bankAccountInfo?: string;
+  shippingFee?: number;
+}): Promise<IgBotSettings | null> {
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return null;
+  const payload: Record<string, unknown> = {};
+  if (patch.enableCommentFBot !== undefined) {
+    payload.enable_comment_f_bot = patch.enableCommentFBot;
+  }
+  if (patch.enableDmAutoSummary !== undefined) {
+    payload.enable_dm_auto_summary = patch.enableDmAutoSummary;
+  }
+  if (patch.bankAccountInfo !== undefined) {
+    payload.bank_account_info = patch.bankAccountInfo;
+  }
+  if (patch.shippingFee !== undefined) {
+    payload.shipping_fee = Math.max(0, Math.round(patch.shippingFee));
+  }
+  const rpc = await supaRpcCall<RawIgBotSettingsRow>("update_ig_bot_settings", payload);
+  return rpc.ok && rpc.data ? mapIgBotSettings(rpc.data) : null;
+}
+
+export async function enqueueIgCommentF(params: {
+  commentId: string;
+  igPostId: string;
+  productCode: string;
+  productTitle: string;
+  productPrice: number | null;
+  commenterIgsid: string;
+  commenterUsername: string;
+  commentText: string;
+}): Promise<{ duplicate: boolean; reason?: string; row: IgCommentQueueRecord | null }> {
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") {
+    return { duplicate: false, row: null };
+  }
+  const rpc = await supaRpcCall<{
+    duplicate?: boolean;
+    reason?: string;
+    row?: RawIgCommentQueueRow | null;
+  }>("enqueue_ig_comment_f", {
+    comment_id: params.commentId,
+    ig_post_id: params.igPostId,
+    product_code: params.productCode,
+    product_title: params.productTitle,
+    product_price: params.productPrice,
+    commenter_igsid: params.commenterIgsid,
+    commenter_username: params.commenterUsername,
+    comment_text: params.commentText,
+  });
+  if (!rpc.ok || !rpc.data) {
+    return { duplicate: false, row: null };
+  }
+  return {
+    duplicate: Boolean(rpc.data.duplicate),
+    reason: rpc.data.reason,
+    row: rpc.data.row ? mapIgCommentQueueRow(rpc.data.row) : null,
+  };
+}
+
+export async function updateIgCommentQueue(params: {
+  id?: number;
+  commentId?: string;
+  publicReplyId?: string;
+  privateDmSent?: boolean;
+  privateDmError?: string;
+  status?: IgCommentQueueRecord["status"];
+}): Promise<IgCommentQueueRecord | null> {
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return null;
+  const payload: Record<string, unknown> = {};
+  if (params.id !== undefined) payload.id = params.id;
+  if (params.commentId !== undefined) payload.comment_id = params.commentId;
+  if (params.publicReplyId !== undefined) payload.public_reply_id = params.publicReplyId;
+  if (params.privateDmSent !== undefined) payload.private_dm_sent = params.privateDmSent;
+  if (params.privateDmError !== undefined) payload.private_dm_error = params.privateDmError;
+  if (params.status !== undefined) payload.status = params.status;
+  const rpc = await supaRpcCall<RawIgCommentQueueRow | null>("update_ig_comment_queue", payload);
+  return rpc.ok && rpc.data ? mapIgCommentQueueRow(rpc.data) : null;
+}
+
+export async function listIgCommentQueues(options?: {
+  limit?: number;
+  commenterIgsid?: string;
+  commenterUsername?: string;
+  onlyActive?: boolean;
+}): Promise<IgCommentQueueRecord[]> {
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return [];
+  const rpc = await supaRpcCall<RawIgCommentQueueRow[]>("list_ig_comment_queues", {
+    limit: Math.min(Math.max(options?.limit ?? 80, 1), 300),
+    commenter_igsid: options?.commenterIgsid || "",
+    commenter_username: options?.commenterUsername || "",
+    only_active: options?.onlyActive ? "true" : "false",
+  });
+  if (!rpc.ok || !Array.isArray(rpc.data)) return [];
+  return rpc.data.map(mapIgCommentQueueRow);
+}
+
+export async function markIgCommentQueuesPaid(params: {
+  commenterIgsid?: string;
+  commenterUsername?: string;
+}): Promise<boolean> {
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return false;
+  const rpc = await supaRpcCall<{ ok?: boolean }>("mark_ig_comment_queues_paid", {
+    commenter_igsid: params.commenterIgsid || "",
+    commenter_username: params.commenterUsername || "",
+  });
+  return Boolean(rpc.ok);
+}
+
+export async function getIgDmSession(senderIgsid: string): Promise<IgDmOrderSessionRecord | null> {
+  if (!senderIgsid) return null;
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return null;
+  const rpc = await supaRpcCall<RawIgDmSessionRow | null>("get_ig_dm_session", {
+    sender_igsid: senderIgsid,
+  });
+  return rpc.ok && rpc.data ? mapIgDmSessionRow(rpc.data) : null;
+}
+
+export async function upsertIgDmSession(params: {
+  senderIgsid: string;
+  igHandle?: string;
+  itemCodes?: string[];
+  activePostIds?: string[];
+  resetCodes?: boolean;
+  slipUrl?: string;
+  slipTransRef?: string;
+  slipBankName?: string;
+  slipAmount?: number | null;
+  slipDateRaw?: string;
+  slipReceivedAt?: string;
+  shippingName?: string;
+  shippingPhone?: string;
+  shippingAddress?: string;
+  shippingPostalCode?: string;
+  addressReceivedAt?: string;
+  lastOrderSeq?: number | null;
+  lastSummarizedAt?: string;
+  lastSummarizedSlipRef?: string;
+}): Promise<IgDmOrderSessionRecord | null> {
+  if (!params.senderIgsid) return null;
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return null;
+  const payload: Record<string, unknown> = {
+    sender_igsid: params.senderIgsid,
+  };
+  if (params.igHandle !== undefined) payload.ig_handle = params.igHandle;
+  if (params.itemCodes !== undefined) payload.item_codes = params.itemCodes;
+  if (params.activePostIds !== undefined) payload.active_post_ids = params.activePostIds;
+  if (params.resetCodes !== undefined) payload.reset_codes = params.resetCodes;
+  if (params.slipUrl !== undefined) payload.slip_url = params.slipUrl;
+  if (params.slipTransRef !== undefined) payload.slip_trans_ref = params.slipTransRef;
+  if (params.slipBankName !== undefined) payload.slip_bank_name = params.slipBankName;
+  if (params.slipAmount !== undefined) payload.slip_amount = params.slipAmount;
+  if (params.slipDateRaw !== undefined) payload.slip_date_raw = params.slipDateRaw;
+  if (params.slipReceivedAt !== undefined) payload.slip_received_at = params.slipReceivedAt;
+  if (params.shippingName !== undefined) payload.shipping_name = params.shippingName;
+  if (params.shippingPhone !== undefined) payload.shipping_phone = params.shippingPhone;
+  if (params.shippingAddress !== undefined) payload.shipping_address = params.shippingAddress;
+  if (params.shippingPostalCode !== undefined) {
+    payload.shipping_postal_code = params.shippingPostalCode;
+  }
+  if (params.addressReceivedAt !== undefined) {
+    payload.address_received_at = params.addressReceivedAt;
+  }
+  if (params.lastOrderSeq !== undefined) payload.last_order_seq = params.lastOrderSeq;
+  if (params.lastSummarizedAt !== undefined) payload.last_summarized_at = params.lastSummarizedAt;
+  if (params.lastSummarizedSlipRef !== undefined) {
+    payload.last_summarized_slip_ref = params.lastSummarizedSlipRef;
+  }
+
+  const rpc = await supaRpcCall<RawIgDmSessionRow | null>("upsert_ig_dm_session", payload);
+  return rpc.ok && rpc.data ? mapIgDmSessionRow(rpc.data) : null;
+}
+
+export async function nextDailyIgOrderSeq(): Promise<{ bkkDate: string; seq: number }> {
+  const fallbackDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Bangkok" }).format(
+    new Date()
+  );
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") {
+    return { bkkDate: fallbackDate, seq: 1 };
+  }
+  const rpc = await supaRpcCall<{ bkk_date?: string; seq?: number }>("next_daily_ig_order_seq", {});
+  if (rpc.ok && typeof rpc.data?.seq === "number") {
+    return {
+      bkkDate: rpc.data.bkk_date || fallbackDate,
+      seq: rpc.data.seq,
+    };
+  }
+  return { bkkDate: fallbackDate, seq: 1 };
+}

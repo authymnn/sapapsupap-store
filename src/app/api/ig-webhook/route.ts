@@ -1,5 +1,5 @@
 import crypto from "node:crypto";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import {
   formatOrderForIgDm,
   getStoredCartOrder,
@@ -7,11 +7,17 @@ import {
   recordWebhookLog,
   saveStoredCartOrder,
 } from "@/lib/cart-orders";
+import {
+  handleIgCommentWebhookEvent,
+  handleIgDmWebhookEvent,
+  type IgCommentWebhookValue,
+  type IgDmAttachment,
+} from "@/lib/ig-automation";
 import { buildShopOrderIgDmBubbles } from "@/lib/ig-customer-dm";
 import { getWebOrder, linkCustomerIgScopedId } from "@/lib/web-orders";
 
 export const dynamic = "force-dynamic";
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 const DEFAULT_VERIFY_TOKEN = "sapapsupap_ig_verify_2026";
 const recentDispatches = new Map<string, number>();
@@ -30,8 +36,14 @@ interface IgMessagingEvent {
     mid?: string;
     text?: string;
     is_echo?: boolean;
+    attachments?: IgDmAttachment[];
     referral?: { ref?: string; source?: string; type?: string };
   };
+}
+
+interface IgChangeEvent {
+  field?: string;
+  value?: IgCommentWebhookValue;
 }
 
 interface IgWebhookPayload {
@@ -40,6 +52,7 @@ interface IgWebhookPayload {
     id?: string;
     time?: number;
     messaging?: IgMessagingEvent[];
+    changes?: IgChangeEvent[];
   }[];
 }
 
@@ -148,6 +161,131 @@ function extractRefFromEvent(event: IgMessagingEvent): {
   return { ref: null, kind: null, type: "message" };
 }
 
+async function processWebhookPayload(payload: IgWebhookPayload): Promise<void> {
+  const ownIgId = process.env.IG_USER_ID?.trim();
+
+  for (const entry of payload.entry ?? []) {
+    const entryAccountId = entry.id;
+
+    // 1. Handle real-time Instagram Post Comments ("F", "CF", "เอฟ", "รับ", "จอง")
+    for (const change of entry.changes ?? []) {
+      if (change.field === "comments" && change.value) {
+        await handleIgCommentWebhookEvent(change.value, entryAccountId).catch((err) => {
+          console.error("[IG Webhook] Comment F handler error:", err);
+        });
+      }
+    }
+
+    // 2. Handle real-time Instagram DMs (web cart refs, web order refs, AND Slip + Address auto-summary)
+    for (const event of entry.messaging ?? []) {
+      if (event.message?.is_echo) continue;
+
+      const senderId = event.sender?.id?.trim();
+      if (!senderId || (ownIgId && senderId === ownIgId)) continue;
+
+      const { ref, kind, type } = extractRefFromEvent(event);
+
+      // 2a. Cart / Web Order referral links (?ref=cart_xxx or ?ref=order_SP...)
+      if (ref && kind) {
+        const dedupKey = `${senderId}:${ref}`;
+        const lastSent = recentDispatches.get(dedupKey) || 0;
+        if (Date.now() - lastSent < 90_000) continue;
+
+        if (kind === "web_order") {
+          const orderId = ref.replace(/^order_/i, "").toUpperCase();
+          const webOrder = await getWebOrder(orderId);
+          if (!webOrder) continue;
+
+          recentDispatches.set(dedupKey, Date.now());
+          await linkCustomerIgScopedId(
+            webOrder.customer.phone,
+            senderId,
+            webOrder.customer.igHandle
+          );
+
+          const dmMode = webOrder.status === "confirmed" ? "confirmed" : "pending_review";
+          const bubbles = buildShopOrderIgDmBubbles(webOrder, dmMode);
+          for (const msgText of bubbles) {
+            await sendInstagramDm(senderId, msgText, entryAccountId);
+          }
+          recordWebhookLog({
+            at: new Date().toISOString(),
+            type,
+            ref,
+            senderId,
+            ok: true,
+            detail: `ส่งสรุปยอดออเดอร์เว็บ #${orderId} เข้าแชท IG ลูกค้าสำเร็จ`,
+          });
+          continue;
+        }
+
+        const order = await getStoredCartOrder(ref);
+        if (!order) {
+          recordWebhookLog({
+            at: new Date().toISOString(),
+            type,
+            ref,
+            senderId,
+            ok: false,
+            detail: `ไม่พบข้อมูลตะกร้ารหัส ${ref}`,
+          });
+          continue;
+        }
+
+        if (order.dispatchedSenders?.includes(senderId)) {
+          continue;
+        }
+
+        recentDispatches.set(dedupKey, Date.now());
+        const messages = formatOrderForIgDm(order);
+
+        let allSent = true;
+        let lastError: string | undefined;
+
+        for (const msgText of messages) {
+          const res = await sendInstagramDm(senderId, msgText, entryAccountId);
+          if (!res.ok) {
+            allSent = false;
+            lastError = res.error;
+            break;
+          }
+        }
+
+        if (allSent) {
+          order.dispatchedSenders = [...(order.dispatchedSenders ?? []), senderId];
+          await saveStoredCartOrder(order);
+          recordWebhookLog({
+            at: new Date().toISOString(),
+            type,
+            ref,
+            senderId,
+            ok: true,
+            detail: `ส่งสรุปรายการ ${order.items.length} ชิ้นเข้าแชท IG สำเร็จ`,
+          });
+        } else {
+          recentDispatches.delete(dedupKey);
+          recordWebhookLog({
+            at: new Date().toISOString(),
+            type: "error",
+            ref,
+            senderId,
+            ok: false,
+            detail: lastError || "ส่งข้อความไม่สำเร็จ",
+          });
+        }
+        continue;
+      }
+
+      // 2b. Regular customer IG DM (Slip photo + Shipping Address + Item Codes auto-summary bot)
+      if (event.message) {
+        await handleIgDmWebhookEvent(event, entryAccountId).catch((err) => {
+          console.error("[IG Webhook] DM auto-summary handler error:", err);
+        });
+      }
+    }
+  }
+}
+
 /**
  * Meta Webhook Verification Challenge (GET)
  */
@@ -175,7 +313,8 @@ export async function GET(req: Request) {
 
 /**
  * Meta Webhook Event Receiver (POST)
- * Handles messaging_referrals, messaging_postbacks, and messages with ?ref=cart_xxx
+ * Responds 200 OK immediately while processing comments ("F" queue) and DMs (Slip + Address auto-summary)
+ * reliably in the background via Next.js `after()`.
  */
 export async function POST(req: Request) {
   const rawBody = await req.text();
@@ -196,106 +335,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, ignored: true });
   }
 
-  const ownIgId = process.env.IG_USER_ID?.trim();
+  after(async () => {
+    await processWebhookPayload(payload);
+  });
 
-  for (const entry of payload.entry ?? []) {
-    const entryAccountId = entry.id;
-    for (const event of entry.messaging ?? []) {
-      if (event.message?.is_echo) continue;
-
-      const senderId = event.sender?.id?.trim();
-      if (!senderId || (ownIgId && senderId === ownIgId)) continue;
-
-      const { ref, kind, type } = extractRefFromEvent(event);
-      if (!ref || !kind) continue;
-
-      const dedupKey = `${senderId}:${ref}`;
-      const lastSent = recentDispatches.get(dedupKey) || 0;
-      if (Date.now() - lastSent < 90_000) continue;
-
-      // Handle Web Checkout Order Receipt (?ref=order_SP...)
-      if (kind === "web_order") {
-        const orderId = ref.replace(/^order_/i, "").toUpperCase();
-        const webOrder = await getWebOrder(orderId);
-        if (!webOrder) continue;
-
-        recentDispatches.set(dedupKey, Date.now());
-        // Link customer's IGSID in Supabase so future orders can auto-DM directly!
-        await linkCustomerIgScopedId(webOrder.customer.phone, senderId, webOrder.customer.igHandle);
-
-        const dmMode = webOrder.status === "confirmed" ? "confirmed" : "pending_review";
-        const bubbles = buildShopOrderIgDmBubbles(webOrder, dmMode);
-        for (const msgText of bubbles) {
-          await sendInstagramDm(senderId, msgText, entryAccountId);
-        }
-        recordWebhookLog({
-          at: new Date().toISOString(),
-          type,
-          ref,
-          senderId,
-          ok: true,
-          detail: `ส่งสรุปยอดออเดอร์เว็บ #${orderId} เข้าแชท IG ลูกค้าสำเร็จ`,
-        });
-        continue;
-      }
-
-      const order = await getStoredCartOrder(ref);
-      if (!order) {
-        recordWebhookLog({
-          at: new Date().toISOString(),
-          type,
-          ref,
-          senderId,
-          ok: false,
-          detail: `ไม่พบข้อมูลตะกร้ารหัส ${ref}`,
-        });
-        continue;
-      }
-
-      if (order.dispatchedSenders?.includes(senderId)) {
-        continue; // Already auto-replied this cart to this customer
-      }
-
-      recentDispatches.set(dedupKey, Date.now());
-      const messages = formatOrderForIgDm(order);
-
-      let allSent = true;
-      let lastError: string | undefined;
-
-      for (const msgText of messages) {
-        const res = await sendInstagramDm(senderId, msgText, entryAccountId);
-        if (!res.ok) {
-          allSent = false;
-          lastError = res.error;
-          break;
-        }
-      }
-
-      if (allSent) {
-        order.dispatchedSenders = [...(order.dispatchedSenders ?? []), senderId];
-        await saveStoredCartOrder(order);
-        recordWebhookLog({
-          at: new Date().toISOString(),
-          type,
-          ref,
-          senderId,
-          ok: true,
-          detail: `ส่งสรุปรายการ ${order.items.length} ชิ้นเข้าแชท IG สำเร็จ`,
-        });
-      } else {
-        recentDispatches.delete(dedupKey);
-        recordWebhookLog({
-          at: new Date().toISOString(),
-          type: "error",
-          ref,
-          senderId,
-          ok: false,
-          detail: lastError || "ส่งข้อความไม่สำเร็จ",
-        });
-      }
-    }
-  }
-
-  // Always return 200 quickly so Meta does not retry indefinitely
-  return NextResponse.json({ ok: true });
+  // Always return 200 immediately so Meta never times out or retries duplicates
+  return NextResponse.json({ ok: true, queued: true });
 }
