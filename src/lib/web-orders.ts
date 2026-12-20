@@ -2216,6 +2216,9 @@ export interface IgCommentQueueRecord {
   publicReplyId?: string;
   privateDmSent: boolean;
   privateDmError?: string;
+  cancelReason?: string;
+  promotedFromQueue?: number | null;
+  ccStrikes?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -2266,6 +2269,9 @@ interface RawIgCommentQueueRow {
   public_reply_id?: string | null;
   private_dm_sent?: boolean;
   private_dm_error?: string | null;
+  cancel_reason?: string | null;
+  promoted_from_queue?: number | null;
+  cc_strikes?: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -2338,6 +2344,13 @@ function mapIgCommentQueueRow(r: RawIgCommentQueueRow): IgCommentQueueRecord {
     publicReplyId: r.public_reply_id || undefined,
     privateDmSent: Boolean(r.private_dm_sent),
     privateDmError: r.private_dm_error || undefined,
+    cancelReason: r.cancel_reason || undefined,
+    promotedFromQueue:
+      typeof r.promoted_from_queue === "number" && Number.isFinite(r.promoted_from_queue)
+        ? r.promoted_from_queue
+        : null,
+    ccStrikes:
+      typeof r.cc_strikes === "number" && Number.isFinite(r.cc_strikes) ? r.cc_strikes : 0,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -2493,6 +2506,70 @@ export async function markIgCommentQueuesPaid(params: {
     commenter_username: params.commenterUsername || "",
   });
   return Boolean(rpc.ok);
+}
+
+export async function listIgPostActiveQueues(igPostId: string): Promise<IgCommentQueueRecord[]> {
+  if (!igPostId) return [];
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return [];
+  const rpc = await supaRpcCall<RawIgCommentQueueRow[]>("list_ig_post_active_queues", {
+    ig_post_id: igPostId,
+  });
+  if (!rpc.ok || !Array.isArray(rpc.data)) return [];
+  return rpc.data.map(mapIgCommentQueueRow);
+}
+
+export async function getIgCommenterCcStrikes(params: {
+  commenterIgsid?: string;
+  commenterUsername?: string;
+}): Promise<number> {
+  if (!params.commenterIgsid && !params.commenterUsername) return 0;
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return 0;
+  const rpc = await supaRpcCall<{ strikes?: number }>("get_ig_commenter_cc_strikes", {
+    commenter_igsid: params.commenterIgsid || "",
+    commenter_username: params.commenterUsername || "",
+  });
+  return rpc.ok && typeof rpc.data?.strikes === "number" ? rpc.data.strikes : 0;
+}
+
+export async function cancelAndPromoteIgQueue(params: {
+  id?: number;
+  commentId?: string;
+  cancelReason: "deleted_comment" | "admin_cancelled";
+}): Promise<{
+  ok: boolean;
+  reason?: string;
+  cancelledRow: IgCommentQueueRecord | null;
+  promotedRow: IgCommentQueueRecord | null;
+  ccStrikes: number;
+}> {
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") {
+    return { ok: false, cancelledRow: null, promotedRow: null, ccStrikes: 0 };
+  }
+  const payload: Record<string, unknown> = { cancel_reason: params.cancelReason };
+  if (params.id !== undefined) payload.id = params.id;
+  if (params.commentId !== undefined) payload.comment_id = params.commentId;
+
+  const rpc = await supaRpcCall<{
+    ok?: boolean;
+    reason?: string;
+    cancelled_row?: RawIgCommentQueueRow | null;
+    promoted_row?: RawIgCommentQueueRow | null;
+    cc_strikes?: number;
+  }>("cancel_and_promote_ig_queue", payload);
+
+  if (!rpc.ok || !rpc.data) {
+    return { ok: false, cancelledRow: null, promotedRow: null, ccStrikes: 0 };
+  }
+  return {
+    ok: Boolean(rpc.data.ok),
+    reason: rpc.data.reason,
+    cancelledRow: rpc.data.cancelled_row ? mapIgCommentQueueRow(rpc.data.cancelled_row) : null,
+    promotedRow: rpc.data.promoted_row ? mapIgCommentQueueRow(rpc.data.promoted_row) : null,
+    ccStrikes: typeof rpc.data.cc_strikes === "number" ? rpc.data.cc_strikes : 0,
+  };
 }
 
 export async function getIgDmSession(senderIgsid: string): Promise<IgDmOrderSessionRecord | null> {

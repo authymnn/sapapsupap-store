@@ -2,7 +2,9 @@ import { NextResponse } from "next/server";
 import { requireAdminAuth } from "@/lib/admin-auth";
 import { getRecentWebhookLogs } from "@/lib/cart-orders";
 import {
+  cancelQueueAndAutoPromoteNext,
   confirmAndSendCustomerQueueBundle,
+  revalidateAllActiveCommentQueues,
   sendPaymentDmToQueuedCommenter,
 } from "@/lib/ig-automation";
 import { buildSignedIgQrCardUrl } from "@/lib/ig-qr-card";
@@ -14,6 +16,7 @@ import {
 } from "@/lib/web-orders";
 
 export const dynamic = "force-dynamic";
+export const maxDuration = 60;
 
 export async function GET() {
   const denied = await requireAdminAuth();
@@ -58,6 +61,16 @@ export async function PATCH(req: Request) {
 
   const action = typeof body.action === "string" ? body.action : "update_settings";
 
+  if (action === "revalidate_queues") {
+    const result = await revalidateAllActiveCommentQueues();
+    const updatedQueues = await listIgCommentQueues({ limit: 80 });
+    return NextResponse.json({
+      ok: true,
+      ...result,
+      queues: updatedQueues,
+    });
+  }
+
   if (action === "confirm_and_send_bundle") {
     const rawIds = Array.isArray(body.queueIds) ? body.queueIds : [];
     const queueIds = rawIds
@@ -89,6 +102,8 @@ export async function PATCH(req: Request) {
 
     return NextResponse.json({
       ok: res.ok,
+      allDeleted: res.allDeleted,
+      deletedCodes: res.deletedCodes,
       dmSent: res.dmSent,
       qrSent: res.qrSent,
       needsManualCopy: res.needsManualCopy,
@@ -133,6 +148,28 @@ export async function PATCH(req: Request) {
     ) {
       return NextResponse.json({ error: "พารามิเตอร์สถานะคิวไม่ถูกต้อง" }, { status: 400 });
     }
+
+    // Style B: When Admin cancels a queue item, automatically promote waiting Queue 2 -> Queue 1 & DM them!
+    if (status === "cancelled") {
+      const queues = await listIgCommentQueues({ limit: 150 });
+      const target = queues.find((q) => q.id === queueId);
+      if (!target) {
+        return NextResponse.json({ error: "ไม่พบข้อมูลคิวนี้ในระบบ" }, { status: 404 });
+      }
+      const outcome = await cancelQueueAndAutoPromoteNext({
+        targetRow: target,
+        cancelReason: "admin_cancelled",
+      });
+      const updatedQueues = await listIgCommentQueues({ limit: 80 });
+      return NextResponse.json({
+        ok: outcome.ok,
+        promotedHandle:
+          outcome.promotedRow?.commenterUsername || outcome.promotedRow?.commenterIgsid || null,
+        promotedDmSent: outcome.promotedDmSent,
+        queues: updatedQueues,
+      });
+    }
+
     const updated = await updateIgCommentQueue({
       id: queueId,
       status: status as "queued" | "paid" | "confirmed" | "cancelled",

@@ -531,6 +531,7 @@ export async function sendTelegramIgCommentQueueAlert(params: {
   privateDmError?: string;
   accumulatedCodes?: string[];
   accumulatedSubtotal?: number | null;
+  ccStrikes?: number;
 }): Promise<{ ok: boolean; error?: string }> {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
@@ -557,6 +558,9 @@ export async function sendTelegramIgCommentQueueAlert(params: {
     `• ลูกค้า: <b>@${escapeHtml(handle || "ไม่ระบุชื่อ")}</b> (เม้นต์: "${escapeHtml(
       params.commentText.slice(0, 60)
     )}")`,
+    params.ccStrikes && params.ccStrikes > 0
+      ? `⚠️ <b>เตือน CF NO CC:</b> ลูกค้าคนนี้เคยลบเม้นต์ F มาแล้ว <b>${params.ccStrikes} ครั้ง</b>`
+      : "",
     hasMulti
       ? `• 🛍️ สะสมคิว 1 แล้ว <b>${accCodes.length} ชิ้น</b>: <code>${escapeHtml(
           accCodes.join(", ")
@@ -795,6 +799,80 @@ export async function sendTelegramIgBundleConfirmedAlert(params: {
     return {
       ok: false,
       error: err instanceof Error ? err.message : "ส่งแจ้งเตือนรวมยอดเข้า Telegram ไม่สำเร็จ",
+    };
+  }
+}
+
+export async function sendTelegramIgDeletedAndPromotedAlert(params: {
+  reason: "deleted_comment" | "admin_cancelled";
+  productCode: string;
+  productTitle?: string;
+  cancelledUsername: string;
+  cancelledQueueNum: number;
+  ccStrikes: number;
+  promotedUsername?: string;
+  promotedFromQueue?: number;
+  promotedDmSent?: boolean;
+  promotedDmError?: string;
+  replacedByNewCommenter?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  if (!token || !chatId) {
+    return { ok: false, error: "ยังไม่ได้ตั้งค่า TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID" };
+  }
+
+  const cancelledHandle = params.cancelledUsername.replace(/^@/, "");
+  const promotedHandle = params.promotedUsername?.replace(/^@/, "") || "";
+  const newHandle = params.replacedByNewCommenter?.replace(/^@/, "") || "";
+
+  const lines = [
+    params.reason === "deleted_comment"
+      ? `🚨 <b>ตรวจพบลูกค้าลบเม้นต์ F!</b> <code>[${escapeHtml(params.productCode || "IG")}]</code>`
+      : `🔄 <b>แอดมินยกเลิกคิว F</b> <code>[${escapeHtml(params.productCode || "IG")}]</code>`,
+    params.productTitle ? `• สินค้า: ${escapeHtml(params.productTitle)}` : "",
+    `• ผู้ยกเลิก (คิว ${params.cancelledQueueNum}): <b>@${escapeHtml(cancelledHandle || "ไม่ระบุชื่อ")}</b>${
+      params.reason === "deleted_comment" && params.ccStrikes > 0
+        ? ` — <b>สะสมลบเม้นต์แล้ว ${params.ccStrikes} ครั้ง</b>`
+        : ""
+    }`,
+    promotedHandle
+      ? `⚡ <b>เลื่อนคิวอัตโนมัติ:</b> เลื่อน <b>@${escapeHtml(promotedHandle)}</b> (จากคิว ${
+          params.promotedFromQueue ?? 2
+        }) ขึ้นเป็น <b>คิว 1</b> แล้ว!`
+      : newHandle
+      ? `⚡ <b>เลื่อนสิทธิ์อัตโนมัติ:</b> ให้คนเม้นต์ใหม่ <b>@${escapeHtml(newHandle)}</b> ได้สิทธิ์ <b>คิว 1</b> ทันที!`
+      : `• ไม่มีคิว 2 รออยู่ — สินค้ากลับเป็นคิวว่างพร้อมรับ F ใหม่`,
+    promotedHandle
+      ? params.promotedDmSent
+        ? `• แชท IG คิวใหม่: ✅ ตอบใต้เม้นต์ + ทักแชทแจ้ง @${escapeHtml(promotedHandle)} แล้ว`
+        : `• แชท IG คิวใหม่: ⚠️ ทักแชทไม่สำเร็จ (${escapeHtml(
+            params.promotedDmError || "Meta ปฏิเสธ"
+          )}) — กดทักที่ https://ig.me/m/${encodeURIComponent(promotedHandle)}`
+      : "",
+  ].filter(Boolean);
+
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chat_id: chatId,
+        parse_mode: "HTML",
+        text: lines.join("\n"),
+        disable_web_page_preview: true,
+      }),
+      signal: AbortSignal.timeout(9000),
+    });
+    if (!res.ok) {
+      const txt = await res.text();
+      return { ok: false, error: `Telegram error (${res.status}): ${txt.slice(0, 160)}` };
+    }
+    return { ok: true };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "ส่งแจ้งเตือนลบเม้นต์เข้า Telegram ไม่สำเร็จ",
     };
   }
 }

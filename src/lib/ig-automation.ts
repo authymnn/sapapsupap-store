@@ -7,14 +7,18 @@ import { detectThaiBankSlipMiniQr } from "./slip-verifier";
 import {
   sendTelegramIgBundleConfirmedAlert,
   sendTelegramIgCommentQueueAlert,
+  sendTelegramIgDeletedAndPromotedAlert,
   sendTelegramIgDmAutoOrderAlert,
 } from "./telegram";
 import {
+  cancelAndPromoteIgQueue,
   enqueueIgCommentF,
   getCachedCatalogFromDb,
   getIgBotSettings,
+  getIgCommenterCcStrikes,
   getIgDmSession,
   listIgCommentQueues,
+  listIgPostActiveQueues,
   markIgCommentQueuesPaid,
   nextDailyIgOrderSeq,
   normalizeThaiPhone,
@@ -131,6 +135,53 @@ export function extractCodesFromText(text: string): string[] {
     set.add(m[1].toUpperCase().replace(/\s+/g, " "));
   }
   return Array.from(set);
+}
+
+/**
+ * Checks live against Instagram Graph API whether a customer's comment still exists.
+ * IMPORTANT: Fails OPEN ({ exists: true }) on transient network/5xx/rate-limit errors so
+ * a real customer's queue is NEVER falsely cancelled — only returns confirmedDeleted: true
+ * when Meta explicitly reports HTTP 400/404 Object does not exist (code 100 / subcode 33).
+ */
+export async function checkIgCommentExists(
+  commentId: string
+): Promise<{ exists: boolean; confirmedDeleted?: boolean }> {
+  if (!commentId?.trim()) return { exists: true };
+  const cfg = getIgGraphCfg();
+  if (!cfg) return { exists: true };
+
+  try {
+    const res = await fetch(
+      `${cfg.baseHost}/${encodeURIComponent(
+        commentId.trim()
+      )}?fields=id&access_token=${encodeURIComponent(cfg.token)}`,
+      { cache: "no-store", signal: AbortSignal.timeout(5500) }
+    );
+    if (res.ok) return { exists: true };
+
+    const json = (await res.json().catch(() => null)) as {
+      error?: { code?: number; error_subcode?: number; message?: string };
+    } | null;
+    const errCode = json?.error?.code;
+    const errSubcode = json?.error?.error_subcode;
+    const errMsg = (json?.error?.message || "").toLowerCase();
+
+    const isConfirmedMissing =
+      res.status === 404 ||
+      (res.status === 400 &&
+        (errCode === 100 ||
+          errSubcode === 33 ||
+          errMsg.includes("does not exist") ||
+          errMsg.includes("not found") ||
+          errMsg.includes("deleted")));
+
+    if (isConfirmedMissing) {
+      return { exists: false, confirmedDeleted: true };
+    }
+    return { exists: true };
+  } catch {
+    return { exists: true };
+  }
 }
 
 /**
@@ -414,16 +465,19 @@ export function buildQueue1HoldPrivateDmText(params: {
   latestQueue: IgCommentQueueRecord;
   allCustomerQueuedItems: IgCommentQueueRecord[];
   shippingFee: number;
+  promotedFromQueue?: number | null;
 }): string {
   const latest = params.latestQueue;
   const items =
     params.allCustomerQueuedItems.length > 0 ? params.allCustomerQueuedItems : [latest];
   const priceTag = latest.productPrice ? ` (฿${latest.productPrice.toLocaleString()})` : "";
 
-  const lines: string[] = [
-    `ได้รับสิทธิ์ คิว 1 รายการ [${latest.productCode}] ${latest.productTitle}${priceTag} แล้วครับ 🎉`,
-    `สถานะ: รอแอดมินยืนยัน`,
-  ];
+  const firstLine =
+    params.promotedFromQueue && params.promotedFromQueue > 1
+      ? `🎉 คิว 1 ยกเลิก/หลุดคิว — เลื่อนคุณ (จากคิว ${params.promotedFromQueue}) ขึ้นเป็น คิว 1 รายการ [${latest.productCode}] ${latest.productTitle}${priceTag} แล้วครับ!`
+      : `ได้รับสิทธิ์ คิว 1 รายการ [${latest.productCode}] ${latest.productTitle}${priceTag} แล้วครับ 🎉`;
+
+  const lines: string[] = [firstLine, `สถานะ: รอแอดมินยืนยัน`];
 
   if (items.length > 1) {
     const listText = items
@@ -538,9 +592,257 @@ export function buildQueue1PrivateDmText(params: {
 }
 
 /**
+ * Style B Auto-Promotion Engine:
+ * Cancels a deleted/cancelled queue row, atomically promotes the next live waiting customer
+ * (Queue 2 -> Queue 1, skipping any Queue 2 who ALSO deleted their comment!), publicly replies
+ * to their IG comment, sends them the Queue 1 DM, pre-seeds their DM session, and notifies Telegram!
+ */
+export async function cancelQueueAndAutoPromoteNext(params: {
+  targetRow: IgCommentQueueRecord;
+  cancelReason: "deleted_comment" | "admin_cancelled";
+  replacedByNewCommenter?: string;
+  entryAccountId?: string;
+}): Promise<{
+  ok: boolean;
+  cancelledRow: IgCommentQueueRecord | null;
+  promotedRow: IgCommentQueueRecord | null;
+  promotedDmSent: boolean;
+  promotedDmError?: string;
+  ccStrikes: number;
+}> {
+  const settings = await getIgBotSettings();
+  const res = await cancelAndPromoteIgQueue({
+    id: params.targetRow.id,
+    cancelReason: params.cancelReason,
+  });
+
+  if (!res.ok || !res.cancelledRow) {
+    return {
+      ok: false,
+      cancelledRow: res.cancelledRow,
+      promotedRow: null,
+      promotedDmSent: false,
+      ccStrikes: res.ccStrikes,
+    };
+  }
+
+  let promotedRow = res.promotedRow;
+  let promotedDmSent = false;
+  let promotedDmError: string | undefined;
+
+  // Verify the promoted Queue 2's comment is STILL alive on IG (loop in case Queue 2 ALSO deleted!)
+  let guard = 0;
+  while (promotedRow && guard < 5) {
+    guard++;
+    const check = await checkIgCommentExists(promotedRow.commentId);
+    if (check.confirmedDeleted) {
+      const nextStep = await cancelAndPromoteIgQueue({
+        id: promotedRow.id,
+        cancelReason: "deleted_comment",
+      });
+      promotedRow = nextStep.promotedRow;
+      continue;
+    }
+
+    // Live Queue 2 found -> Notify them publicly + via Private Reply DM (Style B!)
+    const fromQ = promotedRow.promotedFromQueue ?? 2;
+    const pubMsg = `🤖 คิว 1 ยกเลิก/ลบเม้นต์ — เลื่อนคุณขึ้นเป็น คิว 1 แล้วครับ 📩 ทักแชทแจ้งรายละเอียดไว้ให้แล้วครับ`;
+    const pubRes = await replyToIgComment(promotedRow.commentId, pubMsg);
+
+    const activeForPromoted = await listIgCommentQueues({
+      commenterIgsid: promotedRow.commenterIgsid || undefined,
+      commenterUsername: !promotedRow.commenterIgsid
+        ? promotedRow.commenterUsername || undefined
+        : undefined,
+      onlyActive: true,
+      limit: 30,
+    }).catch(() => []);
+    const promotedQ1Items = activeForPromoted.filter(
+      (q) => q.status === "queued" && q.queueNumber === 1
+    );
+    if (!promotedQ1Items.some((q) => q.id === promotedRow!.id)) {
+      promotedQ1Items.push(promotedRow);
+    }
+
+    const dmText = buildQueue1HoldPrivateDmText({
+      latestQueue: promotedRow,
+      allCustomerQueuedItems: promotedQ1Items,
+      shippingFee: settings.shippingFee,
+      promotedFromQueue: fromQ,
+    });
+
+    let dmRes: { ok: boolean; error?: string } = await sendIgPrivateReplyTextFromComment(
+      promotedRow.commentId,
+      dmText,
+      params.entryAccountId
+    );
+    if (!dmRes.ok && promotedRow.commenterIgsid) {
+      dmRes = await sendIgDmTextToIgsid(
+        promotedRow.commenterIgsid,
+        dmText,
+        params.entryAccountId
+      );
+    }
+
+    promotedDmSent = dmRes.ok;
+    promotedDmError = dmRes.ok ? undefined : dmRes.error;
+
+    await updateIgCommentQueue({
+      id: promotedRow.id,
+      publicReplyId: pubRes.replyId,
+      privateDmSent: dmRes.ok,
+      privateDmError: dmRes.ok ? "" : dmRes.error || "ส่งแชทคิวใหม่ไม่สำเร็จ",
+    }).catch(() => {});
+
+    if (promotedRow.commenterIgsid && promotedRow.productCode) {
+      await upsertIgDmSession({
+        senderIgsid: promotedRow.commenterIgsid,
+        igHandle: promotedRow.commenterUsername || undefined,
+        itemCodes: [promotedRow.productCode],
+        activePostIds: promotedRow.igPostId ? [promotedRow.igPostId] : [],
+      }).catch(() => {});
+    }
+
+    break;
+  }
+
+  // Notify Telegram Admin group
+  await sendTelegramIgDeletedAndPromotedAlert({
+    reason: params.cancelReason,
+    productCode: res.cancelledRow.productCode || params.targetRow.productCode,
+    productTitle: res.cancelledRow.productTitle || params.targetRow.productTitle,
+    cancelledUsername: res.cancelledRow.commenterUsername || res.cancelledRow.commenterIgsid,
+    cancelledQueueNum: params.targetRow.queueNumber,
+    ccStrikes: res.ccStrikes,
+    promotedUsername: promotedRow?.commenterUsername || promotedRow?.commenterIgsid,
+    promotedFromQueue: promotedRow?.promotedFromQueue ?? 2,
+    promotedDmSent,
+    promotedDmError,
+    replacedByNewCommenter: !promotedRow ? params.replacedByNewCommenter : undefined,
+  }).catch(() => {});
+
+  recordWebhookLog({
+    at: new Date().toISOString(),
+    type: "comment",
+    ref: res.cancelledRow.productCode || "QUEUE",
+    senderId: res.cancelledRow.commenterUsername || res.cancelledRow.commenterIgsid,
+    ok: true,
+    detail: `${
+      params.cancelReason === "deleted_comment"
+        ? `ลบเม้นต์ F (สะสม ${res.ccStrikes} ครั้ง)`
+        : "แอดมินยกเลิกคิว"
+    } [${res.cancelledRow.productCode}]${
+      promotedRow
+        ? ` → เลื่อน @${promotedRow.commenterUsername || promotedRow.commenterIgsid} ขึ้นคิว 1 แล้ว`
+        : ""
+    }`,
+  });
+
+  return {
+    ok: true,
+    cancelledRow: res.cancelledRow,
+    promotedRow: promotedRow ?? null,
+    promotedDmSent,
+    promotedDmError,
+    ccStrikes: res.ccStrikes,
+  };
+}
+
+/**
+ * Revalidates a list of active queue items against live IG comments in parallel.
+ * Any deleted comment is immediately cancelled + triggers Style B auto-promotion of Queue 2 -> Queue 1!
+ */
+export async function revalidateQueueItemsAndAutoPromote(
+  items: IgCommentQueueRecord[],
+  entryAccountId?: string
+): Promise<{
+  checkedCount: number;
+  aliveItems: IgCommentQueueRecord[];
+  deletedItems: IgCommentQueueRecord[];
+  promotedCount: number;
+  promotedHandles: string[];
+}> {
+  const aliveItems: IgCommentQueueRecord[] = [];
+  const deletedItems: IgCommentQueueRecord[] = [];
+  let promotedCount = 0;
+  const promotedHandles: string[] = [];
+
+  // Check in batches of 8 for fast, rate-limit-safe parallel IG Graph lookups
+  for (let i = 0; i < items.length; i += 8) {
+    const batch = items.slice(i, i + 8);
+    const checks = await Promise.all(
+      batch.map(async (row) => {
+        if (row.status !== "queued" && row.status !== "confirmed") {
+          return { row, deleted: false };
+        }
+        const res = await checkIgCommentExists(row.commentId);
+        return { row, deleted: Boolean(res.confirmedDeleted) };
+      })
+    );
+
+    for (const { row, deleted } of checks) {
+      if (!deleted) {
+        aliveItems.push(row);
+        continue;
+      }
+      deletedItems.push(row);
+      const outcome = await cancelQueueAndAutoPromoteNext({
+        targetRow: row,
+        cancelReason: "deleted_comment",
+        entryAccountId,
+      });
+      if (outcome.promotedRow) {
+        promotedCount++;
+        const h = outcome.promotedRow.commenterUsername || outcome.promotedRow.commenterIgsid;
+        if (h) promotedHandles.push(h);
+      }
+    }
+  }
+
+  return {
+    checkedCount: items.length,
+    aliveItems,
+    deletedItems,
+    promotedCount,
+    promotedHandles,
+  };
+}
+
+/**
+ * Admin Action: scans ALL recent active (queued/confirmed within 72h) F-comment queues
+ * against live Instagram comments and auto-cancels deleted ones + auto-promotes Queue 2 -> Queue 1!
+ */
+export async function revalidateAllActiveCommentQueues(): Promise<{
+  checkedCount: number;
+  deletedCount: number;
+  deletedCodes: string[];
+  promotedCount: number;
+  promotedHandles: string[];
+}> {
+  const allActive = await listIgCommentQueues({ limit: 120, onlyActive: true });
+  const cutoffMs = Date.now() - 72 * 60 * 60 * 1000;
+  const candidates = allActive.filter(
+    (q) =>
+      (q.status === "queued" || q.status === "confirmed") &&
+      new Date(q.createdAt).getTime() >= cutoffMs
+  );
+
+  const res = await revalidateQueueItemsAndAutoPromote(candidates);
+  return {
+    checkedCount: res.checkedCount,
+    deletedCount: res.deletedItems.length,
+    deletedCodes: res.deletedItems.map((d) => `${d.productCode} (@${d.commenterUsername || d.commenterIgsid})`),
+    promotedCount: res.promotedCount,
+    promotedHandles: res.promotedHandles,
+  };
+}
+
+/**
  * PART 2: Real-Time IG Comment `F` Queue Bot
- * - Queue 1: Public reply `🤖 คิว 1 รอแอดมินยืนยันครับ ...` + Private Reply DM with Bank Account & Address request + Pre-seed DM session + Telegram alert.
- * - Queue 2+: Public reply `🤖 คิว N รอแอดมินยืนยันครับ ⏳` + Telegram alert.
+ * - Trigger 1: Auto-checks existing queued comments on this post BEFORE assigning queue numbers!
+ *   If previous Queue 1 deleted their comment, cancels them and promotes Queue 2 (or gives this new commenter Queue 1!).
+ * - Queue 1: Public reply + Hold DM ("F เพิ่มได้ หรือพิมพ์ ยืนยัน เพื่อรับยอดรวม + รูป QR") + Telegram alert with CC strike warning.
+ * - Queue 2+: Public reply + Telegram alert with CC strike warning.
  */
 export async function handleIgCommentWebhookEvent(
   value: IgCommentWebhookValue,
@@ -601,6 +903,33 @@ export async function handleIgCommentWebhookEvent(
     });
     return { handled: true, action: "replied_sold" };
   }
+
+  // TRIGGER 1: Before assigning a queue number, check live IG if any existing queued commenter on this post deleted their comment!
+  const existingPostQueues = await listIgPostActiveQueues(igPostId).catch(() => []);
+  if (existingPostQueues.length > 0) {
+    const liveChecks = await Promise.all(
+      existingPostQueues.map(async (row) => ({
+        row,
+        res: await checkIgCommentExists(row.commentId),
+      }))
+    );
+    for (const { row, res: checkRes } of liveChecks) {
+      if (checkRes.confirmedDeleted) {
+        await cancelQueueAndAutoPromoteNext({
+          targetRow: row,
+          cancelReason: "deleted_comment",
+          replacedByNewCommenter: fromUsername || fromId,
+          entryAccountId,
+        });
+      }
+    }
+  }
+
+  // Fetch CC strike history (how many times this commenter previously deleted F comments)
+  const commenterCcStrikes = await getIgCommenterCcStrikes({
+    commenterIgsid: fromId,
+    commenterUsername: fromUsername,
+  }).catch(() => 0);
 
   // Atomically assign queue number in Supabase (pg_advisory_xact_lock prevents race conditions!)
   const enq = await enqueueIgCommentF({
@@ -693,6 +1022,7 @@ export async function handleIgCommentWebhookEvent(
       privateDmError: dmRes.error,
       accumulatedCodes: allAccumCodes,
       accumulatedSubtotal: accSubtotal,
+      ccStrikes: commenterCcStrikes,
     }).catch(() => {});
 
     recordWebhookLog({
@@ -728,6 +1058,7 @@ export async function handleIgCommentWebhookEvent(
     commentText,
     igPermalink: product.igPermalink,
     privateDmSent: false,
+    ccStrikes: commenterCcStrikes,
   }).catch(() => {});
 
   recordWebhookLog({
@@ -836,6 +1167,8 @@ export async function confirmAndSendCustomerQueueBundle(params: {
   overrideIgAccountId?: string;
 }): Promise<{
   ok: boolean;
+  allDeleted?: boolean;
+  deletedCodes?: string[];
   dmSent: boolean;
   qrSent: boolean;
   needsManualCopy?: boolean;
@@ -848,22 +1181,65 @@ export async function confirmAndSendCustomerQueueBundle(params: {
   error?: string;
 }> {
   const settings = await getIgBotSettings();
-  const validItems = params.items.filter((it) => it.status !== "cancelled");
+  const initialValid = params.items.filter((it) => it.status !== "cancelled");
+
+  // TRIGGER 2: Revalidate live IG comments before totaling & generating QR!
+  // Any item whose comment was deleted is automatically excluded from the bill + triggers Queue 2 promotion!
+  const reval = await revalidateQueueItemsAndAutoPromote(
+    initialValid,
+    params.overrideIgAccountId
+  );
+  const deletedCodes = reval.deletedItems.map((d) => d.productCode).filter(Boolean);
+  const validItems = reval.aliveItems;
+
+  const igHandle =
+    initialValid.find((it) => it.commenterUsername)?.commenterUsername?.replace(/^@/, "") || "";
+  const igsid =
+    params.overrideSenderIgsid?.trim() ||
+    initialValid.find((it) => it.commenterIgsid)?.commenterIgsid?.trim() ||
+    "";
+
+  if (validItems.length === 0) {
+    if (params.triggeredBy === "customer" && igsid) {
+      await sendIgDmTextToIgsid(
+        igsid,
+        `ไม่พบรายการคิว 1 ที่ยังเปิดอยู่ครับ (คอมเมนต์ F อาจถูกลบออกไปแล้ว) หากสนใจตัวไหนสามารถไปเม้นต์ F ใหม่ใต้โพสต์ที่ยังว่างได้เลยครับ 🙏`,
+        params.overrideIgAccountId
+      ).catch(() => {});
+    }
+    return {
+      ok: false,
+      allDeleted: true,
+      deletedCodes,
+      dmSent: false,
+      qrSent: false,
+      summaryText: "",
+      qrImageUrl: "",
+      igHandle,
+      subtotal: null,
+      grandTotal: null,
+      itemCodes: [],
+      error:
+        deletedCodes.length > 0
+          ? `ลูกค้าลบเม้นต์ F ไปแล้วทุกรายการ (${deletedCodes.join(", ")}) — ระบบตัดคิวและเลื่อนคิวถัดไปให้แล้วครับ`
+          : "ไม่พบรายการคิวที่ยังเปิดอยู่",
+    };
+  }
+
   const sortedItems = [...validItems].sort(
     (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
   );
-
-  const igHandle =
-    sortedItems.find((it) => it.commenterUsername)?.commenterUsername?.replace(/^@/, "") || "";
-  const igsid =
-    params.overrideSenderIgsid?.trim() ||
-    sortedItems.find((it) => it.commenterIgsid)?.commenterIgsid?.trim() ||
-    "";
 
   const summaryBase = buildCustomerBundleSummaryText({
     items: sortedItems,
     shippingFee: settings.shippingFee,
   });
+
+  const deletedNote =
+    deletedCodes.length > 0
+      ? `\n\n(หมายเหตุ: ตัดรายการ ${deletedCodes.join(", ")} ออกเนื่องจากไม่พบคอมเมนต์ F บนโพสต์แล้ว)`
+      : "";
+  const finalSummaryText = `${summaryBase.text}${deletedNote}`.slice(0, 950);
 
   const qrImageUrl = buildSignedIgQrCardUrl({
     code: summaryBase.codes.join(", ") || "ITEM",
@@ -880,6 +1256,7 @@ export async function confirmAndSendCustomerQueueBundle(params: {
     qrImageUrl,
     includeQrLink: true,
   });
+  const finalFallbackSummaryText = `${summaryWithFallbackLink.text}${deletedNote}`.slice(0, 950);
 
   let dmSent = false;
   let qrSent = false;
@@ -889,7 +1266,7 @@ export async function confirmAndSendCustomerQueueBundle(params: {
   if (igsid) {
     const txtRes = await sendIgDmTextToIgsid(
       igsid,
-      summaryBase.text,
+      finalSummaryText,
       params.overrideIgAccountId
     );
     if (txtRes.ok) {
@@ -924,7 +1301,7 @@ export async function confirmAndSendCustomerQueueBundle(params: {
           summaryBase.grandTotal ? ` · ฿${summaryBase.grandTotal.toLocaleString()}` : ""
         }`,
         subtitle: "สแกน QR โอนเงิน แล้วส่งสลิปพร้อมชื่อ-ที่อยู่-เบอร์โทรในแชทนี้ครับ",
-        fallbackText: summaryWithFallbackLink.text,
+        fallbackText: finalFallbackSummaryText,
         overrideIgAccountId: params.overrideIgAccountId,
       });
       if (prRes.ok) {
@@ -937,7 +1314,7 @@ export async function confirmAndSendCustomerQueueBundle(params: {
     }
   }
 
-  // 3. Persist confirmed status + pre-seed ALL combined item codes into ig_dm_order_sessions!
+  // 3. Persist confirmed status + sync ONLY alive combined item codes into ig_dm_order_sessions!
   await Promise.all(
     sortedItems.map((it) =>
       updateIgCommentQueue({
@@ -954,6 +1331,7 @@ export async function confirmAndSendCustomerQueueBundle(params: {
       igHandle: igHandle || undefined,
       itemCodes: summaryBase.codes,
       activePostIds: sortedItems.map((it) => it.igPostId).filter(Boolean),
+      resetCodes: deletedCodes.length > 0,
     }).catch(() => {});
   }
 
@@ -978,17 +1356,20 @@ export async function confirmAndSendCustomerQueueBundle(params: {
     ok: dmSent,
     detail: `${
       params.triggeredBy === "customer" ? 'ลูกค้าพิมพ์ "ยืนยัน"' : "แอดมินกดยืนยันรวมยอด"
-    } ${sortedItems.length} ชิ้น (${summaryBase.codes.join(", ")}) — ส่งแชท+QR: ${
+    } ${sortedItems.length} ชิ้น (${summaryBase.codes.join(", ")})${
+      deletedCodes.length > 0 ? ` [ตัดตัวลบเม้นต์: ${deletedCodes.join(", ")}]` : ""
+    } — ส่งแชท+QR: ${
       dmSent ? (qrSent ? "สำเร็จครบ" : "ส่งข้อความแล้ว") : dmError || "ไม่สำเร็จ"
     }`,
   });
 
   return {
     ok: true,
+    deletedCodes,
     dmSent,
     qrSent,
     needsManualCopy: !dmSent,
-    summaryText: summaryWithFallbackLink.text,
+    summaryText: finalFallbackSummaryText,
     qrImageUrl,
     igHandle,
     subtotal: summaryBase.subtotal,

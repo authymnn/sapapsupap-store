@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   Bot,
   Check,
   CheckCircle2,
@@ -14,6 +15,7 @@ import {
   RefreshCw,
   Save,
   Send,
+  ShieldAlert,
   Sparkles,
   X,
   XCircle,
@@ -43,6 +45,9 @@ interface IgCommentQueueRecord {
   publicReplyId?: string;
   privateDmSent: boolean;
   privateDmError?: string;
+  cancelReason?: string;
+  promotedFromQueue?: number | null;
+  ccStrikes?: number;
   createdAt: string;
 }
 
@@ -99,6 +104,7 @@ export default function AdminIgBotPanel({
 }) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [revalidating, setRevalidating] = useState(false);
   const [busyQueueId, setBusyQueueId] = useState<number | null>(null);
   const [busyBundleKey, setBusyBundleKey] = useState<string | null>(null);
   const [settings, setSettings] = useState<IgBotSettings | null>(null);
@@ -156,6 +162,7 @@ export default function AdminIgBotPanel({
         items: IgCommentQueueRecord[];
         subtotal: number;
         allPriced: boolean;
+        ccStrikes: number;
         latestAt: string;
       }
     >();
@@ -174,6 +181,7 @@ export default function AdminIgBotPanel({
           items: [q],
           subtotal: q.productPrice ?? 0,
           allPriced: typeof q.productPrice === "number" && q.productPrice > 0,
+          ccStrikes: q.ccStrikes ?? 0,
           latestAt: q.createdAt,
         });
       } else {
@@ -181,6 +189,7 @@ export default function AdminIgBotPanel({
         existing.subtotal += q.productPrice ?? 0;
         existing.allPriced =
           existing.allPriced && typeof q.productPrice === "number" && q.productPrice > 0;
+        existing.ccStrikes = Math.max(existing.ccStrikes, q.ccStrikes ?? 0);
         if (!existing.igHandle && handle) existing.igHandle = handle;
         if (new Date(q.createdAt).getTime() > new Date(existing.latestAt).getTime()) {
           existing.latestAt = q.createdAt;
@@ -270,6 +279,8 @@ export default function AdminIgBotPanel({
       });
       const data = (await res.json()) as {
         ok?: boolean;
+        allDeleted?: boolean;
+        deletedCodes?: string[];
         dmSent?: boolean;
         qrSent?: boolean;
         needsManualCopy?: boolean;
@@ -288,10 +299,16 @@ export default function AdminIgBotPanel({
         return;
       }
 
+      const deletedSuffix =
+        data.deletedCodes && data.deletedCodes.length > 0
+          ? ` (ตัดตัวที่ลูกค้าลบเม้นต์ออกอัตโนมัติ: ${data.deletedCodes.join(", ")})`
+          : "";
+      const activeCount = data.itemCodes?.length ?? items.length;
+
       if (data.dmSent) {
-        const msg = `ยืนยันรวม ${items.length} ชิ้น + ส่งยอดและรูป QR ให้ @${
+        const msg = `ยืนยันรวม ${activeCount} ชิ้น + ส่งยอดและรูป QR ให้ @${
           igHandle || "ลูกค้า"
-        } ในแชท IG เรียบร้อยแล้ว!`;
+        } ในแชท IG เรียบร้อยแล้ว!${deletedSuffix}`;
         setFeedback({ type: "success", text: msg });
         onToast?.(msg);
       } else if (data.needsManualCopy && data.summaryText && data.qrImageUrl) {
@@ -306,13 +323,56 @@ export default function AdminIgBotPanel({
             data.error ||
             "ลูกค้ายังไม่เคยพิมพ์ตอบกลับในแชท (ติดกรอบ 24 ชม. ของ Meta) — แอดมินกดก๊อปข้อความ & เปิดรูป QR ด้านล่างส่งได้ทันทีครับ",
         });
-        const msg = `บันทึกยืนยันรวม ${items.length} ชิ้นแล้ว (กดก๊อปส่งในแชท @${
+        const msg = `บันทึกยืนยันรวม ${activeCount} ชิ้นแล้ว (กดก๊อปส่งในแชท @${
           igHandle || "ลูกค้า"
-        } ด้านล่างได้เลย)`;
+        } ด้านล่างได้เลย)${deletedSuffix}`;
         setFeedback({ type: "success", text: msg });
       }
     } finally {
       setBusyBundleKey(null);
+    }
+  };
+
+  const handleRevalidateComments = async () => {
+    setRevalidating(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/admin/ig-bot", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "revalidate_queues" }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        checkedCount?: number;
+        deletedCount?: number;
+        deletedCodes?: string[];
+        promotedCount?: number;
+        promotedHandles?: string[];
+        queues?: IgCommentQueueRecord[];
+        error?: string;
+      };
+      if (Array.isArray(data.queues)) setQueues(data.queues);
+      if (!res.ok || !data.ok) {
+        setFeedback({ type: "error", text: data.error || "ตรวจเช็กเม้นต์จริงไม่สำเร็จ" });
+        return;
+      }
+      const msg =
+        (data.deletedCount ?? 0) > 0
+          ? `ตรวจเม้นต์จริง ${data.checkedCount ?? 0} คิว · พบคนลบเม้นต์ ${
+              data.deletedCount
+            } รายการ (${(data.deletedCodes ?? []).join(", ")})${
+              (data.promotedCount ?? 0) > 0
+                ? ` → เลื่อนคิว 2 อัตโนมัติ ${data.promotedCount} คน (@${(
+                    data.promotedHandles ?? []
+                  ).join(", @")}) แล้ว!`
+                : " → ตัดคิวออกแล้ว"
+            }`
+          : `ตรวจเม้นต์จริงบน IG ครบ ${data.checkedCount ?? 0} คิวแล้ว — ทุกคอมเมนต์ยังอยู่ครบ ไม่มีใครลบเม้นต์ครับ ✅`;
+      setFeedback({ type: "success", text: msg });
+      onToast?.(msg);
+    } finally {
+      setRevalidating(false);
     }
   };
 
@@ -331,6 +391,8 @@ export default function AdminIgBotPanel({
       });
       const data = (await res.json()) as {
         ok?: boolean;
+        promotedHandle?: string | null;
+        promotedDmSent?: boolean;
         queues?: IgCommentQueueRecord[];
         error?: string;
       };
@@ -338,8 +400,13 @@ export default function AdminIgBotPanel({
       if (!res.ok || !data.ok) {
         setFeedback({ type: "error", text: data.error || "ดำเนินการไม่สำเร็จ" });
       } else {
-        setFeedback({ type: "success", text: successMsg });
-        onToast?.(successMsg);
+        const finalMsg = data.promotedHandle
+          ? `${successMsg} → เลื่อน @${data.promotedHandle} ขึ้นเป็นคิว 1${
+              data.promotedDmSent ? " + ทักแชทให้แล้ว!" : " แล้ว!"
+            }`
+          : successMsg;
+        setFeedback({ type: "success", text: finalMsg });
+        onToast?.(finalMsg);
       }
     } finally {
       setBusyQueueId(null);
@@ -375,15 +442,31 @@ export default function AdminIgBotPanel({
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => void loadData()}
-            disabled={loading}
-            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-1.5 text-xs font-bold text-[#181715] transition hover:border-[#181715] disabled:opacity-50 dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            <span>รีเฟรชคิว</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => void handleRevalidateComments()}
+              disabled={revalidating || loading}
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200"
+            >
+              {revalidating ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <ShieldAlert className="h-3.5 w-3.5" />
+              )}
+              <span>{revalidating ? "กำลังเช็กเม้นต์..." : "เช็กเม้นต์ลบ + เลื่อนคิว"}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void loadData()}
+              disabled={loading}
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-1.5 text-xs font-bold text-[#181715] transition hover:border-[#181715] disabled:opacity-50 dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+              <span>รีเฟรชคิว</span>
+            </button>
+          </div>
         </div>
 
         {/* Two ON/OFF Toggle Cards */}
@@ -650,6 +733,12 @@ export default function AdminIgBotPanel({
                       <span className="rounded-full bg-[#181715] px-2.5 py-0.5 text-[11px] font-extrabold text-white dark:bg-[#F3EFE8] dark:text-[#111110]">
                         {bundle.items.length} ชิ้น
                       </span>
+                      {bundle.ccStrikes > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-rose-300 bg-rose-50 px-2 py-0.5 text-[10.5px] font-extrabold text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
+                          <AlertTriangle className="h-3 w-3" />
+                          <span>เคยลบเม้นต์ {bundle.ccStrikes} ครั้ง</span>
+                        </span>
+                      )}
                       <span className="text-xs font-extrabold text-emerald-800 dark:text-emerald-300">
                         {grandTotal !== null
                           ? `รวมส่ง ฿${grandTotal.toLocaleString()} (สินค้า ฿${bundle.subtotal.toLocaleString()} + ส่ง ฿${shipFee})`
@@ -786,10 +875,27 @@ export default function AdminIgBotPanel({
                         </span>
                       ) : null}
                       <span
-                        className={`rounded-full border px-2 py-0.5 text-[10.5px] font-bold ${statusMeta.cls}`}
+                        className={`rounded-full border px-2 py-0.5 text-[10.5px] font-bold ${
+                          q.status === "cancelled" && q.cancelReason === "deleted_comment"
+                            ? "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
+                            : statusMeta.cls
+                        }`}
                       >
-                        {statusMeta.label}
+                        {q.status === "cancelled" && q.cancelReason === "deleted_comment"
+                          ? "ลบเม้นต์หนี (ตัดคิวแล้ว)"
+                          : statusMeta.label}
                       </span>
+                      {q.promotedFromQueue && q.promotedFromQueue > 1 && (
+                        <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200">
+                          เลื่อนจากคิว {q.promotedFromQueue} → คิว 1
+                        </span>
+                      )}
+                      {(q.ccStrikes ?? 0) > 0 && (
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                          <AlertTriangle className="h-2.5 w-2.5" />
+                          <span>ลบเม้นต์ {q.ccStrikes} ครั้ง</span>
+                        </span>
+                      )}
                     </div>
 
                     <p className="text-xs text-stone-700 dark:text-stone-300">
