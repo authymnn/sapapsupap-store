@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
+import { maybeRunOpportunistic1hReminders } from "@/lib/ig-automation";
 import {
   trackWebAnalyticsEvent,
   type WebAnalyticsEventType,
@@ -89,6 +90,12 @@ export async function POST(req: Request) {
       productCode,
       heartbeatOnly,
     });
+
+    if (eventType === "page_view") {
+      after(async () => {
+        await maybeRunOpportunistic1hReminders().catch(() => {});
+      });
+    }
 
     return NextResponse.json(
       { ok: true },

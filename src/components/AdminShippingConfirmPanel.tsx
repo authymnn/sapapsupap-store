@@ -424,6 +424,30 @@ export function AdminShippingConfirmPanel({
     });
   };
 
+  const persistManualSentInDb = useCallback(
+    async (entryId: string, markManualSent: boolean) => {
+      try {
+        const res = await fetch("/api/admin/shipping-confirm", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ entryIds: [entryId], markManualSent }),
+        });
+        const data = await res.json().catch(() => null);
+        if (res.ok && data?.ok && Array.isArray(data.dispatches) && data.dispatches[0]) {
+          const saved: ShippingDispatchRecord = data.dispatches[0];
+          setDispatches((prev) => {
+            const next = prev.map((d) => (d.entryId === saved.entryId ? saved : d));
+            notifyParent(entries, next, lastIgSyncAt);
+            return next;
+          });
+        }
+      } catch {
+        // ignore network hiccup on background manual tick
+      }
+    },
+    [entries, lastIgSyncAt, notifyParent]
+  );
+
   const handleCopy = async (key: string, text: string) => {
     const ok = await copyTextReliable(text);
     if (ok) {
@@ -822,7 +846,7 @@ export function AdminShippingConfirmPanel({
                     : `เลือกทั้งหมด (${unshippedEntries.length})`}
                 </button>
                 <span className="font-semibold text-stone-500 dark:text-stone-400">
-                  เลือกแล้ว <strong className="text-[#181715] dark:text-white">{numberedSelected.length}</strong> ออเดอร์ (รันเลข 1 → {numberedSelected.length})
+                  เลือกแล้ว <strong className="text-[#181715] dark:text-white">{numberedSelected.length}</strong> แชท (ติ๊กเลือกเฉพาะคนที่จัดส่งแล้วได้)
                 </span>
               </div>
 
@@ -917,7 +941,7 @@ export function AdminShippingConfirmPanel({
                 <span>
                   {confirmingAll
                     ? "กำลังยืนยัน & แจ้งแชท IG ลูกค้า..."
-                    : `ยืนยันจัดส่งแล้ว (${numberedSelected.length}) + แจ้งแชท IG`}
+                    : `ยืนยันจัดส่งแล้ว + ส่งแชท IG ที่เลือก (${numberedSelected.length} แชท)`}
                 </span>
               </button>
             </div>
@@ -970,7 +994,9 @@ export function AdminShippingConfirmPanel({
                   <p className="mt-0.5 text-[11px] text-amber-900/90 dark:text-amber-200/80">
                     แชทที่ยังไม่แจ้ง:{" "}
                     {failedRows
-                      .map((r) => (r.igHandle ? `@${r.igHandle}` : r.customerName))
+                      .map((r) =>
+                        r.igHandle ? `@${r.igHandle} (${r.customerName})` : r.customerName
+                      )
                       .join(", ")}
                   </p>
                 )}
@@ -1131,17 +1157,21 @@ export function AdminShippingConfirmPanel({
                         >
                           {entry.source === "web" ? `เว็บ ${entry.orderRef}` : "แชท IG"}
                         </span>
-                        <span className="font-extrabold text-[#181715] dark:text-[#F5F2EB]">
-                          {entry.customerName}
-                        </span>
+                        {entry.igHandle ? (
+                          <span className="font-extrabold text-pink-700 dark:text-pink-400">
+                            @{entry.igHandle}{" "}
+                            <span className="text-[#181715] dark:text-[#F5F2EB]">
+                              ({entry.customerName})
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                            {entry.customerName}
+                          </span>
+                        )}
                         <span className="font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
                           {entry.phone}
                         </span>
-                        {entry.igHandle && (
-                          <span className="text-[11px] font-semibold text-pink-700 dark:text-pink-400">
-                            @{entry.igHandle}
-                          </span>
-                        )}
                       </div>
 
                       <div className="flex items-center gap-1.5">
@@ -1579,12 +1609,16 @@ export function AdminShippingConfirmPanel({
                             <span className="flex h-5 min-w-5 items-center justify-center rounded-md bg-[#181715] px-1 text-[10px] font-extrabold text-white dark:bg-[#F3EFE8] dark:text-[#111110]">
                               {idx + 1}
                             </span>
-                            <span className="font-extrabold text-[#181715] dark:text-white">
-                              {r.customerName}
-                            </span>
-                            {r.igHandle && (
-                              <span className="font-bold text-pink-700 dark:text-pink-400">
-                                @{r.igHandle}
+                            {r.igHandle ? (
+                              <span className="font-extrabold text-pink-700 dark:text-pink-400">
+                                @{r.igHandle}{" "}
+                                <span className="text-[#181715] dark:text-white">
+                                  ({r.customerName})
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="font-extrabold text-[#181715] dark:text-white">
+                                {r.customerName}
                               </span>
                             )}
                             {r.itemCodes && r.itemCodes.length > 0 && (
@@ -1607,21 +1641,23 @@ export function AdminShippingConfirmPanel({
 
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => {
+                            const nextDone = !isDone;
                             setManualSentIds((prev) => {
                               const next = new Set(prev);
-                              if (next.has(r.entryId)) next.delete(r.entryId);
-                              else next.add(r.entryId);
+                              if (nextDone) next.add(r.entryId);
+                              else next.delete(r.entryId);
                               return next;
-                            })
-                          }
+                            });
+                            void persistManualSentInDb(r.entryId, nextDone);
+                          }}
                           className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10.5px] font-extrabold transition ${
                             isDone
                               ? "bg-emerald-600 text-white"
                               : "bg-white text-stone-500 ring-1 ring-stone-300 dark:bg-[#22201D] dark:text-stone-300 dark:ring-[#34312D]"
                           }`}
                         >
-                          {isDone ? "✓ เปิดแชทแล้ว" : "ยังไม่ส่ง"}
+                          {isDone ? "✓ แจ้งแล้ว" : "ยังไม่ส่ง"}
                         </button>
                       </div>
 
@@ -1634,6 +1670,7 @@ export function AdminShippingConfirmPanel({
                           type="button"
                           onClick={() => {
                             setManualSentIds((prev) => new Set(prev).add(r.entryId));
+                            void persistManualSentInDb(r.entryId, true);
                             handleCopyAndOpenIgChat(
                               `modal_open_${r.entryId}`,
                               r.igHandle,

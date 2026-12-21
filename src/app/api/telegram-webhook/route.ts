@@ -4,6 +4,7 @@ import {
   cancelQueueAndAutoPromoteNext,
   confirmAndSendCustomerQueueBundle,
   revalidateAllActiveCommentQueues,
+  runIdleQueue1HourReminders,
   sendPaymentDmToQueuedCommenter,
 } from "@/lib/ig-automation";
 import { scanConfirmedIgDmOrdersForBatch } from "@/lib/ig-dm-importer";
@@ -11,6 +12,7 @@ import { generatePackingPhotoSheets, type PackingPhotoOrderInput } from "@/lib/p
 import {
   answerTelegramCallbackQuery,
   editTelegramMessageReplyMarkup,
+  formatHandleWithName,
   getTelegramWebhookSecret,
   replyTelegramHtmlMessage,
   replyTelegramPhotoBuffer,
@@ -93,7 +95,14 @@ function extractCodeFromText(text: string): string | null {
 }
 
 function parseTelegramAdminCommand(rawText: string): {
-  cmd: "confirm" | "cancel" | "list_queues" | "check_deleted" | "pending_shipping" | null;
+  cmd:
+    | "confirm"
+    | "cancel"
+    | "list_queues"
+    | "check_deleted"
+    | "pending_shipping"
+    | "remind_idle"
+    | null;
   argHandle?: string;
   argCode?: string;
   argHours?: number;
@@ -133,6 +142,10 @@ function parseTelegramAdminCommand(rawText: string): {
 
   if (/^\/(?:เช็กเม้นต์|เช็คเม้นต์|check|revalidate)$/i.test(first)) {
     return { cmd: "check_deleted" };
+  }
+
+  if (/^\/(?:remind|จี้คิว|ทวงคิว|จี้ถาม)$/i.test(first)) {
+    return { cmd: "remind_idle" };
   }
 
   if (/^\/(?:pending|รอส่ง|รอจัดส่ง|โอนแล้ว|ออเดอร์|orders|shipping|ship)$/i.test(first)) {
@@ -311,7 +324,13 @@ async function sendPendingShippingSummaryToTelegram(params: {
       .replace(/^ที่อยู่จัดส่ง\s*[:：]?\s*\r?\n?/, "")
       .trim();
     const headerNote =
-      o.source === "web" ? ` (${o.orderRef})` : o.igHandle ? ` (@${o.igHandle})` : "";
+      o.source === "web"
+        ? o.igHandle
+          ? ` (${o.orderRef} · ${formatHandleWithName(o.igHandle, o.customerName)})`
+          : ` (${o.orderRef})`
+        : o.igHandle
+        ? ` (${formatHandleWithName(o.igHandle, o.customerName)})`
+        : "";
     return `${num}.${headerNote}\nที่อยู่จัดส่ง:\n${cleanBlk}`;
   });
 
@@ -370,6 +389,7 @@ async function sendConfirmOutcomeReply(params: {
 }): Promise<void> {
   const { outcome, chatId, replyToMessageId, shippingFee } = params;
   const handle = outcome.igHandle.replace(/^@/, "");
+  const customerDisplay = formatHandleWithName(handle, outcome.customerName);
   const validHandle = /^[a-zA-Z0-9._]{2,35}$/.test(handle) ? handle : "";
 
   if (!outcome.ok) {
@@ -403,7 +423,7 @@ async function sendConfirmOutcomeReply(params: {
       replyToMessageId,
       text: [
         `✅ <b>ยืนยันรวมยอด ${outcome.itemCodes.length} ชิ้นเรียบร้อย!</b>`,
-        `• ลูกค้า: <b>@${escapeHtml(handle || "ลูกค้า IG")}</b>`,
+        `• ลูกค้า: <b>${escapeHtml(customerDisplay)}</b>`,
         `• รายการ: <code>${escapeHtml(outcome.itemCodes.join(", "))}</code>`,
         totalLine,
         outcome.qrSent
@@ -440,8 +460,8 @@ async function sendConfirmOutcomeReply(params: {
       photoBuffer: qrBuf,
       filename: `qr-${outcome.itemCodes.join("-") || "order"}.png`,
       caption: [
-        `✅ <b>บันทึกยืนยันรวม ${outcome.itemCodes.length} ชิ้นให้ @${escapeHtml(
-          handle || "ลูกค้า"
+        `✅ <b>บันทึกยืนยันรวม ${outcome.itemCodes.length} ชิ้นให้ ${escapeHtml(
+          customerDisplay
         )} แล้ว</b>`,
         `⚠️ ส่งแชท IG อัตโนมัติไม่สำเร็จ (${escapeHtml(
           outcome.error || "ลูกค้ายังไม่เคยตอบกลับในแชท ติดกรอบ 24 ชม. ของ Meta"
@@ -457,7 +477,7 @@ async function sendConfirmOutcomeReply(params: {
     replyMarkup: fallbackReplyMarkup,
     text:
       [
-        `📋 <b>ข้อความสรุปยอดให้ @${escapeHtml(handle || "ลูกค้า")} (แตะเพื่อก๊อป):</b>`,
+        `📋 <b>ข้อความสรุปยอดให้ ${escapeHtml(customerDisplay)} (แตะเพื่อก๊อป):</b>`,
         `<pre>${escapeHtml(outcome.summaryText)}</pre>`,
       ].join("\n") + deletedNote,
   });
@@ -711,18 +731,22 @@ async function processTelegramUpdate(update: TgUpdate): Promise<void> {
         });
       }
 
+      const targetDisplay = formatHandleWithName(target.commenterUsername, target.commenterName);
       const promHandle =
         outcome.promotedRow?.commenterUsername || outcome.promotedRow?.commenterIgsid || "";
+      const promDisplay = promHandle
+        ? formatHandleWithName(promHandle, outcome.promotedRow?.commenterName)
+        : "";
       await replyTelegramHtmlMessage({
         chatId,
         replyToMessageId: msgId,
         text: [
-          `❌ <b>ยกเลิกคิว [${escapeHtml(target.productCode)}] ของ @${escapeHtml(
-            target.commenterUsername.replace(/^@/, "")
+          `❌ <b>ยกเลิกคิว [${escapeHtml(target.productCode)}] ของ ${escapeHtml(
+            targetDisplay
           )} แล้ว</b>`,
           promHandle
-            ? `⚡ <b>เลื่อนคิวอัตโนมัติ:</b> เลื่อน <b>@${escapeHtml(
-                promHandle.replace(/^@/, "")
+            ? `⚡ <b>เลื่อนคิวอัตโนมัติ:</b> เลื่อน <b>${escapeHtml(
+                promDisplay
               )}</b> ขึ้นเป็น <b>คิว 1</b>${
                 outcome.promotedDmSent ? " + ตอบใต้เม้นต์และทักแชทแล้ว!" : " แล้ว!"
               }`
@@ -745,18 +769,17 @@ async function processTelegramUpdate(update: TgUpdate): Promise<void> {
         return;
       }
       const res = await sendPaymentDmToQueuedCommenter(target);
+      const targetDisplay = formatHandleWithName(target.commenterUsername, target.commenterName);
       await replyTelegramHtmlMessage({
         chatId,
         replyToMessageId: msgId,
         text: res.ok
-          ? `✅ ส่งรูป QR ถุงเงินให้ <b>@${escapeHtml(
-              target.commenterUsername.replace(/^@/, "")
-            )}</b> (คิว ${target.queueNumber} · <code>${escapeHtml(
-              target.productCode
-            )}</code>) ในแชท IG เรียบร้อยแล้ว!`
-          : `⚠️ ส่งรูป QR ให้ @${escapeHtml(
-              target.commenterUsername.replace(/^@/, "")
-            )} ไม่สำเร็จ (${escapeHtml(res.error || "Meta ปฏิเสธ")})`,
+          ? `✅ ส่งรูป QR ถุงเงินให้ <b>${escapeHtml(targetDisplay)}</b> (คิว ${
+              target.queueNumber
+            } · <code>${escapeHtml(target.productCode)}</code>) ในแชท IG เรียบร้อยแล้ว!`
+          : `⚠️ ส่งรูป QR ให้ ${escapeHtml(targetDisplay)} ไม่สำเร็จ (${escapeHtml(
+              res.error || "Meta ปฏิเสธ"
+            )})`,
       });
       return;
     }
@@ -817,13 +840,15 @@ async function processTelegramUpdate(update: TgUpdate): Promise<void> {
     let i = 1;
     for (const [handle, items] of byCustomer.entries()) {
       const codes = items.map((x) => x.productCode).join(", ");
+      const custName = items.find((x) => x.commenterName)?.commenterName;
+      const display = formatHandleWithName(handle, custName);
       const sub = items.reduce((s, x) => s + (x.productPrice ?? 0), 0);
       const allPriced = items.every((x) => typeof x.productPrice === "number" && x.productPrice > 0);
       const totalStr = allPriced
         ? ` · รวมส่ง ฿${(sub + settings.shippingFee).toLocaleString()}`
         : "";
       lines.push(
-        `${i}. <b>@${escapeHtml(handle)}</b> (${items.length} ชิ้น): <code>${escapeHtml(
+        `${i}. <b>${escapeHtml(display)}</b> (${items.length} ชิ้น): <code>${escapeHtml(
           codes
         )}</code>${totalStr}`
       );
@@ -834,6 +859,26 @@ async function processTelegramUpdate(update: TgUpdate): Promise<void> {
       chatId,
       replyToMessageId: msg.message_id,
       text: lines.join("\n"),
+    });
+    return;
+  }
+
+  // Command: /remind or /จี้คิว
+  if (parsed.cmd === "remind_idle") {
+    const res = await runIdleQueue1HourReminders();
+    await replyTelegramHtmlMessage({
+      chatId,
+      replyToMessageId: msg.message_id,
+      text:
+        res.telegramNotifiedCount > 0 || res.dmRemindedCount > 0
+          ? `⏰ <b>ตรวจคิว F ค้างเกิน 1 ชม. แล้ว ${res.customersChecked} คน</b>\n• ทักถามซ้ำในแชท IG แล้ว: <b>${res.dmRemindedCount}</b> คน\n• แจ้งเตือนพร้อมปุ่มกดในกลุ่มนี้: <b>${res.telegramNotifiedCount}</b> รายการ${
+              res.deletedCount > 0
+                ? `\n• พบคนลบเม้นต์และตัดคิวอัตโนมัติ: <b>${res.deletedCount}</b> รายการ`
+                : ""
+            }`
+          : res.deletedCount > 0
+          ? `🛡️ พบคนลบเม้นต์ ${res.deletedCount} รายการ (ตัดคิว/เลื่อนคิว 2 อัตโนมัติแล้ว) · ยังไม่มีคิวค้างเกิน 1 ชม. ที่ต้องทักถามเพิ่มครับ`
+          : `✅ ยังไม่มีลูกค้าที่ F เกิน 1 ชม. แล้วยังไม่ยืนยันครับ`,
     });
     return;
   }
@@ -950,19 +995,23 @@ async function processTelegramUpdate(update: TgUpdate): Promise<void> {
       cancelReason: "admin_cancelled",
       skipTelegramAlert: true,
     });
+    const targetDisplay = formatHandleWithName(target.commenterUsername, target.commenterName);
     const promHandle =
       outcome.promotedRow?.commenterUsername || outcome.promotedRow?.commenterIgsid || "";
+    const promDisplay = promHandle
+      ? formatHandleWithName(promHandle, outcome.promotedRow?.commenterName)
+      : "";
 
     await replyTelegramHtmlMessage({
       chatId,
       replyToMessageId: msg.message_id,
       text: [
-        `❌ <b>ยกเลิกคิว [${escapeHtml(target.productCode)}] ของ @${escapeHtml(
-          target.commenterUsername.replace(/^@/, "")
+        `❌ <b>ยกเลิกคิว [${escapeHtml(target.productCode)}] ของ ${escapeHtml(
+          targetDisplay
         )} แล้ว</b>`,
         promHandle
-          ? `⚡ <b>เลื่อนคิวอัตโนมัติ:</b> เลื่อน <b>@${escapeHtml(
-              promHandle.replace(/^@/, "")
+          ? `⚡ <b>เลื่อนคิวอัตโนมัติ:</b> เลื่อน <b>${escapeHtml(
+              promDisplay
             )}</b> ขึ้นเป็น <b>คิว 1</b>${
               outcome.promotedDmSent ? " + ตอบใต้เม้นต์และทักแชทแล้ว!" : " แล้ว!"
             }`

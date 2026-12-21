@@ -1,10 +1,12 @@
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { requireAdminAuth } from "@/lib/admin-auth";
 import { getRecentWebhookLogs } from "@/lib/cart-orders";
 import {
   cancelQueueAndAutoPromoteNext,
   confirmAndSendCustomerQueueBundle,
+  maybeRunOpportunistic1hReminders,
   revalidateAllActiveCommentQueues,
+  runIdleQueue1HourReminders,
   sendPaymentDmToQueuedCommenter,
 } from "@/lib/ig-automation";
 import { buildSignedIgQrCardUrl } from "@/lib/ig-qr-card";
@@ -26,6 +28,10 @@ export async function GET() {
     getIgBotSettings(),
     listIgCommentQueues({ limit: 80 }),
   ]);
+
+  after(async () => {
+    await maybeRunOpportunistic1hReminders().catch(() => {});
+  });
 
   const qrPreviewUrl = buildSignedIgQrCardUrl(
     {
@@ -71,6 +77,15 @@ export async function PATCH(req: Request) {
     });
   }
 
+  if (action === "run_1h_reminders") {
+    const result = await runIdleQueue1HourReminders();
+    const updatedQueues = await listIgCommentQueues({ limit: 80 });
+    return NextResponse.json({
+      ...result,
+      queues: updatedQueues,
+    });
+  }
+
   if (action === "confirm_and_send_bundle") {
     const rawIds = Array.isArray(body.queueIds) ? body.queueIds : [];
     const queueIds = rawIds
@@ -110,6 +125,7 @@ export async function PATCH(req: Request) {
       summaryText: res.summaryText,
       qrImageUrl: res.qrImageUrl,
       igHandle: res.igHandle,
+      customerName: res.customerName,
       subtotal: res.subtotal,
       grandTotal: res.grandTotal,
       itemCodes: res.itemCodes,
@@ -186,6 +202,8 @@ export async function PATCH(req: Request) {
   const patch: {
     enableCommentFBot?: boolean;
     enableDmAutoSummary?: boolean;
+    enable1hReminder?: boolean;
+    enableAdminEchoConfirm?: boolean;
     bankAccountInfo?: string;
     shippingFee?: number;
   } = {};
@@ -195,6 +213,12 @@ export async function PATCH(req: Request) {
   }
   if (typeof body.enableDmAutoSummary === "boolean") {
     patch.enableDmAutoSummary = body.enableDmAutoSummary;
+  }
+  if (typeof body.enable1hReminder === "boolean") {
+    patch.enable1hReminder = body.enable1hReminder;
+  }
+  if (typeof body.enableAdminEchoConfirm === "boolean") {
+    patch.enableAdminEchoConfirm = body.enableAdminEchoConfirm;
   }
   if (typeof body.bankAccountInfo === "string") {
     patch.bankAccountInfo = body.bankAccountInfo.slice(0, 700);

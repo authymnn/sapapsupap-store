@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertCircle,
   Check,
   CheckCircle2,
   Clock,
@@ -22,6 +23,7 @@ import {
   Send,
   Truck,
   Users,
+  X,
   XCircle,
 } from "lucide-react";
 import type {
@@ -34,6 +36,7 @@ import {
   buildLocalShippedMessage,
   copyTextReliable,
   getIgDirectChatUrl,
+  type DispatchFeedbackRow,
   type ShippingQueueSyncSummary,
 } from "./AdminShippingConfirmPanel";
 import { CustomerDetailModal } from "./CustomerDetailModal";
@@ -127,6 +130,12 @@ export function AdminOrdersPanel({
   const [subTab, setSubTab] = useState<"pending" | "shipping" | "history" | "customers">("shipping");
   const userChoseTabRef = useRef(false);
   const [historyFilter, setHistoryFilter] = useState<"shipped" | "web_all" | "cancelled">("shipped");
+  const [shippedDmFilter, setShippedDmFilter] = useState<"all" | "unsent" | "sent">("all");
+  const [selectedDispatchIds, setSelectedDispatchIds] = useState<Set<string>>(new Set());
+  const [bulkSendingDispatches, setBulkSendingDispatches] = useState(false);
+  const [markingManualDispatches, setMarkingManualDispatches] = useState(false);
+  const [bulkDispatchResults, setBulkDispatchResults] = useState<DispatchFeedbackRow[]>([]);
+  const [bulkDispatchModalOpen, setBulkDispatchModalOpen] = useState(false);
   const [orders, setOrders] = useState<WebOrderRecord[]>([]);
   const [dispatches, setDispatches] = useState<ShippingDispatchRecord[]>([]);
   const [readyToShipCount, setReadyToShipCount] = useState<number>(0);
@@ -450,13 +459,142 @@ export function AdminOrdersPanel({
       setFeedback({
         type: r?.sent ? "ok" : "err",
         text: r?.sent
-          ? `ส่งแจ้งจัดส่งเข้าแชท IG ${d.igHandle ? `@${d.igHandle}` : d.customerName} แล้ว!`
+          ? `ส่งแจ้งจัดส่งเข้าแชท IG ${
+              d.igHandle ? `@${d.igHandle} (${d.customerName})` : d.customerName
+            } แล้ว!`
           : `ติดกฎ Meta (${r?.reason === "outside_24h" ? "เกิน 24 ชม." : "ไม่พบห้องแชท"}) — กดปุ่ม "ก๊อป+เปิดแชท" เพื่อวางส่งเองได้เลย`,
       });
     } catch {
       setFeedback({ type: "err", text: "เชื่อมต่อไม่สำเร็จ" });
     } finally {
       setBusyDispatchId(null);
+    }
+  };
+
+  const toggleSelectDispatch = (entryId: string) => {
+    setSelectedDispatchIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(entryId)) next.delete(entryId);
+      else next.add(entryId);
+      return next;
+    });
+  };
+
+  const handleMarkDispatchesManualSent = async (entryIds: string[], markManualSent = true) => {
+    if (entryIds.length === 0) return;
+    setMarkingManualDispatches(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/admin/shipping-confirm", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entryIds, markManualSent }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        setFeedback({ type: "err", text: data?.error || "อัปเดตสถานะแจ้งแชทไม่สำเร็จ" });
+        return;
+      }
+      const updatedMap = new Map<string, ShippingDispatchRecord>();
+      for (const d of (data.dispatches || []) as ShippingDispatchRecord[]) {
+        updatedMap.set(d.entryId, d);
+      }
+      setDispatches((prev) => prev.map((x) => updatedMap.get(x.entryId) ?? x));
+      setSelectedDispatchIds((prev) => {
+        const next = new Set(prev);
+        for (const id of entryIds) next.delete(id);
+        return next;
+      });
+      setBulkDispatchResults((prev) =>
+        prev.map((row) =>
+          updatedMap.has(row.entryId)
+            ? { ...row, sent: markManualSent, reason: markManualSent ? "manual_sent" : row.reason }
+            : row
+        )
+      );
+      setFeedback({
+        type: "ok",
+        text: markManualSent
+          ? `ติ๊กสถานะ "แจ้งแชทลูกค้าแล้ว" ให้ ${updatedMap.size} รายการเรียบร้อย`
+          : `เปลี่ยนกลับเป็น "ยังไม่ได้แจ้งแชท" ให้ ${updatedMap.size} รายการแล้ว`,
+      });
+    } catch {
+      setFeedback({ type: "err", text: "เชื่อมต่อไม่สำเร็จ" });
+    } finally {
+      setMarkingManualDispatches(false);
+    }
+  };
+
+  const handleBulkSendSelectedDispatches = async (targets: ShippingDispatchRecord[]) => {
+    if (targets.length === 0) return;
+    setBulkSendingDispatches(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/admin/shipping-confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sendIgDm: true,
+          orders: targets.map((d) => ({
+            entryId: d.entryId,
+            source: d.source,
+            orderRef: d.orderRef,
+            customerName: d.customerName,
+            phone: d.phone,
+            igHandle: d.igHandle,
+            igScopedId: d.igScopedId,
+            itemCodes: d.itemCodes,
+            trackingNumber: (histTrackingMap[d.entryId] ?? d.trackingNumber ?? "").trim() || undefined,
+            carrier: d.carrier || undefined,
+          })),
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        setFeedback({ type: "err", text: data?.error || "ส่งแชทแจ้งลูกค้าแบบหลายแชทไม่สำเร็จ" });
+        return;
+      }
+
+      const codesById = new Map(targets.map((d) => [d.entryId, d.itemCodes]));
+      const rows: DispatchFeedbackRow[] = (Array.isArray(data.results) ? data.results : []).map(
+        (r: DispatchFeedbackRow & { dispatch?: ShippingDispatchRecord | null }) => ({
+          ...r,
+          itemCodes: r.itemCodes || codesById.get(r.entryId),
+        })
+      );
+
+      const updatedMap = new Map<string, ShippingDispatchRecord>();
+      for (const r of (data.results || []) as Array<{
+        entryId: string;
+        dispatch?: ShippingDispatchRecord | null;
+      }>) {
+        if (r.dispatch) updatedMap.set(r.entryId, r.dispatch);
+      }
+
+      setDispatches((prev) => prev.map((x) => updatedMap.get(x.entryId) ?? x));
+      setSelectedDispatchIds((prev) => {
+        const next = new Set(prev);
+        for (const r of rows) {
+          if (r.sent) next.delete(r.entryId);
+        }
+        return next;
+      });
+      setBulkDispatchResults(rows);
+      if (rows.some((r) => !r.sent)) {
+        setBulkDispatchModalOpen(true);
+      }
+      setFeedback({
+        type: data.failedCount === 0 ? "ok" : "err",
+        text: `ส่งแชทแจ้งจัดส่งให้ที่เลือก ${data.total} แชท · สำเร็จอัตโนมัติ ${data.sentCount} แชท${
+          data.failedCount > 0
+            ? ` · ติดกฎ Meta ${data.failedCount} แชท (เปิดรายการก๊อปส่งเองให้แล้ว)`
+            : " ครบทุกคน!"
+        }`,
+      });
+    } catch {
+      setFeedback({ type: "err", text: "เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ" });
+    } finally {
+      setBulkSendingDispatches(false);
     }
   };
 
@@ -470,6 +608,11 @@ export function AdminOrdersPanel({
       );
       if (res.ok) {
         setDispatches((prev) => prev.filter((x) => x.entryId !== d.entryId));
+        setSelectedDispatchIds((prev) => {
+          const next = new Set(prev);
+          next.delete(d.entryId);
+          return next;
+        });
         setShippingRefreshKey((k) => k + 1);
         setFeedback({
           type: "ok",
@@ -481,7 +624,7 @@ export function AdminOrdersPanel({
     }
   };
 
-  const filteredDispatches = useMemo(() => {
+  const searchFilteredDispatches = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return dispatches;
     return dispatches.filter((d) => {
@@ -489,6 +632,31 @@ export function AdminOrdersPanel({
       return hay.includes(q);
     });
   }, [dispatches, query]);
+
+  const unsentDispatchCount = useMemo(
+    () => searchFilteredDispatches.filter((d) => !d.igDmSent).length,
+    [searchFilteredDispatches]
+  );
+
+  const sentDispatchCount = useMemo(
+    () => searchFilteredDispatches.filter((d) => d.igDmSent).length,
+    [searchFilteredDispatches]
+  );
+
+  const filteredDispatches = useMemo(() => {
+    if (shippedDmFilter === "unsent") {
+      return searchFilteredDispatches.filter((d) => !d.igDmSent);
+    }
+    if (shippedDmFilter === "sent") {
+      return searchFilteredDispatches.filter((d) => d.igDmSent);
+    }
+    return searchFilteredDispatches;
+  }, [searchFilteredDispatches, shippedDmFilter]);
+
+  const selectedVisibleDispatches = useMemo(
+    () => filteredDispatches.filter((d) => selectedDispatchIds.has(d.entryId)),
+    [filteredDispatches, selectedDispatchIds]
+  );
 
   const visibleOrders = useMemo(() => {
     if (subTab === "pending") {
@@ -651,32 +819,75 @@ export function AdminOrdersPanel({
 
       {/* Unified History Filter Chips (Shipped IG+Web / All Web / Cancelled) */}
       {subTab === "history" && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
-            {(
-              [
-                { id: "shipped", label: `จัดส่งแล้ว (${dispatches.length})` },
-                { id: "web_all", label: `ออเดอร์เว็บทั้งหมด (${orders.length})` },
-                {
-                  id: "cancelled",
-                  label: `ยกเลิกแล้ว (${orders.filter((o) => o.status === "cancelled").length})`,
-                },
-              ] as const
-            ).map((chip) => (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+              {(
+                [
+                  { id: "shipped", label: `จัดส่งแล้ว (${dispatches.length})` },
+                  { id: "web_all", label: `ออเดอร์เว็บทั้งหมด (${orders.length})` },
+                  {
+                    id: "cancelled",
+                    label: `ยกเลิกแล้ว (${orders.filter((o) => o.status === "cancelled").length})`,
+                  },
+                ] as const
+              ).map((chip) => (
+                <button
+                  key={chip.id}
+                  type="button"
+                  onClick={() => setHistoryFilter(chip.id)}
+                  className={`rounded-full px-3 py-1 transition ${
+                    historyFilter === chip.id
+                      ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                      : "bg-white text-stone-600 ring-1 ring-[#E6E0D5] dark:bg-[#191816] dark:text-stone-300 dark:ring-[#2C2A26]"
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Sub-filter for Shipped History: Separate Notified vs Unnotified IG DM! */}
+          {historyFilter === "shipped" && dispatches.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
               <button
-                key={chip.id}
                 type="button"
-                onClick={() => setHistoryFilter(chip.id)}
-                className={`rounded-full px-3 py-1 transition ${
-                  historyFilter === chip.id
-                    ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                onClick={() => setShippedDmFilter("all")}
+                className={`rounded-full px-2.5 py-1 transition ${
+                  shippedDmFilter === "all"
+                    ? "bg-stone-800 text-white dark:bg-stone-200 dark:text-stone-900"
                     : "bg-white text-stone-600 ring-1 ring-[#E6E0D5] dark:bg-[#191816] dark:text-stone-300 dark:ring-[#2C2A26]"
                 }`}
               >
-                {chip.label}
+                ทั้งหมด ({searchFilteredDispatches.length})
               </button>
-            ))}
-          </div>
+              <button
+                type="button"
+                onClick={() => setShippedDmFilter("unsent")}
+                className={`rounded-full px-2.5 py-1 transition ${
+                  shippedDmFilter === "unsent"
+                    ? "bg-amber-500 text-white shadow-2xs"
+                    : unsentDispatchCount > 0
+                    ? "bg-amber-50 text-amber-900 ring-1 ring-amber-300 dark:bg-amber-950/40 dark:text-amber-200 dark:ring-amber-800/70"
+                    : "bg-white text-stone-500 ring-1 ring-[#E6E0D5] dark:bg-[#191816] dark:text-stone-400 dark:ring-[#2C2A26]"
+                }`}
+              >
+                ⚠️ ยังไม่ได้แจ้งแชท ({unsentDispatchCount})
+              </button>
+              <button
+                type="button"
+                onClick={() => setShippedDmFilter("sent")}
+                className={`rounded-full px-2.5 py-1 transition ${
+                  shippedDmFilter === "sent"
+                    ? "bg-emerald-600 text-white shadow-2xs"
+                    : "bg-emerald-50/70 text-emerald-800 ring-1 ring-emerald-200 dark:bg-emerald-950/30 dark:text-emerald-300 dark:ring-emerald-900/60"
+                }`}
+              >
+                ✅ แจ้งแชทลูกค้าแล้ว ({sentDispatchCount})
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -744,16 +955,122 @@ export function AdminOrdersPanel({
         filteredDispatches.length === 0 ? (
           <div className="rounded-2xl border border-[#E6E0D5] bg-white py-12 text-center dark:border-[#2C2A26] dark:bg-[#191816]">
             <p className="text-sm font-bold text-stone-700 dark:text-stone-200">
-              ยังไม่มีประวัติรายการที่กดยืนยันจัดส่งแล้ว
+              {dispatches.length === 0
+                ? "ยังไม่มีประวัติรายการที่กดยืนยันจัดส่งแล้ว"
+                : shippedDmFilter === "unsent"
+                ? "แจ้งแชทลูกค้าครบทุกคนแล้ว 🎉"
+                : shippedDmFilter === "sent"
+                ? "ยังไม่มีรายการที่แจ้งแชทลูกค้าแล้ว"
+                : "ไม่พบรายการตามคำค้นหานี้"}
             </p>
             <p className="mt-1 px-4 text-xs text-stone-500 dark:text-stone-400">
-              เมื่อกดยืนยันจัดส่งในแท็บ &quot;รอจัดส่ง&quot; รายการทั้งหมด (ทั้งเว็บและ IG) พร้อมเลข Tracking จะมาเก็บถาวรที่นี่ครับ
+              {dispatches.length === 0
+                ? 'เมื่อกดยืนยันจัดส่งในแท็บ "รอจัดส่ง" รายการทั้งหมด (ทั้งเว็บและ IG) พร้อมเลข Tracking จะมาเก็บถาวรที่นี่ครับ'
+                : "ลองเปลี่ยนตัวกรองด้านบนเพื่อดูรายการทั้งหมดครับ"}
             </p>
           </div>
         ) : (
           <div className="space-y-2.5">
+            {/* Bulk Select & Multi-Chat Send Toolbar */}
+            <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3 shadow-2xs dark:border-[#2C2A26] dark:bg-[#191816]">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allVisibleSelected =
+                        filteredDispatches.length > 0 &&
+                        filteredDispatches.every((d) => selectedDispatchIds.has(d.entryId));
+                      if (allVisibleSelected) {
+                        setSelectedDispatchIds(new Set());
+                      } else {
+                        setSelectedDispatchIds(new Set(filteredDispatches.map((d) => d.entryId)));
+                      }
+                    }}
+                    className="rounded-xl bg-[#FAF8F4] px-2.5 py-1 text-[11px] font-bold text-[#181715] ring-1 ring-[#E2DCD1] dark:bg-[#22201D] dark:text-stone-100 dark:ring-[#34312D]"
+                  >
+                    {filteredDispatches.length > 0 &&
+                    filteredDispatches.every((d) => selectedDispatchIds.has(d.entryId))
+                      ? "ล้างที่เลือก"
+                      : `เลือกทั้งหมด (${filteredDispatches.length})`}
+                  </button>
+
+                  {unsentDispatchCount > 0 && shippedDmFilter !== "sent" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSelectedDispatchIds(
+                          new Set(
+                            filteredDispatches
+                              .filter((d) => !d.igDmSent)
+                              .map((d) => d.entryId)
+                          )
+                        )
+                      }
+                      className="rounded-xl bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-900 ring-1 ring-amber-300 dark:bg-amber-950/40 dark:text-amber-200 dark:ring-amber-800/70"
+                    >
+                      เลือกเฉพาะยังไม่แจ้ง ({filteredDispatches.filter((d) => !d.igDmSent).length})
+                    </button>
+                  )}
+
+                  {selectedVisibleDispatches.length > 0 && (
+                    <span className="text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                      เลือกแล้ว {selectedVisibleDispatches.length} แชท
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {selectedVisibleDispatches.some((d) => !d.igDmSent) && (
+                    <button
+                      type="button"
+                      disabled={markingManualDispatches || bulkSendingDispatches}
+                      onClick={() =>
+                        void handleMarkDispatchesManualSent(
+                          selectedVisibleDispatches.filter((d) => !d.igDmSent).map((d) => d.entryId),
+                          true
+                        )
+                      }
+                      className="inline-flex items-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-extrabold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300"
+                    >
+                      {markingManualDispatches ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                      )}
+                      <span>
+                        ติ๊กว่าแจ้งเองแล้ว ({selectedVisibleDispatches.filter((d) => !d.igDmSent).length})
+                      </span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={bulkSendingDispatches || selectedVisibleDispatches.length === 0}
+                    onClick={() => void handleBulkSendSelectedDispatches(selectedVisibleDispatches)}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-[11.5px] font-extrabold text-white shadow-2xs transition hover:bg-emerald-700 disabled:opacity-45"
+                  >
+                    {bulkSendingDispatches ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Send className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      {bulkSendingDispatches
+                        ? "กำลังส่งแชท IG ทีละคน..."
+                        : `ส่งแชทแจ้งจัดส่งให้ที่เลือก (${selectedVisibleDispatches.length} แชท)`}
+                    </span>
+                  </button>
+                </div>
+              </div>
+              <p className="mt-1.5 text-[10.5px] text-stone-400 dark:text-stone-500">
+                ติ๊กเลือกชื่อลูกค้าที่ต้องการส่งแจ้งจัดส่ง แล้วกดส่งทีเดียวหลายแชทได้ทันที (แชทที่เกิน 24 ชม. จะเด้งสรุปให้กดก๊อปวางได้ง่ายๆ)
+              </p>
+            </div>
+
             {filteredDispatches.map((d) => {
               const isBusy = busyDispatchId === d.entryId;
+              const isSelected = selectedDispatchIds.has(d.entryId);
               const matchedWebOrder = d.entryId.startsWith("web_")
                 ? orders.find((o) => o.orderId === d.entryId.slice(4))
                 : undefined;
@@ -769,138 +1086,170 @@ export function AdminOrdersPanel({
               return (
                 <div
                   key={d.entryId}
-                  className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 shadow-2xs dark:border-[#2C2A26] dark:bg-[#191816]"
+                  className={`rounded-2xl border bg-white p-3.5 shadow-2xs transition dark:bg-[#191816] ${
+                    isSelected
+                      ? "border-emerald-400 ring-1 ring-emerald-500/20 dark:border-emerald-700"
+                      : "border-[#E6E0D5] dark:border-[#2C2A26]"
+                  }`}
                 >
-                  <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="flex items-start gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      onChange={() => toggleSelectDispatch(d.entryId)}
+                      aria-label={`เลือก ${d.customerName}`}
+                      className="mt-1 h-4 w-4 shrink-0 cursor-pointer accent-emerald-600"
+                    />
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                        <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
-                          จัดส่งแล้ว
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                            <span className="rounded-full bg-emerald-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                              จัดส่งแล้ว
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                                d.source === "web"
+                                  ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300"
+                                  : "bg-pink-100 text-pink-800 dark:bg-pink-950/70 dark:text-pink-300"
+                              }`}
+                            >
+                              {d.source === "web" ? `เว็บ ${d.orderRef}` : "แชท IG"}
+                            </span>
+                            {d.igHandle ? (
+                              <span className="font-extrabold text-pink-700 dark:text-pink-400">
+                                @{d.igHandle}{" "}
+                                <span className="text-[#181715] dark:text-[#F5F2EB]">
+                                  ({d.customerName})
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                                {d.customerName}
+                              </span>
+                            )}
+                            <span className="font-mono text-[11px] text-stone-500 dark:text-stone-400">
+                              {d.phone}
+                            </span>
+                          </div>
+
+                          <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
+                            {d.itemCodes.length > 0 && (
+                              <span className="rounded-lg bg-[#FAF8F4] px-2 py-0.5 font-mono font-bold text-[#233754] ring-1 ring-[#E2DCD1] dark:bg-[#22201D] dark:text-[#D5C5B2] dark:ring-[#34312D]">
+                                {d.itemCodes.join(", ")}
+                              </span>
+                            )}
+                            {d.trackingNumber && (
+                              <span className="rounded-lg bg-sky-50 px-2 py-0.5 font-mono font-bold text-sky-900 ring-1 ring-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:ring-sky-800/70">
+                                📦 {d.trackingNumber}
+                                {d.carrier ? ` (${d.carrier})` : ""}
+                              </span>
+                            )}
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                d.igDmSent
+                                  ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
+                                  : "bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
+                              }`}
+                            >
+                              {d.igDmSent
+                                ? d.igDmStatus === "manual_sent"
+                                  ? "✅ แจ้งแชทแล้ว (ส่งเอง)"
+                                  : "✅ แจ้งแชท IG แล้ว"
+                                : d.igDmStatus === "outside_24h"
+                                ? "⚠️ ติดกฎ Meta (เกิน 24 ชม.)"
+                                : "⚠️ ยังไม่ได้ส่งแชท IG"}
+                            </span>
+                          </div>
+                        </div>
+
+                        <span className="shrink-0 text-[10.5px] text-stone-400">
+                          {formatDateTime(d.shippedAt)}
                         </span>
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
-                            d.source === "web"
-                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300"
-                              : "bg-pink-100 text-pink-800 dark:bg-pink-950/70 dark:text-pink-300"
-                          }`}
-                        >
-                          {d.source === "web" ? `เว็บ ${d.orderRef}` : "แชท IG"}
-                        </span>
-                        <span className="font-extrabold text-[#181715] dark:text-[#F5F2EB]">
-                          {d.customerName}
-                        </span>
-                        <span className="font-mono text-[11px] text-stone-500 dark:text-stone-400">
-                          {d.phone}
-                        </span>
-                        {d.igHandle && (
-                          <span className="text-[11px] font-semibold text-pink-700 dark:text-pink-400">
-                            @{d.igHandle}
-                          </span>
-                        )}
                       </div>
 
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-                        {d.itemCodes.length > 0 && (
-                          <span className="rounded-lg bg-[#FAF8F4] px-2 py-0.5 font-mono font-bold text-[#233754] ring-1 ring-[#E2DCD1] dark:bg-[#22201D] dark:text-[#D5C5B2] dark:ring-[#34312D]">
-                            {d.itemCodes.join(", ")}
-                          </span>
-                        )}
-                        {d.trackingNumber && (
-                          <span className="rounded-lg bg-sky-50 px-2 py-0.5 font-mono font-bold text-sky-900 ring-1 ring-sky-200 dark:bg-sky-950/40 dark:text-sky-300 dark:ring-sky-800/70">
-                            📦 {d.trackingNumber}
-                            {d.carrier ? ` (${d.carrier})` : ""}
-                          </span>
-                        )}
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                            d.igDmSent
-                              ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300"
-                              : "bg-amber-50 text-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
-                          }`}
+                      {/* Quick Edit Tracking + Resend / Copy+Open Chat / Mark Sent / View Slip / Undo */}
+                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[#F1EDE5] pt-2.5 dark:border-[#282623]">
+                        <input
+                          type="text"
+                          value={histTrackingMap[d.entryId] ?? d.trackingNumber ?? ""}
+                          onChange={(e) =>
+                            setHistTrackingMap((prev) => ({ ...prev, [d.entryId]: e.target.value }))
+                          }
+                          placeholder="เพิ่ม/แก้เลข Tracking..."
+                          className="min-w-[140px] flex-1 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                        />
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleResendHistoryDm(d)}
+                          className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
                         >
-                          {d.igDmSent
-                            ? "✅ แจ้งแชท IG แล้ว"
-                            : d.igDmStatus === "outside_24h"
-                            ? "⚠️ ติดกฎ Meta (เกิน 24 ชม.)"
-                            : "⚠️ ยังไม่ได้ส่งแชท IG"}
-                        </span>
+                          {isBusy ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            <Send className="h-3 w-3" />
+                          )}
+                          <span>{d.igDmSent ? "ส่งแชทซ้ำ" : "ลองส่งแชท IG"}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void copyTextReliable(msgToCopy);
+                            setCopiedId(`hist_open_${d.entryId}`);
+                            setTimeout(() => setCopiedId(null), 2400);
+                            const chatUrl = getIgDirectChatUrl(d.igHandle);
+                            if (chatUrl) {
+                              window.open(chatUrl, "_blank", "noopener,noreferrer");
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-2.5 py-1.5 text-[11px] font-bold text-white shadow-2xs"
+                        >
+                          {copiedId === `hist_open_${d.entryId}` ? (
+                            <>
+                              <Check className="h-3 w-3" />
+                              <span>ก๊อปแล้ว · เปิดแชท</span>
+                            </>
+                          ) : (
+                            <>
+                              <ExternalLink className="h-3 w-3" />
+                              <span>{d.igHandle ? "ก๊อป+เปิดแชท" : "ก๊อปข้อความ"}</span>
+                            </>
+                          )}
+                        </button>
+                        {!d.igDmSent && (
+                          <button
+                            type="button"
+                            disabled={markingManualDispatches}
+                            onClick={() => void handleMarkDispatchesManualSent([d.entryId], true)}
+                            className="inline-flex items-center gap-1 rounded-xl border border-emerald-300 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300"
+                          >
+                            <CheckCircle2 className="h-3 w-3" />
+                            <span>ติ๊กแจ้งแล้ว</span>
+                          </button>
+                        )}
+                        {matchedWebOrder && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedOrder(matchedWebOrder)}
+                            className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-[11px] font-bold text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-200"
+                          >
+                            <Receipt className="h-3 w-3" />
+                            <span>ดูสลิป</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleUndoDispatch(d)}
+                          title="ย้ายกลับไปแท็บ รอจัดส่ง"
+                          className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-white px-2 py-1.5 text-[11px] font-bold text-stone-500 hover:text-rose-700 disabled:opacity-50 dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-400"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          <span>ย้ายกลับรอส่ง</span>
+                        </button>
                       </div>
                     </div>
-
-                    <span className="shrink-0 text-[10.5px] text-stone-400">
-                      {formatDateTime(d.shippedAt)}
-                    </span>
-                  </div>
-
-                  {/* Quick Edit Tracking + Resend / Copy+Open Chat / View Slip / Undo */}
-                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-[#F1EDE5] pt-2.5 dark:border-[#282623]">
-                    <input
-                      type="text"
-                      value={histTrackingMap[d.entryId] ?? d.trackingNumber ?? ""}
-                      onChange={(e) =>
-                        setHistTrackingMap((prev) => ({ ...prev, [d.entryId]: e.target.value }))
-                      }
-                      placeholder="เพิ่ม/แก้เลข Tracking..."
-                      className="min-w-[150px] flex-1 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1 font-mono text-[11px] font-semibold text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
-                    />
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void handleResendHistoryDm(d)}
-                      className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
-                    >
-                      {isBusy ? (
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                      ) : (
-                        <Send className="h-3 w-3" />
-                      )}
-                      <span>{d.igDmSent ? "อัปเดต & ส่งแชทซ้ำ" : "ลองส่งแชท IG"}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        void copyTextReliable(msgToCopy);
-                        setCopiedId(`hist_open_${d.entryId}`);
-                        setTimeout(() => setCopiedId(null), 2400);
-                        const chatUrl = getIgDirectChatUrl(d.igHandle);
-                        if (chatUrl) {
-                          window.open(chatUrl, "_blank", "noopener,noreferrer");
-                        }
-                      }}
-                      className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-2.5 py-1.5 text-[11px] font-bold text-white shadow-2xs"
-                    >
-                      {copiedId === `hist_open_${d.entryId}` ? (
-                        <>
-                          <Check className="h-3 w-3" />
-                          <span>ก๊อปแล้ว · เปิดแชท</span>
-                        </>
-                      ) : (
-                        <>
-                          <ExternalLink className="h-3 w-3" />
-                          <span>{d.igHandle ? "ก๊อป+เปิดแชท" : "ก๊อปข้อความ"}</span>
-                        </>
-                      )}
-                    </button>
-                    {matchedWebOrder && (
-                      <button
-                        type="button"
-                        onClick={() => setSelectedOrder(matchedWebOrder)}
-                        className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-[11px] font-bold text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-200"
-                      >
-                        <Receipt className="h-3 w-3" />
-                        <span>ดูสลิป</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void handleUndoDispatch(d)}
-                      title="ย้ายกลับไปแท็บ รอจัดส่ง"
-                      className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-white px-2 py-1.5 text-[11px] font-bold text-stone-500 hover:text-rose-700 disabled:opacity-50 dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-400"
-                    >
-                      <RotateCcw className="h-3 w-3" />
-                      <span>ย้ายกลับรอส่ง</span>
-                    </button>
                   </div>
                 </div>
               );
@@ -1382,6 +1731,126 @@ export function AdminOrdersPanel({
           )}
         </div>
       )}
+
+      {bulkDispatchModalOpen && bulkDispatchResults.length > 0 && (() => {
+        const failedRows = bulkDispatchResults.filter((r) => !r.sent);
+        const sentRows = bulkDispatchResults.filter((r) => r.sent);
+        return (
+          <div
+            className="fixed inset-0 z-50 flex items-end justify-center bg-black/65 p-0 backdrop-blur-xs sm:items-center sm:p-4"
+            onClick={() => setBulkDispatchModalOpen(false)}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl dark:bg-[#191816]"
+            >
+              <div className="flex items-start justify-between gap-2 border-b border-[#ECE6DC] bg-[#FAF8F4] px-4 py-3.5 dark:border-[#282623] dark:bg-[#161513]">
+                <div className="flex items-start gap-2.5">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl bg-amber-500 text-white">
+                    <AlertCircle className="h-5 w-5" />
+                  </span>
+                  <div>
+                    <h3 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+                      แชทที่ติดกฎ Meta 24 ชม. ({failedRows.length} ราย)
+                    </h3>
+                    <p className="text-[11px] text-stone-500 dark:text-stone-400">
+                      ส่งอัตโนมัติสำเร็จแล้ว {sentRows.length} แชท · ที่เหลือแตะก๊อป+เปิดแชท แล้วระบบจะติ๊กแจ้งแล้วให้อัตโนมัติ
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBulkDispatchModalOpen(false)}
+                  aria-label="ปิดหน้าต่าง"
+                  className="rounded-lg p-1.5 text-stone-400 hover:bg-stone-200/70 hover:text-stone-700 dark:hover:bg-[#262421]"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="flex-1 space-y-2.5 overflow-y-auto p-4">
+                {failedRows.length === 0 ? (
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-center text-xs font-bold text-emerald-800 dark:border-emerald-800/60 dark:bg-emerald-950/30 dark:text-emerald-300">
+                    🎉 แจ้งแชทลูกค้าครบทุกรายการเรียบร้อยแล้วครับ!
+                  </div>
+                ) : (
+                  failedRows.map((r, idx) => (
+                    <div
+                      key={r.entryId}
+                      className="rounded-2xl border border-amber-200 bg-amber-50/40 p-3 dark:border-amber-800/60 dark:bg-amber-950/20"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="flex h-5 min-w-5 items-center justify-center rounded-md bg-[#181715] px-1 text-[10px] font-extrabold text-white dark:bg-[#F3EFE8] dark:text-[#111110]">
+                            {idx + 1}
+                          </span>
+                          {r.igHandle ? (
+                            <span className="font-extrabold text-pink-700 dark:text-pink-400">
+                              @{r.igHandle}{" "}
+                              <span className="text-[#181715] dark:text-white">
+                                ({r.customerName})
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="font-extrabold text-[#181715] dark:text-white">
+                              {r.customerName}
+                            </span>
+                          )}
+                          {r.itemCodes && r.itemCodes.length > 0 && (
+                            <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-[#233754] ring-1 ring-[#E2DCD1] dark:bg-[#191816] dark:text-[#D5C5B2] dark:ring-[#34312D]">
+                              {r.itemCodes.join(", ")}
+                            </span>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={markingManualDispatches}
+                          onClick={() => void handleMarkDispatchesManualSent([r.entryId], true)}
+                          className="rounded-full bg-emerald-600 px-2.5 py-0.5 text-[10.5px] font-extrabold text-white hover:bg-emerald-700"
+                        >
+                          ✓ ติ๊กว่าส่งแล้ว
+                        </button>
+                      </div>
+
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void copyTextReliable(r.messageText);
+                            setCopiedId(`bulk_open_${r.entryId}`);
+                            setTimeout(() => setCopiedId(null), 2400);
+                            const chatUrl = getIgDirectChatUrl(r.igHandle);
+                            if (chatUrl) window.open(chatUrl, "_blank", "noopener,noreferrer");
+                            void handleMarkDispatchesManualSent([r.entryId], true);
+                          }}
+                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3 py-2 text-xs font-extrabold text-white shadow-xs"
+                        >
+                          <Instagram className="h-3.5 w-3.5" />
+                          <span>
+                            {r.igHandle
+                              ? `ก๊อปข้อความ + ไปแชท @${r.igHandle}`
+                              : "ก๊อปข้อความแจ้งจัดส่ง"}
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="flex items-center justify-end border-t border-[#ECE6DC] bg-[#FAF8F4] px-4 py-3 dark:border-[#282623] dark:bg-[#161513]">
+                <button
+                  type="button"
+                  onClick={() => setBulkDispatchModalOpen(false)}
+                  className="rounded-xl bg-[#181715] px-4 py-2 text-xs font-extrabold text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                >
+                  ปิดหน้าต่าง
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {selectedCustomer && (
         <CustomerDetailModal

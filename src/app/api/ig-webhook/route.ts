@@ -8,8 +8,10 @@ import {
   saveStoredCartOrder,
 } from "@/lib/cart-orders";
 import {
+  handleAdminEchoDmWebhookEvent,
   handleIgCommentWebhookEvent,
   handleIgDmWebhookEvent,
+  maybeRunOpportunistic1hReminders,
   type IgCommentWebhookValue,
   type IgDmAttachment,
 } from "@/lib/ig-automation";
@@ -176,9 +178,14 @@ async function processWebhookPayload(payload: IgWebhookPayload): Promise<void> {
       }
     }
 
-    // 2. Handle real-time Instagram DMs (web cart refs, web order refs, AND Slip + Address auto-summary)
+    // 2. Handle real-time Instagram DMs (admin echo confirms, web cart refs, web order refs, AND Slip + Address auto-summary)
     for (const event of entry.messaging ?? []) {
-      if (event.message?.is_echo) continue;
+      if (event.message?.is_echo) {
+        await handleAdminEchoDmWebhookEvent(event, entryAccountId).catch((err) => {
+          console.error("[IG Webhook] Admin echo confirm handler error:", err);
+        });
+        continue;
+      }
 
       const senderId = event.sender?.id?.trim();
       if (!senderId || (ownIgId && senderId === ownIgId)) continue;
@@ -284,6 +291,9 @@ async function processWebhookPayload(payload: IgWebhookPayload): Promise<void> {
       }
     }
   }
+
+  // Opportunistic 1-hour idle Queue 1 reminder check (throttled to <= once every 10 minutes)
+  await maybeRunOpportunistic1hReminders();
 }
 
 /**

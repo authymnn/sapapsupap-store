@@ -234,7 +234,9 @@ export function buildTelegramOrderHtml(order: WebOrderRecord): string {
   );
 
   if (order.customer.igHandle) {
-    lines.push(`• IG ลูกค้า: @${escapeHtml(order.customer.igHandle.replace(/^@/, ""))}`);
+    lines.push(
+      `• IG ลูกค้า: ${escapeHtml(formatHandleWithName(order.customer.igHandle, order.customer.name))}`
+    );
   }
   if (order.customer.note) {
     lines.push(`• หมายเหตุ: ${escapeHtml(order.customer.note)}`);
@@ -653,6 +655,19 @@ export async function sendTelegramPackingPhotoSheets(
   }
 }
 
+export function formatHandleWithName(handle?: string, displayName?: string): string {
+  const cleanHandle = String(handle || "").trim().replace(/^@/, "");
+  const cleanName = String(displayName || "").trim();
+  const showName =
+    cleanName &&
+    cleanName.toLowerCase() !== cleanHandle.toLowerCase() &&
+    cleanName !== "ลูกค้า";
+  if (cleanHandle && showName) return `@${cleanHandle} (${cleanName})`;
+  if (cleanHandle) return `@${cleanHandle}`;
+  if (showName) return cleanName;
+  return "ไม่ระบุชื่อ";
+}
+
 export async function sendTelegramIgCommentQueueAlert(params: {
   queueId?: number;
   queueNumber: number;
@@ -661,6 +676,7 @@ export async function sendTelegramIgCommentQueueAlert(params: {
   productPrice: number | null;
   shippingFee: number;
   commenterUsername: string;
+  commenterName?: string;
   commentText: string;
   igPermalink?: string;
   privateDmSent: boolean;
@@ -676,6 +692,7 @@ export async function sendTelegramIgCommentQueueAlert(params: {
   }
 
   const handle = params.commenterUsername.replace(/^@/, "");
+  const customerDisplay = formatHandleWithName(handle, params.commenterName);
   const isFirst = params.queueNumber === 1;
   const accCodes = params.accumulatedCodes ?? [];
   const hasMulti = isFirst && accCodes.length > 1;
@@ -691,7 +708,7 @@ export async function sendTelegramIgCommentQueueAlert(params: {
     `• สินค้า: ${escapeHtml(params.productTitle || params.productCode)}${
       params.productPrice ? ` · ฿${params.productPrice.toLocaleString()}` : ""
     }`,
-    `• ลูกค้า: <b>@${escapeHtml(handle || "ไม่ระบุชื่อ")}</b> (เม้นต์: "${escapeHtml(
+    `• ลูกค้า: <b>${escapeHtml(customerDisplay)}</b> (เม้นต์: "${escapeHtml(
       params.commentText.slice(0, 60)
     )}")`,
     params.ccStrikes && params.ccStrikes > 0
@@ -857,8 +874,8 @@ export async function sendTelegramIgDmAutoOrderAlert(params: {
       `📩 <b>ออเดอร์ใหม่จากแชท IG (สลิป + ที่อยู่ครบ!)</b> <code>#${params.orderSeq}</code>`,
       `🕒 ${escapeHtml(formatThaiDateTime(new Date().toISOString()))}`,
       params.igHandle
-        ? `👤 ลูกค้า IG: <b>@${escapeHtml(params.igHandle.replace(/^@/, ""))}</b>`
-        : "",
+        ? `👤 ลูกค้า IG: <b>${escapeHtml(formatHandleWithName(params.igHandle, params.customerName))}</b>`
+        : `👤 ลูกค้า: <b>${escapeHtml(params.customerName)}</b>`,
       `👕 รหัสสินค้า: <b>${escapeHtml(codesDisplay)}</b>`,
       params.slipAmount
         ? `💵 ยอดที่อ่านจากสลิป: <b>฿${params.slipAmount.toLocaleString()}</b>`
@@ -909,6 +926,7 @@ export async function sendTelegramIgDmAutoOrderAlert(params: {
 export async function sendTelegramIgBundleConfirmedAlert(params: {
   triggeredBy: "customer" | "admin";
   igHandle: string;
+  customerName?: string;
   itemCodes: string[];
   subtotal: number | null;
   shippingFee: number;
@@ -923,7 +941,7 @@ export async function sendTelegramIgBundleConfirmedAlert(params: {
     return { ok: false, error: "ยังไม่ได้ตั้งค่า TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID" };
   }
 
-  const handle = params.igHandle.replace(/^@/, "");
+  const customerDisplay = formatHandleWithName(params.igHandle, params.customerName);
   const header =
     params.triggeredBy === "customer"
       ? `🧾 <b>ลูกค้าพิมพ์ "ยืนยัน" รวมยอด + รับรูป QR แล้ว!</b>`
@@ -931,7 +949,7 @@ export async function sendTelegramIgBundleConfirmedAlert(params: {
 
   const lines = [
     header,
-    `• ลูกค้า: <b>@${escapeHtml(handle || "ลูกค้า IG")}</b>`,
+    `• ลูกค้า: <b>${escapeHtml(customerDisplay)}</b>`,
     `• รายการทั้งหมด (${params.itemCodes.length} ชิ้น): <code>${escapeHtml(
       params.itemCodes.join(", ")
     )}</code>`,
@@ -979,13 +997,16 @@ export async function sendTelegramIgDeletedAndPromotedAlert(params: {
   productCode: string;
   productTitle?: string;
   cancelledUsername: string;
+  cancelledName?: string;
   cancelledQueueNum: number;
   ccStrikes: number;
   promotedUsername?: string;
+  promotedName?: string;
   promotedFromQueue?: number;
   promotedDmSent?: boolean;
   promotedDmError?: string;
   replacedByNewCommenter?: string;
+  replacedByNewName?: string;
 }): Promise<{ ok: boolean; error?: string }> {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
@@ -994,29 +1015,34 @@ export async function sendTelegramIgDeletedAndPromotedAlert(params: {
   }
 
   const cancelledHandle = params.cancelledUsername.replace(/^@/, "");
+  const cancelledDisplay = formatHandleWithName(cancelledHandle, params.cancelledName);
   const promotedHandle = params.promotedUsername?.replace(/^@/, "") || "";
+  const promotedDisplay = promotedHandle
+    ? formatHandleWithName(promotedHandle, params.promotedName)
+    : "";
   const newHandle = params.replacedByNewCommenter?.replace(/^@/, "") || "";
+  const newDisplay = newHandle ? formatHandleWithName(newHandle, params.replacedByNewName) : "";
 
   const lines = [
     params.reason === "deleted_comment"
       ? `🚨 <b>ตรวจพบลูกค้าลบเม้นต์ F!</b> <code>[${escapeHtml(params.productCode || "IG")}]</code>`
       : `🔄 <b>แอดมินยกเลิกคิว F</b> <code>[${escapeHtml(params.productCode || "IG")}]</code>`,
     params.productTitle ? `• สินค้า: ${escapeHtml(params.productTitle)}` : "",
-    `• ผู้ยกเลิก (คิว ${params.cancelledQueueNum}): <b>@${escapeHtml(cancelledHandle || "ไม่ระบุชื่อ")}</b>${
+    `• ผู้ยกเลิก (คิว ${params.cancelledQueueNum}): <b>${escapeHtml(cancelledDisplay)}</b>${
       params.reason === "deleted_comment" && params.ccStrikes > 0
         ? ` — <b>สะสมลบเม้นต์แล้ว ${params.ccStrikes} ครั้ง</b>`
         : ""
     }`,
     promotedHandle
-      ? `⚡ <b>เลื่อนคิวอัตโนมัติ:</b> เลื่อน <b>@${escapeHtml(promotedHandle)}</b> (จากคิว ${
+      ? `⚡ <b>เลื่อนคิวอัตโนมัติ:</b> เลื่อน <b>${escapeHtml(promotedDisplay)}</b> (จากคิว ${
           params.promotedFromQueue ?? 2
         }) ขึ้นเป็น <b>คิว 1</b> แล้ว!`
       : newHandle
-      ? `⚡ <b>เลื่อนสิทธิ์อัตโนมัติ:</b> ให้คนเม้นต์ใหม่ <b>@${escapeHtml(newHandle)}</b> ได้สิทธิ์ <b>คิว 1</b> ทันที!`
+      ? `⚡ <b>เลื่อนสิทธิ์อัตโนมัติ:</b> ให้คนเม้นต์ใหม่ <b>${escapeHtml(newDisplay)}</b> ได้สิทธิ์ <b>คิว 1</b> ทันที!`
       : `• ไม่มีคิว 2 รออยู่ — สินค้ากลับเป็นคิวว่างพร้อมรับ F ใหม่`,
     promotedHandle
       ? params.promotedDmSent
-        ? `• แชท IG คิวใหม่: ✅ ตอบใต้เม้นต์ + ทักแชทแจ้ง @${escapeHtml(promotedHandle)} แล้ว`
+        ? `• แชท IG คิวใหม่: ✅ ตอบใต้เม้นต์ + ทักแชทแจ้ง ${escapeHtml(promotedDisplay)} แล้ว`
         : `• แชท IG คิวใหม่: ⚠️ ทักแชทไม่สำเร็จ (${escapeHtml(
             params.promotedDmError || "Meta ปฏิเสธ"
           )}) — กดทักที่ https://ig.me/m/${encodeURIComponent(promotedHandle)}`
@@ -1046,4 +1072,56 @@ export async function sendTelegramIgDeletedAndPromotedAlert(params: {
       error: err instanceof Error ? err.message : "ส่งแจ้งเตือนลบเม้นต์เข้า Telegram ไม่สำเร็จ",
     };
   }
+}
+
+export async function sendTelegramIg1HourReminderAlert(params: {
+  queueId: number;
+  igHandle: string;
+  customerName?: string;
+  itemCodes: string[];
+  subtotal: number | null;
+  shippingFee: number;
+  dmSent: boolean;
+  dmError?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  if (!token || !chatId) {
+    return { ok: false, error: "ยังไม่ได้ตั้งค่า TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID" };
+  }
+
+  const cleanHandle = params.igHandle.replace(/^@/, "");
+  const display = formatHandleWithName(cleanHandle, params.customerName);
+  const validHandle = /^[a-zA-Z0-9._]{2,35}$/.test(cleanHandle) ? cleanHandle : "";
+  const totalStr =
+    params.subtotal && params.subtotal > 0
+      ? ` (รวมส่ง ฿${(params.subtotal + params.shippingFee).toLocaleString()})`
+      : "";
+
+  const lines = [
+    `⏰ <b>ลูกค้า F เกิน 1 ชม. แล้วยังไม่กดยืนยันสรุปยอด</b>`,
+    `• ลูกค้า: <b>${escapeHtml(display)}</b>`,
+    `• รายการคิว 1 (${params.itemCodes.length} ชิ้น): <code>${escapeHtml(
+      params.itemCodes.join(", ")
+    )}</code>${totalStr}`,
+    params.dmSent
+      ? `• แชท IG: ✅ บอททักถามซ้ำให้แล้วว่า "ให้แอดมินสรุปยอดส่ง QR ให้เลยไหมครับ"`
+      : `• แชท IG: ⚠️ ทักซ้ำอัตโนมัติไม่ได้ (ลูกค้ายังไม่เคยตอบกลับ ติดกฎ 24 ชม. Meta) — แอดมินกดทักหรือยกเลิกคิวด้านล่างได้เลย`,
+  ];
+
+  const inlineKeyboard: Array<Array<Record<string, string>>> = [
+    [{ text: `✅ ยืนยันส่งยอด + QR เลย`, callback_data: `cf_q:${params.queueId}` }],
+    [
+      { text: `❌ ยกเลิกคิว (เลื่อนคิว 2)`, callback_data: `cc_q:${params.queueId}` },
+      ...(validHandle
+        ? [{ text: `💬 แชท @${validHandle}`, url: `https://ig.me/m/${validHandle}` }]
+        : []),
+    ],
+  ];
+
+  return replyTelegramHtmlMessage({
+    chatId,
+    text: lines.join("\n"),
+    replyMarkup: { inline_keyboard: inlineKeyboard },
+  });
 }

@@ -8,6 +8,7 @@ import { buildSignedIgQrCardUrl } from "./ig-qr-card";
 import { extractSlipInfoWithAiVision } from "./slip-ai";
 import { detectThaiBankSlipMiniQr } from "./slip-verifier";
 import {
+  sendTelegramIg1HourReminderAlert,
   sendTelegramIgBundleConfirmedAlert,
   sendTelegramIgCommentQueueAlert,
   sendTelegramIgDeletedAndPromotedAlert,
@@ -16,13 +17,16 @@ import {
 import {
   cancelAndPromoteIgQueue,
   enqueueIgCommentF,
+  findCustomerByIgHandle,
   getCachedCatalogFromDb,
   getIgBotSettings,
   getIgCommenterCcStrikes,
   getIgDmSession,
   listIgCommentQueues,
   listIgPostActiveQueues,
+  listIgQueuesNeedingReminder,
   markIgCommentQueuesPaid,
+  markIgQueuesReminded,
   nextDailyIgOrderSeq,
   normalizeThaiPhone,
   updateIgCommentQueue,
@@ -91,6 +95,124 @@ const ADDRESS_PARTIAL_RE =
 
 const recentSoldReplyPosts = new Map<string, number>();
 const inFlightAutoSummaries = new Set<string>();
+const recentUserPrivateDmAt = new Map<string, number>();
+let lastOpportunisticReminderRunMs = 0;
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Human-Safe Mode random delay (3.5s - 7.5s) before posting public comment replies
+ * so replies look natural and avoid Meta's zero-second robotic automation heuristic.
+ */
+async function humanSafeCommentDelay(): Promise<void> {
+  const delay = 3500 + Math.floor(Math.random() * 4000);
+  await sleepMs(delay);
+}
+
+/**
+ * Natural varied Thai replies embedding the exact product code so no two comment replies
+ * across posts are word-for-word identical (reduces Instagram duplicate-comment spam flags).
+ */
+function pickHumanSafeQueue1Reply(code: string): string {
+  const c = code || "รายการนี้";
+  const variants = [
+    `คิว 1 รหัส ${c} รอแอดมินยืนยันครับ 📩 ทักแชทแจ้งรายละเอียดให้แล้วนะ`,
+    `ได้สิทธิ์คิว 1 ตัว ${c} แล้วครับ 📩 ส่งรายละเอียดไว้ในแชทแล้วนะครับ`,
+    `รับคิว 1 รายการ ${c} ครับ รอแอดมินยืนยัน — ทักแชทไปให้แล้วครับ 📩`,
+    `คิว 1 ตัว ${c} นะครับ 📩 แจ้งรายละเอียดทางแชทไว้ให้เรียบร้อยแล้ว`,
+    `จองคิว 1 รหัส ${c} แล้วครับ 📩 ส่งข้อมูลไว้ในแชทให้แล้วนะครับ`,
+    `ได้รับสิทธิ์คิว 1 ตัว ${c} ครับ 📩 ทักแชทแจ้งวิธีสรุปยอดให้แล้วนะ`,
+  ];
+  return variants[Math.floor(Math.random() * variants.length)];
+}
+
+function pickHumanSafeQueueNReply(qNum: number, code: string): string {
+  const c = code || "รายการนี้";
+  const variants = [
+    `คิว ${qNum} รหัส ${c} รอแอดมินยืนยันครับ ⏳`,
+    `รับคิว ${qNum} ตัว ${c} ไว้ให้แล้วครับ รอคิว 1 สักครู่นะครับ ⏳`,
+    `ได้คิว ${qNum} รายการ ${c} ครับ หากคิว 1 หลุดระบบจะแจ้งให้นะครับ ⏳`,
+    `จองคิว ${qNum} ตัว ${c} ไว้ให้แล้วครับ รออัปเดตสักครู่นะครับ ⏳`,
+  ];
+  return variants[Math.floor(Math.random() * variants.length)];
+}
+
+const ADMIN_ECHO_BOILERPLATE_RE =
+  /SAPAPSUPAP\.STORE|สภาพสุภาพ|สรุปยอดรายการทั้งหมด|ออเดอร์ที่|ได้รับสิทธิ์|จัดส่งให้แล้ว|ค่าส่งเหมา|🤖|https?:\/\//i;
+
+const ADMIN_ECHO_CONFIRM_RE =
+  /^(?:\/?(?:ยืนยัน|ยืนยันครับ|ยืนยันค่ะ|ยืนยันคับ|ยืนยันค่า|ยืนยันออเดอร์|ยืนยันยอด|สรุปยอด|สรุปยอดครับ|สรุปยอดค่ะ|สรุปยอดเลย|cf|confirm|ส่ง\s*qr|ส่งคิวอาร์))(?:[\s!.,🙏✅🤎]*(?:ครับ|ค่ะ|คับ|ค่า|เลย|นะครับ|นะคะ)?)*[\s!.,🙏✅🤎]*$/i;
+
+/**
+ * Strictly detects when the human admin (@sapapsupap.store) types a concise confirm command
+ * inside a customer's IG DM ("ยืนยันครับ", "สรุปยอด", "/cf", "ส่ง qr") while NEVER
+ * looping on our own bot messages or normal chat sentences.
+ */
+export function isAdminEchoConfirmTrigger(rawText: string): boolean {
+  const text = String(rawText || "").trim();
+  if (!text || text.length > 42) return false;
+  if (ADMIN_ECHO_BOILERPLATE_RE.test(text)) return false;
+  if (/[?？]|ไหม|มั้ย|ม้าย|รอลงหมด|ดูเพิ่ม/.test(text)) return false;
+  return ADMIN_ECHO_CONFIRM_RE.test(text);
+}
+
+/**
+ * Resolves both @username and human display/real name (checking Supabase 2,300+ customers first,
+ * then Instagram Graph API profile `name` field) so UI & Telegram always show `@handle (ชื่อ)`.
+ */
+export async function resolveCustomerDisplayProfile(
+  igsid?: string,
+  knownUsername?: string
+): Promise<{ username?: string; name?: string }> {
+  let username = knownUsername?.trim().replace(/^@/, "") || undefined;
+  let name: string | undefined;
+
+  // 1. Check Supabase customers DB first (contains full Thai customer names from past orders!)
+  if (username) {
+    const existing = await findCustomerByIgHandle(username).catch(() => null);
+    if (existing?.name && existing.name.trim() && existing.name.trim() !== "ลูกค้า") {
+      name = existing.name.trim();
+    }
+  }
+
+  // 2. Fallback to Instagram Graph API profile (returns IG profile display name + username)
+  if ((!username || !name) && igsid) {
+    const cfg = getIgGraphCfg();
+    if (cfg) {
+      try {
+        const res = await fetch(
+          `${cfg.baseHost}/${encodeURIComponent(
+            igsid
+          )}?fields=username,name&access_token=${encodeURIComponent(cfg.token)}`,
+          { cache: "no-store", signal: AbortSignal.timeout(5000) }
+        );
+        if (res.ok) {
+          const json = (await res.json()) as { username?: string; name?: string };
+          if (!username && json.username) {
+            username = json.username.replace(/^@/, "").trim() || undefined;
+          }
+          if (!name && json.name?.trim()) {
+            name = json.name.trim();
+          }
+        }
+      } catch {
+        // non-fatal
+      }
+    }
+  }
+
+  // If we just discovered username from Graph API, check Supabase DB for their Thai name too
+  if (username && !name) {
+    const existing = await findCustomerByIgHandle(username).catch(() => null);
+    if (existing?.name && existing.name.trim() && existing.name.trim() !== "ลูกค้า") {
+      name = existing.name.trim();
+    }
+  }
+
+  return { username, name };
+}
 
 function getIgGraphCfg(overrideAccountId?: string) {
   const token = process.env.IG_ACCESS_TOKEN?.trim();
@@ -717,9 +839,11 @@ export async function cancelQueueAndAutoPromoteNext(params: {
       productCode: res.cancelledRow.productCode || params.targetRow.productCode,
       productTitle: res.cancelledRow.productTitle || params.targetRow.productTitle,
       cancelledUsername: res.cancelledRow.commenterUsername || res.cancelledRow.commenterIgsid,
+      cancelledName: res.cancelledRow.commenterName || params.targetRow.commenterName,
       cancelledQueueNum: params.targetRow.queueNumber,
       ccStrikes: res.ccStrikes,
       promotedUsername: promotedRow?.commenterUsername || promotedRow?.commenterIgsid,
+      promotedName: promotedRow?.commenterName,
       promotedFromQueue: promotedRow?.promotedFromQueue ?? 2,
       promotedDmSent,
       promotedDmError,
@@ -931,11 +1055,18 @@ export async function handleIgCommentWebhookEvent(
     }
   }
 
-  // Fetch CC strike history (how many times this commenter previously deleted F comments)
-  const commenterCcStrikes = await getIgCommenterCcStrikes({
-    commenterIgsid: fromId,
-    commenterUsername: fromUsername,
-  }).catch(() => 0);
+  // Fetch CC strike history + customer display name (`@handle (ชื่อ)`) in parallel!
+  const [commenterCcStrikes, commenterProfile] = await Promise.all([
+    getIgCommenterCcStrikes({
+      commenterIgsid: fromId,
+      commenterUsername: fromUsername,
+    }).catch(() => 0),
+    resolveCustomerDisplayProfile(fromId, fromUsername).catch(() => ({
+      username: fromUsername,
+      name: undefined,
+    })),
+  ]);
+  const resolvedCommenterName = commenterProfile.name;
 
   // Atomically assign queue number in Supabase (pg_advisory_xact_lock prevents race conditions!)
   const enq = await enqueueIgCommentF({
@@ -946,6 +1077,7 @@ export async function handleIgCommentWebhookEvent(
     productPrice: product.price,
     commenterIgsid: fromId,
     commenterUsername: fromUsername,
+    commenterName: resolvedCommenterName,
     commentText,
   });
 
@@ -956,15 +1088,18 @@ export async function handleIgCommentWebhookEvent(
   const qRow = enq.row;
   const qNum = qRow.queueNumber;
 
+  // Human-Safe Mode: gentle random delay (3.5s - 7.5s) before posting public comment reply!
+  await humanSafeCommentDelay();
+
   if (qNum === 1) {
-    // 1. Publicly reply to customer's comment
-    const pubMsg = `🤖 คิว 1 รอแอดมินยืนยันครับ 📩 ทักแชทแจ้งรายละเอียดไว้ให้แล้วครับ`;
+    // 1. Publicly reply to customer's comment with natural varied copy including product code
+    const pubMsg = pickHumanSafeQueue1Reply(product.code);
     const pubRes = await replyToIgComment(commentId, pubMsg);
 
     // 2. Collect ALL active Queue 1 items this customer holds so multi-F orders show together!
     const activeForCustomer = await listIgCommentQueues({
       commenterIgsid: fromId || undefined,
-      commenterUsername: !fromId ? fromUsername || undefined : undefined,
+      commenterUsername: fromUsername || undefined,
       onlyActive: true,
       limit: 30,
     }).catch(() => []);
@@ -975,13 +1110,24 @@ export async function handleIgCommentWebhookEvent(
       customerQ1Items.push(qRow);
     }
 
-    // 3. Send Private Reply TEXT DM ("รอแอดมินยืนยัน / F ตัวอื่นเพิ่มได้ / พิมพ์ ยืนยัน เพื่อรับยอดรวม + รูป QR ทันที")
-    const holdDmText = buildQueue1HoldPrivateDmText({
-      latestQueue: qRow,
-      allCustomerQueuedItems: customerQ1Items,
-      shippingFee: settings.shippingFee,
-    });
-    const dmRes = await sendIgPrivateReplyTextFromComment(commentId, holdDmText, entryAccountId);
+    // 3. Per-user DM cooldown (45s): if customer F'd 2+ items within seconds, skip duplicate rapid DM ping!
+    const userKey = fromId || fromUsername.toLowerCase();
+    const lastDmAt = userKey ? recentUserPrivateDmAt.get(userKey) || 0 : 0;
+    const withinRapidCooldown = Date.now() - lastDmAt < 45_000;
+
+    let dmRes: { ok: boolean; error?: string } = { ok: true };
+    if (!withinRapidCooldown) {
+      await sleepMs(1500);
+      const holdDmText = buildQueue1HoldPrivateDmText({
+        latestQueue: qRow,
+        allCustomerQueuedItems: customerQ1Items,
+        shippingFee: settings.shippingFee,
+      });
+      dmRes = await sendIgPrivateReplyTextFromComment(commentId, holdDmText, entryAccountId);
+      if (dmRes.ok && userKey) {
+        recentUserPrivateDmAt.set(userKey, Date.now());
+      }
+    }
 
     // 4. Pre-seed DM session with ALL accumulated item codes!
     const allAccumCodes = Array.from(
@@ -1003,11 +1149,11 @@ export async function handleIgCommentWebhookEvent(
     await updateIgCommentQueue({
       commentId,
       publicReplyId: pubRes.replyId,
-      privateDmSent: dmRes.ok,
-      privateDmError: dmRes.ok ? "" : dmRes.error || "Private Reply failed",
+      privateDmSent: !withinRapidCooldown && dmRes.ok,
+      privateDmError: !withinRapidCooldown && !dmRes.ok ? dmRes.error || "Private Reply failed" : "",
     }).catch(() => {});
 
-    // 6. Notify Telegram Admin group (showing accumulated multi-F bundle!)
+    // 6. Notify Telegram Admin group (showing @handle (ชื่อ) + accumulated multi-F bundle!)
     const accAllPriced =
       customerQ1Items.length > 0 &&
       customerQ1Items.every((it) => typeof it.productPrice === "number" && it.productPrice > 0);
@@ -1023,6 +1169,7 @@ export async function handleIgCommentWebhookEvent(
       productPrice: product.price,
       shippingFee: settings.shippingFee,
       commenterUsername: fromUsername || fromId,
+      commenterName: resolvedCommenterName,
       commentText,
       igPermalink: product.igPermalink,
       privateDmSent: dmRes.ok,
@@ -1038,16 +1185,18 @@ export async function handleIgCommentWebhookEvent(
       ref: product.code,
       senderId: fromUsername || fromId,
       ok: pubRes.ok,
-      detail: `คิว 1 [${product.code}] @${fromUsername || fromId} (สะสม ${customerQ1Items.length} ชิ้น) — เม้นต์ตอบ: ${
+      detail: `คิว 1 [${product.code}] @${fromUsername || fromId}${
+        resolvedCommenterName ? ` (${resolvedCommenterName})` : ""
+      } (สะสม ${customerQ1Items.length} ชิ้น) — เม้นต์ตอบ: ${
         pubRes.ok ? "สำเร็จ" : pubRes.error
-      } · ทัก DM: ${dmRes.ok ? "แจ้งรอคอนเฟิร์มแล้ว" : dmRes.error}`,
+      } · ทัก DM: ${withinRapidCooldown ? "เว้นจังหวะ (เพิ่งทักไป)" : dmRes.ok ? "แจ้งแล้ว" : dmRes.error}`,
     });
 
     return { handled: true, action: "queue_1_replied_and_hold_dmed" };
   }
 
-  // Queue 2, 3, ...: Public reply only + Telegram alert (wait until Queue 1 pays or drops!)
-  const pubMsg = `🤖 คิว ${qNum} รอแอดมินยืนยันครับ ⏳`;
+  // Queue 2, 3, ...: Public reply with natural varied copy + Telegram alert
+  const pubMsg = pickHumanSafeQueueNReply(qNum, product.code);
   const pubRes = await replyToIgComment(commentId, pubMsg);
 
   await updateIgCommentQueue({
@@ -1063,6 +1212,7 @@ export async function handleIgCommentWebhookEvent(
     productPrice: product.price,
     shippingFee: settings.shippingFee,
     commenterUsername: fromUsername || fromId,
+    commenterName: resolvedCommenterName,
     commentText,
     igPermalink: product.igPermalink,
     privateDmSent: false,
@@ -1184,6 +1334,7 @@ export async function confirmAndSendCustomerQueueBundle(params: {
   summaryText: string;
   qrImageUrl: string;
   igHandle: string;
+  customerName?: string;
   subtotal: number | null;
   grandTotal: number | null;
   itemCodes: string[];
@@ -1203,6 +1354,8 @@ export async function confirmAndSendCustomerQueueBundle(params: {
 
   const igHandle =
     initialValid.find((it) => it.commenterUsername)?.commenterUsername?.replace(/^@/, "") || "";
+  const customerName =
+    initialValid.find((it) => it.commenterName)?.commenterName || undefined;
   const igsid =
     params.overrideSenderIgsid?.trim() ||
     initialValid.find((it) => it.commenterIgsid)?.commenterIgsid?.trim() ||
@@ -1349,6 +1502,7 @@ export async function confirmAndSendCustomerQueueBundle(params: {
     await sendTelegramIgBundleConfirmedAlert({
       triggeredBy: params.triggeredBy,
       igHandle: igHandle || igsid,
+      customerName,
       itemCodes: summaryBase.codes,
       subtotal: summaryBase.subtotal,
       shippingFee: settings.shippingFee,
@@ -1383,11 +1537,190 @@ export async function confirmAndSendCustomerQueueBundle(params: {
     summaryText: finalFallbackSummaryText,
     qrImageUrl,
     igHandle,
+    customerName,
     subtotal: summaryBase.subtotal,
     grandTotal: summaryBase.grandTotal,
     itemCodes: summaryBase.codes,
     error: dmSent ? undefined : dmError,
   };
+}
+
+/**
+ * REQUEST 2: Admin Echo Confirmation inside Instagram DM!
+ * When the human admin (@sapapsupap.store) replies "ยืนยัน" / "ยืนยันครับ" / "สรุปยอด" / "/cf" / "ส่ง qr"
+ * inside a customer's IG DM chat, the bot automatically detects the echo, bundles ALL that customer's
+ * active Queue 1 items, and sends the itemized total + multi-item Tung Ngern QR image into the chat!
+ */
+export async function handleAdminEchoDmWebhookEvent(
+  event: IgDmWebhookEvent,
+  entryAccountId?: string
+): Promise<{ handled: boolean; action: string }> {
+  if (!event.message?.is_echo) return { handled: false, action: "not_echo" };
+  const text = event.message?.text?.trim() || "";
+  if (!isAdminEchoConfirmTrigger(text)) {
+    return { handled: false, action: "echo_not_confirm_cmd" };
+  }
+
+  const customerIgsid = event.recipient?.id?.trim() || "";
+  if (!customerIgsid) return { handled: false, action: "no_recipient" };
+
+  const cfg = getIgGraphCfg(entryAccountId);
+  if (cfg && customerIgsid === cfg.igUserId) {
+    return { handled: false, action: "ignored_self_recipient" };
+  }
+
+  const settings = await getIgBotSettings();
+  if (!settings.enableAdminEchoConfirm) {
+    return { handled: false, action: "echo_confirm_disabled" };
+  }
+
+  const profile = await resolveCustomerDisplayProfile(customerIgsid).catch(() => ({
+    username: undefined,
+    name: undefined,
+  }));
+
+  const activeQueues = await listIgCommentQueues({
+    commenterIgsid: customerIgsid,
+    commenterUsername: profile.username,
+    onlyActive: true,
+    limit: 30,
+  }).catch(() => []);
+
+  const targetItems = activeQueues.filter(
+    (q) => q.status === "queued" && (q.queueNumber === 1 || q.privateDmSent)
+  );
+  if (targetItems.length === 0) {
+    return { handled: false, action: "no_pending_q1_for_echo" };
+  }
+
+  await confirmAndSendCustomerQueueBundle({
+    items: targetItems,
+    triggeredBy: "admin",
+    overrideSenderIgsid: customerIgsid,
+    overrideIgAccountId: entryAccountId,
+  });
+
+  return { handled: true, action: `admin_echo_confirmed_${targetItems.length}_items` };
+}
+
+/**
+ * REQUEST 3: 1-Hour Automatic Follow-Up Reminder for Unconfirmed Queue 1 CF Customers!
+ * Checks Queue 1 customers whose LATEST F comment is >= 60 minutes old & still unconfirmed:
+ *  1) First revalidates their IG comments live (cancels + promotes Queue 2 if deleted!).
+ *  2) Sends ONE gentle polite DM asking if they'd like the shop to total up & send QR now.
+ *  3) Marks `reminder_sent_at` so each customer is nudged AT MOST ONCE.
+ *  4) Alerts Telegram with 1-tap Confirm / Cancel / Open Chat buttons!
+ */
+export async function runIdleQueue1HourReminders(): Promise<{
+  ok: boolean;
+  customersChecked: number;
+  dmRemindedCount: number;
+  telegramNotifiedCount: number;
+  deletedCount: number;
+}> {
+  const settings = await getIgBotSettings();
+  if (!settings.enable1hReminder) {
+    return {
+      ok: true,
+      customersChecked: 0,
+      dmRemindedCount: 0,
+      telegramNotifiedCount: 0,
+      deletedCount: 0,
+    };
+  }
+
+  const dueRows = await listIgQueuesNeedingReminder().catch(() => []);
+  if (dueRows.length === 0) {
+    return {
+      ok: true,
+      customersChecked: 0,
+      dmRemindedCount: 0,
+      telegramNotifiedCount: 0,
+      deletedCount: 0,
+    };
+  }
+
+  // Group due Queue 1 items by customer
+  const byCustomer = new Map<string, IgCommentQueueRecord[]>();
+  for (const r of dueRows) {
+    const key = r.commenterIgsid || r.commenterUsername.toLowerCase() || `q_${r.id}`;
+    const arr = byCustomer.get(key) ?? [];
+    arr.push(r);
+    byCustomer.set(key, arr);
+  }
+
+  let dmRemindedCount = 0;
+  let telegramNotifiedCount = 0;
+  let deletedCount = 0;
+
+  for (const [, custRows] of byCustomer.entries()) {
+    // 1. Live comment check first — don't nudge people who deleted their F comment!
+    const reval = await revalidateQueueItemsAndAutoPromote(custRows);
+    deletedCount += reval.deletedItems.length;
+    const alive = reval.aliveItems;
+    if (alive.length === 0) continue;
+
+    // 2. Mark reminded immediately so concurrent calls never double-nudge
+    await markIgQueuesReminded(alive.map((x) => x.id)).catch(() => {});
+
+    const igsid = alive.find((x) => x.commenterIgsid)?.commenterIgsid || "";
+    const handle = alive.find((x) => x.commenterUsername)?.commenterUsername?.replace(/^@/, "") || "";
+    const displayName = alive.find((x) => x.commenterName)?.commenterName || undefined;
+    const codes = alive.map((x) => x.productCode).filter(Boolean);
+    const allPriced = alive.every((x) => typeof x.productPrice === "number" && x.productPrice > 0);
+    const subtotal = allPriced ? alive.reduce((s, x) => s + (x.productPrice ?? 0), 0) : null;
+
+    const nudgeMsg = [
+      `สวัสดีครับ สอบถามรายการ [${codes.join(", ")}] ที่จองคิว 1 ไว้ครับ 😊`,
+      `ไม่ทราบว่ามีดูตัวอื่นเพิ่มอีกไหมครับ หรือให้แอดมินสรุปยอดส่งรูป QR โอนเงินให้เลยไหมครับ`,
+      ``,
+      `👉 หากต้องการรับเท่านี้ พิมพ์คำว่า "ยืนยัน" ส่งมาในแชทนี้ได้เลย บอทจะรวมยอดพร้อมส่งรูป QR ให้ทันทีครับ 🙏`,
+      `SAPAPSUPAP.STORE`,
+    ].join("\n");
+
+    let dmSent = false;
+    let dmError: string | undefined;
+    if (igsid) {
+      await sleepMs(1500); // gentle pacing
+      const dmRes = await sendIgDmTextToIgsid(igsid, nudgeMsg);
+      dmSent = dmRes.ok;
+      dmError = dmRes.ok ? undefined : dmRes.error;
+      if (dmSent) dmRemindedCount++;
+    }
+
+    await sendTelegramIg1HourReminderAlert({
+      queueId: alive[0].id,
+      igHandle: handle || igsid,
+      customerName: displayName,
+      itemCodes: codes,
+      subtotal,
+      shippingFee: settings.shippingFee,
+      dmSent,
+      dmError,
+    }).catch(() => {});
+    telegramNotifiedCount++;
+  }
+
+  return {
+    ok: true,
+    customersChecked: byCustomer.size,
+    dmRemindedCount,
+    telegramNotifiedCount,
+    deletedCount,
+  };
+}
+
+/**
+ * Throttled opportunistic runner (at most once every 10 minutes per warm instance)
+ * so 1-hour idle Queue 1 reminders fire reliably even on Vercel Hobby!
+ */
+export async function maybeRunOpportunistic1hReminders(): Promise<void> {
+  const now = Date.now();
+  if (now - lastOpportunisticReminderRunMs < 10 * 60 * 1000) return;
+  lastOpportunisticReminderRunMs = now;
+  await runIdleQueue1HourReminders().catch((err) => {
+    console.warn("[IG 1h Reminder] Opportunistic check warning:", err);
+  });
 }
 
 // ==================== PART 1: IG DM SLIP + ADDRESS AUTO-SUMMARY BOT ====================

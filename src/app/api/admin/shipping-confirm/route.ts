@@ -75,8 +75,12 @@ export async function POST(req: Request) {
       dispatch: ShippingDispatchRecord | null;
     }> = [];
 
-    for (let i = 0; i < orders.length; i += 4) {
-      const slice = orders.slice(i, i + 4);
+    for (let i = 0; i < orders.length; i += 2) {
+      if (i > 0 && sendIgDm) {
+        // Gentle spacing between IG DM batches so bulk shipping alerts stay Human-Safe
+        await new Promise((resolve) => setTimeout(resolve, 850));
+      }
+      const slice = orders.slice(i, i + 2);
       const part = await Promise.all(
         slice.map(async (ord) => {
           let sent = false;
@@ -152,6 +156,72 @@ export async function POST(req: Request) {
     console.error("[Shipping Confirm POST] Error:", err);
     return NextResponse.json(
       { ok: false, error: "ยืนยันการจัดส่งไม่สำเร็จ" },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(req: Request) {
+  const denied = await requireAdminAuth();
+  if (denied) return denied;
+
+  try {
+    const body = (await req.json().catch(() => null)) as {
+      entryIds?: string[];
+      entryId?: string;
+      markManualSent?: boolean;
+    } | null;
+
+    const ids = Array.isArray(body?.entryIds)
+      ? body.entryIds.map((x) => String(x || "").trim()).filter(Boolean)
+      : body?.entryId
+      ? [String(body.entryId).trim()]
+      : [];
+
+    if (ids.length === 0) {
+      return NextResponse.json(
+        { ok: false, error: "กรุณาระบุรายการที่ต้องการอัปเดตสถานะแจ้งแชท" },
+        { status: 400 }
+      );
+    }
+
+    const markSent = body?.markManualSent !== false;
+    const existing = await listShippingDispatches(500);
+    const byId = new Map(existing.map((d) => [d.entryId, d]));
+
+    const updated: ShippingDispatchRecord[] = [];
+    for (const id of ids) {
+      const cur = byId.get(id);
+      if (!cur) continue;
+      const saved = await upsertShippingDispatch({
+        entryId: cur.entryId,
+        source: cur.source,
+        orderRef: cur.orderRef,
+        customerName: cur.customerName,
+        phone: cur.phone,
+        igHandle: cur.igHandle,
+        igScopedId: cur.igScopedId,
+        itemCodes: cur.itemCodes || [],
+        trackingNumber: cur.trackingNumber,
+        carrier: cur.carrier,
+        igDmSent: markSent,
+        igDmStatus: markSent ? "manual_sent" : "pending",
+        igDmError: markSent ? "" : cur.igDmError || "",
+        messageText: cur.messageText,
+        shippedAt: cur.shippedAt,
+      });
+      if (saved) updated.push(saved);
+    }
+
+    return NextResponse.json({
+      ok: true,
+      updatedCount: updated.length,
+      dispatches: updated,
+    });
+  } catch (err) {
+    console.error("[Shipping Confirm PATCH] Error:", err);
+    return NextResponse.json(
+      { ok: false, error: "อัปเดตสถานะแจ้งแชทไม่สำเร็จ" },
       { status: 500 }
     );
   }

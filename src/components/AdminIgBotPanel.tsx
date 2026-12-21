@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  BellRing,
   Bot,
   Check,
   CheckCircle2,
@@ -25,6 +26,8 @@ interface IgBotSettings {
   id: string;
   enableCommentFBot: boolean;
   enableDmAutoSummary: boolean;
+  enable1hReminder: boolean;
+  enableAdminEchoConfirm: boolean;
   bankAccountInfo: string;
   shippingFee: number;
   updatedAt?: string;
@@ -39,6 +42,7 @@ interface IgCommentQueueRecord {
   productPrice: number | null;
   commenterIgsid: string;
   commenterUsername: string;
+  commenterName?: string;
   commentText: string;
   queueNumber: number;
   status: "queued" | "paid" | "confirmed" | "cancelled";
@@ -48,17 +52,30 @@ interface IgCommentQueueRecord {
   cancelReason?: string;
   promotedFromQueue?: number | null;
   ccStrikes?: number;
+  reminderSentAt?: string | null;
   createdAt: string;
 }
 
 interface ManualFallbackPayload {
   customerKey: string;
   igHandle: string;
+  customerName?: string;
   summaryText: string;
   qrImageUrl: string;
   itemCodes: string[];
   grandTotal: number | null;
   reason: string;
+}
+
+function formatIgHandleWithName(handle?: string, name?: string, fallbackId?: string): string {
+  const cleanHandle = (handle || "").trim().replace(/^@/, "");
+  const cleanName = (name || "").trim();
+  if (cleanHandle && cleanName && cleanName.toLowerCase() !== cleanHandle.toLowerCase()) {
+    return `@${cleanHandle} (${cleanName})`;
+  }
+  if (cleanHandle) return `@${cleanHandle}`;
+  if (cleanName) return cleanName;
+  return fallbackId || "ลูกค้า IG";
 }
 
 const QUEUE_STATUS_META: Record<
@@ -105,6 +122,7 @@ export default function AdminIgBotPanel({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [revalidating, setRevalidating] = useState(false);
+  const [runningReminders, setRunningReminders] = useState(false);
   const [busyQueueId, setBusyQueueId] = useState<number | null>(null);
   const [busyBundleKey, setBusyBundleKey] = useState<string | null>(null);
   const [settings, setSettings] = useState<IgBotSettings | null>(null);
@@ -158,11 +176,13 @@ export default function AdminIgBotPanel({
       {
         key: string;
         igHandle: string;
+        customerName?: string;
         igsid: string;
         items: IgCommentQueueRecord[];
         subtotal: number;
         allPriced: boolean;
         ccStrikes: number;
+        reminded: boolean;
         latestAt: string;
       }
     >();
@@ -177,11 +197,13 @@ export default function AdminIgBotPanel({
         groups.set(key, {
           key,
           igHandle: handle,
+          customerName: q.commenterName,
           igsid: q.commenterIgsid,
           items: [q],
           subtotal: q.productPrice ?? 0,
           allPriced: typeof q.productPrice === "number" && q.productPrice > 0,
           ccStrikes: q.ccStrikes ?? 0,
+          reminded: Boolean(q.reminderSentAt),
           latestAt: q.createdAt,
         });
       } else {
@@ -190,7 +212,9 @@ export default function AdminIgBotPanel({
         existing.allPriced =
           existing.allPriced && typeof q.productPrice === "number" && q.productPrice > 0;
         existing.ccStrikes = Math.max(existing.ccStrikes, q.ccStrikes ?? 0);
+        existing.reminded = existing.reminded || Boolean(q.reminderSentAt);
         if (!existing.igHandle && handle) existing.igHandle = handle;
+        if (!existing.customerName && q.commenterName) existing.customerName = q.commenterName;
         if (new Date(q.createdAt).getTime() > new Date(existing.latestAt).getTime()) {
           existing.latestAt = q.createdAt;
         }
@@ -203,7 +227,11 @@ export default function AdminIgBotPanel({
   }, [queues]);
 
   const handleToggle = async (
-    field: "enableCommentFBot" | "enableDmAutoSummary",
+    field:
+      | "enableCommentFBot"
+      | "enableDmAutoSummary"
+      | "enable1hReminder"
+      | "enableAdminEchoConfirm",
     nextVal: boolean
   ) => {
     if (!settings) return;
@@ -221,11 +249,13 @@ export default function AdminIgBotPanel({
         return;
       }
       setSettings(data.settings);
-      const label =
-        field === "enableCommentFBot"
-          ? "บอทตอบเม้นต์ F + รวมยอดส่งรูป QR"
-          : "บอทสรุปออเดอร์แชท IG อัตโนมัติ";
-      const msg = `${nextVal ? "เปิดใช้งาน" : "ปิดชั่วคราว"} ${label} แล้ว`;
+      const labelMap: Record<typeof field, string> = {
+        enableCommentFBot: "บอทตอบเม้นต์ F + รวมยอดส่งรูป QR",
+        enableDmAutoSummary: "บอทสรุปออเดอร์แชท IG อัตโนมัติ",
+        enableAdminEchoConfirm: "จับคำสั่งแอดมินพิมพ์ยืนยันในแชท IG",
+        enable1hReminder: "จี้ถามลูกค้าอัตโนมัติหลังเกิน 1 ชม.",
+      };
+      const msg = `${nextVal ? "เปิดใช้งาน" : "ปิดชั่วคราว"} ${labelMap[field]} แล้ว`;
       setFeedback({ type: "success", text: msg });
       onToast?.(msg);
     } finally {
@@ -263,6 +293,7 @@ export default function AdminIgBotPanel({
   const handleConfirmCustomerBundle = async (
     customerKey: string,
     igHandle: string,
+    customerName: string | undefined,
     items: IgCommentQueueRecord[]
   ) => {
     setBusyBundleKey(customerKey);
@@ -287,6 +318,7 @@ export default function AdminIgBotPanel({
         summaryText?: string;
         qrImageUrl?: string;
         igHandle?: string;
+        customerName?: string;
         itemCodes?: string[];
         grandTotal?: number | null;
         queues?: IgCommentQueueRecord[];
@@ -304,17 +336,17 @@ export default function AdminIgBotPanel({
           ? ` (ตัดตัวที่ลูกค้าลบเม้นต์ออกอัตโนมัติ: ${data.deletedCodes.join(", ")})`
           : "";
       const activeCount = data.itemCodes?.length ?? items.length;
+      const label = formatIgHandleWithName(data.igHandle || igHandle, data.customerName || customerName);
 
       if (data.dmSent) {
-        const msg = `ยืนยันรวม ${activeCount} ชิ้น + ส่งยอดและรูป QR ให้ @${
-          igHandle || "ลูกค้า"
-        } ในแชท IG เรียบร้อยแล้ว!${deletedSuffix}`;
+        const msg = `ยืนยันรวม ${activeCount} ชิ้น + ส่งยอดและรูป QR ให้ ${label} ในแชท IG เรียบร้อยแล้ว!${deletedSuffix}`;
         setFeedback({ type: "success", text: msg });
         onToast?.(msg);
       } else if (data.needsManualCopy && data.summaryText && data.qrImageUrl) {
         setManualFallback({
           customerKey,
           igHandle: data.igHandle || igHandle,
+          customerName: data.customerName || customerName,
           summaryText: data.summaryText,
           qrImageUrl: data.qrImageUrl,
           itemCodes: data.itemCodes ?? items.map((i) => i.productCode),
@@ -323,13 +355,49 @@ export default function AdminIgBotPanel({
             data.error ||
             "ลูกค้ายังไม่เคยพิมพ์ตอบกลับในแชท (ติดกรอบ 24 ชม. ของ Meta) — แอดมินกดก๊อปข้อความ & เปิดรูป QR ด้านล่างส่งได้ทันทีครับ",
         });
-        const msg = `บันทึกยืนยันรวม ${activeCount} ชิ้นแล้ว (กดก๊อปส่งในแชท @${
-          igHandle || "ลูกค้า"
-        } ด้านล่างได้เลย)${deletedSuffix}`;
+        const msg = `บันทึกยืนยันรวม ${activeCount} ชิ้นแล้ว (กดก๊อปส่งในแชท ${label} ด้านล่างได้เลย)${deletedSuffix}`;
         setFeedback({ type: "success", text: msg });
       }
     } finally {
       setBusyBundleKey(null);
+    }
+  };
+
+  const handleRun1HourReminders = async () => {
+    setRunningReminders(true);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/admin/ig-bot", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "run_1h_reminders" }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        customersChecked?: number;
+        dmRemindedCount?: number;
+        telegramNotifiedCount?: number;
+        deletedCount?: number;
+        queues?: IgCommentQueueRecord[];
+        error?: string;
+      };
+      if (Array.isArray(data.queues)) setQueues(data.queues);
+      if (!res.ok || !data.ok) {
+        setFeedback({ type: "error", text: data.error || "ตรวจคิวค้างเกิน 1 ชม. ไม่สำเร็จ" });
+        return;
+      }
+      const msg =
+        (data.telegramNotifiedCount ?? 0) > 0 || (data.dmRemindedCount ?? 0) > 0
+          ? `ตรวจคิวค้างเกิน 1 ชม. (${data.customersChecked ?? 0} คน) · ทักถามในแชท IG แล้ว ${
+              data.dmRemindedCount ?? 0
+            } คน + ส่งแจ้งเตือนใน Telegram แล้ว ${data.telegramNotifiedCount ?? 0} รายการ!`
+          : (data.deletedCount ?? 0) > 0
+          ? `ตรวจพบลูกค้าลบเม้นต์ ${data.deletedCount} รายการ (ตัดคิว/เลื่อนคิว 2 อัตโนมัติแล้ว) · ไม่มีคิวค้างเกิน 1 ชม. ที่ต้องจี้ถามเพิ่มครับ`
+          : "ยังไม่มีลูกค้าที่ F เกิน 1 ชม. แล้วค้างรอยืนยันครับ ✅";
+      setFeedback({ type: "success", text: msg });
+      onToast?.(msg);
+    } finally {
+      setRunningReminders(false);
     }
   };
 
@@ -445,6 +513,20 @@ export default function AdminIgBotPanel({
           <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
+              onClick={() => void handleRun1HourReminders()}
+              disabled={runningReminders || loading}
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-900 transition hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-200"
+            >
+              {runningReminders ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <BellRing className="h-3.5 w-3.5" />
+              )}
+              <span>{runningReminders ? "กำลังจี้คิว..." : "เช็ก & จี้คิวเกิน 1 ชม."}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => void handleRevalidateComments()}
               disabled={revalidating || loading}
               className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200"
@@ -469,18 +551,18 @@ export default function AdminIgBotPanel({
           </div>
         </div>
 
-        {/* Two ON/OFF Toggle Cards */}
+        {/* Four ON/OFF Toggle Cards (2x2 Grid) */}
         <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <div className="flex items-start justify-between gap-3 rounded-2xl border border-[#E6E0D5] bg-[#FAF8F4] p-3.5 dark:border-[#2E2B27] dark:bg-[#22201D]">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
                 <p className="text-xs font-extrabold text-[#181715] dark:text-stone-100">
-                  1. บอทตอบเม้นต์ F + รวมยอดหลายตัว + ส่งรูป QR
+                  1. บอทตอบเม้นต์ F + รวมยอดส่งรูป QR (โหมดปลอดภัย)
                 </p>
               </div>
               <p className="mt-1 text-[11px] leading-relaxed text-stone-600 dark:text-stone-400">
-                ลูกค้าเม้นต์ F → ตอบ <strong>🤖 คิว 1 รอแอดมินยืนยัน</strong> + ทักแชทแจ้งว่า <strong>F ตัวอื่นเพิ่มได้</strong> หรือพิมพ์ <strong>&ldquo;ยืนยัน&rdquo;</strong> เพื่อรับยอดรวม + รูป QR ทันที (หรือรอแอดมินกดยืนยันรวมยอดด้านล่าง)
+                หน่วงเวลาสุ่ม 3.5–7.5 วิ + สลับข้อความพร้อมรหัสสินค้าให้ดูธรรมชาติ ตอบคิว 1 + ทักแชทให้ลูกค้า F เพิ่มได้ หรือพิมพ์ <strong>&ldquo;ยืนยัน&rdquo;</strong> เพื่อรับยอดรวม + รูป QR ทันที
               </p>
             </div>
             <button
@@ -533,6 +615,73 @@ export default function AdminIgBotPanel({
               <span
                 className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow transition ${
                   settings?.enableDmAutoSummary ? "translate-x-5.5" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-start justify-between gap-3 rounded-2xl border border-[#E6E0D5] bg-[#FAF8F4] p-3.5 dark:border-[#2E2B27] dark:bg-[#22201D]">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                <p className="text-xs font-extrabold text-[#181715] dark:text-stone-100">
+                  3. จับคำสั่งแอดมินพิมพ์ยืนยันในแชท IG
+                </p>
+              </div>
+              <p className="mt-1 text-[11px] leading-relaxed text-stone-600 dark:text-stone-400">
+                เมื่อแอดมินพิมพ์ <strong>&ldquo;ยืนยัน&rdquo;</strong>, <strong>&ldquo;ยืนยันครับ&rdquo;</strong>, <strong>&ldquo;สรุปยอด&rdquo;</strong> หรือ <strong>&ldquo;/cf&rdquo;</strong> ในแชทลูกค้าบน IG → บอทรวมคิว 1 ทุกตัวแล้วส่งสรุป + รูป QR ให้ลูกค้าทันที
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={saving || !settings}
+              onClick={() =>
+                settings &&
+                void handleToggle("enableAdminEchoConfirm", !settings.enableAdminEchoConfirm)
+              }
+              aria-label="เปิดปิดจับคำสั่งแอดมินยืนยันในแชท IG"
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
+                settings?.enableAdminEchoConfirm
+                  ? "bg-emerald-600"
+                  : "bg-stone-300 dark:bg-stone-700"
+              }`}
+            >
+              <span
+                className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow transition ${
+                  settings?.enableAdminEchoConfirm ? "translate-x-5.5" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="flex items-start justify-between gap-3 rounded-2xl border border-[#E6E0D5] bg-[#FAF8F4] p-3.5 dark:border-[#2E2B27] dark:bg-[#22201D]">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <BellRing className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
+                <p className="text-xs font-extrabold text-[#181715] dark:text-stone-100">
+                  4. จี้ถามอัตโนมัติเมื่อลูกค้า F เกิน 1 ชม.
+                </p>
+              </div>
+              <p className="mt-1 text-[11px] leading-relaxed text-stone-600 dark:text-stone-400">
+                ถ้าลูกค้าเม้นต์ F คิว 1 ไว้เกิน 1 ชม. แล้วยังไม่กดยืนยัน → บอทเช็กเม้นต์จริงแล้วทักถามในแชทให้ 1 ครั้งว่า &ldquo;ให้แอดมินสรุปยอดเลยไหมครับ&rdquo; + แจ้ง Telegram
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={saving || !settings}
+              onClick={() =>
+                settings && void handleToggle("enable1hReminder", !settings.enable1hReminder)
+              }
+              aria-label="เปิดปิดระบบจี้ถามอัตโนมัติเกิน 1 ชม."
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
+                settings?.enable1hReminder
+                  ? "bg-emerald-600"
+                  : "bg-stone-300 dark:bg-stone-700"
+              }`}
+            >
+              <span
+                className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow transition ${
+                  settings?.enable1hReminder ? "translate-x-5.5" : "translate-x-1"
                 }`}
               />
             </button>
@@ -659,7 +808,8 @@ export default function AdminIgBotPanel({
           <div className="mt-3 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs dark:border-amber-800 dark:bg-amber-950/40">
             <div className="flex items-start justify-between gap-2">
               <p className="font-extrabold text-amber-950 dark:text-amber-200">
-                ส่งข้อความให้ @{manualFallback.igHandle || "ลูกค้า"} แบบกดก๊อป (เนื่องจากติดกรอบ 24 ชม. ของ Meta)
+                ส่งข้อความให้{" "}
+                {formatIgHandleWithName(manualFallback.igHandle, manualFallback.customerName)} แบบกดก๊อป (เนื่องจากติดกรอบ 24 ชม. ของ Meta)
               </p>
               <button
                 type="button"
@@ -728,11 +878,16 @@ export default function AdminIgBotPanel({
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-extrabold text-[#181715] dark:text-stone-100">
-                        @{bundle.igHandle || bundle.igsid}
+                        {formatIgHandleWithName(bundle.igHandle, bundle.customerName, bundle.igsid)}
                       </span>
                       <span className="rounded-full bg-[#181715] px-2.5 py-0.5 text-[11px] font-extrabold text-white dark:bg-[#F3EFE8] dark:text-[#111110]">
                         {bundle.items.length} ชิ้น
                       </span>
+                      {bundle.reminded && (
+                        <span className="rounded-full border border-indigo-300 bg-indigo-50 px-2 py-0.5 text-[10.5px] font-extrabold text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200">
+                          ⏰ จี้ถามแล้ว
+                        </span>
+                      )}
                       {bundle.ccStrikes > 0 && (
                         <span className="inline-flex items-center gap-1 rounded-full border border-rose-300 bg-rose-50 px-2 py-0.5 text-[10.5px] font-extrabold text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
                           <AlertTriangle className="h-3 w-3" />
@@ -789,7 +944,12 @@ export default function AdminIgBotPanel({
                       type="button"
                       disabled={isBusy}
                       onClick={() =>
-                        void handleConfirmCustomerBundle(bundle.key, bundle.igHandle, bundle.items)
+                        void handleConfirmCustomerBundle(
+                          bundle.key,
+                          bundle.igHandle,
+                          bundle.customerName,
+                          bundle.items
+                        )
                       }
                       className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
                     >
@@ -890,6 +1050,11 @@ export default function AdminIgBotPanel({
                           เลื่อนจากคิว {q.promotedFromQueue} → คิว 1
                         </span>
                       )}
+                      {q.reminderSentAt && q.status === "queued" && (
+                        <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200">
+                          ⏰ จี้ถามแล้ว
+                        </span>
+                      )}
                       {(q.ccStrikes ?? 0) > 0 && (
                         <span className="inline-flex items-center gap-0.5 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
                           <AlertTriangle className="h-2.5 w-2.5" />
@@ -899,7 +1064,10 @@ export default function AdminIgBotPanel({
                     </div>
 
                     <p className="text-xs text-stone-700 dark:text-stone-300">
-                      <strong>@{handle || q.commenterIgsid}</strong> · เม้นต์ &ldquo;{q.commentText}&rdquo;{" "}
+                      <strong>
+                        {formatIgHandleWithName(handle, q.commenterName, q.commenterIgsid)}
+                      </strong>{" "}
+                      · เม้นต์ &ldquo;{q.commentText}&rdquo;{" "}
                       <span className="text-[11px] text-stone-400">
                         ({formatShortTime(q.createdAt)})
                       </span>

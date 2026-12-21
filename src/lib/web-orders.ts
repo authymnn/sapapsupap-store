@@ -2196,6 +2196,8 @@ export interface IgBotSettings {
   id: string;
   enableCommentFBot: boolean;
   enableDmAutoSummary: boolean;
+  enable1hReminder: boolean;
+  enableAdminEchoConfirm: boolean;
   bankAccountInfo: string;
   shippingFee: number;
   updatedAt?: string;
@@ -2210,6 +2212,7 @@ export interface IgCommentQueueRecord {
   productPrice: number | null;
   commenterIgsid: string;
   commenterUsername: string;
+  commenterName?: string;
   commentText: string;
   queueNumber: number;
   status: "queued" | "paid" | "confirmed" | "cancelled";
@@ -2219,6 +2222,7 @@ export interface IgCommentQueueRecord {
   cancelReason?: string;
   promotedFromQueue?: number | null;
   ccStrikes?: number;
+  reminderSentAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -2249,6 +2253,8 @@ interface RawIgBotSettingsRow {
   id?: string;
   enable_comment_f_bot?: boolean;
   enable_dm_auto_summary?: boolean;
+  enable_1h_reminder?: boolean;
+  enable_admin_echo_confirm?: boolean;
   bank_account_info?: string;
   shipping_fee?: number;
   updated_at?: string;
@@ -2263,6 +2269,7 @@ interface RawIgCommentQueueRow {
   product_price?: number | null;
   commenter_igsid?: string | null;
   commenter_username?: string | null;
+  commenter_name?: string | null;
   comment_text?: string | null;
   queue_number: number;
   status?: string | null;
@@ -2272,6 +2279,7 @@ interface RawIgCommentQueueRow {
   cancel_reason?: string | null;
   promoted_from_queue?: number | null;
   cc_strikes?: number | null;
+  reminder_sent_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -2308,6 +2316,8 @@ function mapIgBotSettings(r: RawIgBotSettingsRow | null | undefined): IgBotSetti
     id: r?.id || "default",
     enableCommentFBot: r?.enable_comment_f_bot !== false,
     enableDmAutoSummary: r?.enable_dm_auto_summary !== false,
+    enable1hReminder: r?.enable_1h_reminder !== false,
+    enableAdminEchoConfirm: r?.enable_admin_echo_confirm !== false,
     bankAccountInfo:
       typeof r?.bank_account_info === "string" && r.bank_account_info.trim()
         ? r.bank_account_info
@@ -2338,6 +2348,7 @@ function mapIgCommentQueueRow(r: RawIgCommentQueueRow): IgCommentQueueRecord {
         : null,
     commenterIgsid: r.commenter_igsid || "",
     commenterUsername: r.commenter_username || "",
+    commenterName: r.commenter_name || undefined,
     commentText: r.comment_text || "",
     queueNumber: Number(r.queue_number) || 1,
     status,
@@ -2351,6 +2362,7 @@ function mapIgCommentQueueRow(r: RawIgCommentQueueRow): IgCommentQueueRecord {
         : null,
     ccStrikes:
       typeof r.cc_strikes === "number" && Number.isFinite(r.cc_strikes) ? r.cc_strikes : 0,
+    reminderSentAt: r.reminder_sent_at || undefined,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -2396,6 +2408,8 @@ export async function getIgBotSettings(): Promise<IgBotSettings> {
 export async function updateIgBotSettings(patch: {
   enableCommentFBot?: boolean;
   enableDmAutoSummary?: boolean;
+  enable1hReminder?: boolean;
+  enableAdminEchoConfirm?: boolean;
   bankAccountInfo?: string;
   shippingFee?: number;
 }): Promise<IgBotSettings | null> {
@@ -2407,6 +2421,12 @@ export async function updateIgBotSettings(patch: {
   }
   if (patch.enableDmAutoSummary !== undefined) {
     payload.enable_dm_auto_summary = patch.enableDmAutoSummary;
+  }
+  if (patch.enable1hReminder !== undefined) {
+    payload.enable_1h_reminder = patch.enable1hReminder;
+  }
+  if (patch.enableAdminEchoConfirm !== undefined) {
+    payload.enable_admin_echo_confirm = patch.enableAdminEchoConfirm;
   }
   if (patch.bankAccountInfo !== undefined) {
     payload.bank_account_info = patch.bankAccountInfo;
@@ -2426,6 +2446,7 @@ export async function enqueueIgCommentF(params: {
   productPrice: number | null;
   commenterIgsid: string;
   commenterUsername: string;
+  commenterName?: string;
   commentText: string;
 }): Promise<{ duplicate: boolean; reason?: string; row: IgCommentQueueRecord | null }> {
   const supa = getSupabaseConfig();
@@ -2444,6 +2465,7 @@ export async function enqueueIgCommentF(params: {
     product_price: params.productPrice,
     commenter_igsid: params.commenterIgsid,
     commenter_username: params.commenterUsername,
+    commenter_name: params.commenterName || "",
     comment_text: params.commentText,
   });
   if (!rpc.ok || !rpc.data) {
@@ -2570,6 +2592,22 @@ export async function cancelAndPromoteIgQueue(params: {
     promotedRow: rpc.data.promoted_row ? mapIgCommentQueueRow(rpc.data.promoted_row) : null,
     ccStrikes: typeof rpc.data.cc_strikes === "number" ? rpc.data.cc_strikes : 0,
   };
+}
+
+export async function listIgQueuesNeedingReminder(): Promise<IgCommentQueueRecord[]> {
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return [];
+  const rpc = await supaRpcCall<RawIgCommentQueueRow[]>("list_ig_queues_needing_reminder", {});
+  if (!rpc.ok || !Array.isArray(rpc.data)) return [];
+  return rpc.data.map(mapIgCommentQueueRow);
+}
+
+export async function markIgQueuesReminded(ids: number[]): Promise<boolean> {
+  if (ids.length === 0) return true;
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return false;
+  const rpc = await supaRpcCall<{ ok?: boolean }>("mark_ig_queues_reminded", { ids });
+  return Boolean(rpc.ok);
 }
 
 export async function getIgDmSession(senderIgsid: string): Promise<IgDmOrderSessionRecord | null> {
