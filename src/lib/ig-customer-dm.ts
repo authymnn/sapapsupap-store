@@ -3,8 +3,106 @@ import {
   formatShopPackingLabel,
   getCustomerByPhone,
   linkCustomerIgScopedId,
+  saveCustomerIgDisplayName,
   type WebOrderRecord,
 } from "./web-orders";
+
+const igDisplayNameCache = new Map<
+  string,
+  { username?: string; displayName?: string; expiresAt: number }
+>();
+const IG_PROFILE_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * Fetches a user's REAL Instagram Profile Display Name & Username from Meta Graph API
+ * (`GET /{IGSID}?fields=username,name`) with 6h in-memory caching.
+ */
+export async function fetchIgProfileDisplayName(
+  igsid?: string
+): Promise<{ username?: string; displayName?: string }> {
+  const cleanId = String(igsid || "").trim();
+  if (!cleanId) return {};
+
+  const cached = igDisplayNameCache.get(cleanId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { username: cached.username, displayName: cached.displayName };
+  }
+
+  const token = process.env.IG_ACCESS_TOKEN?.trim();
+  if (!token) return {};
+
+  const baseHost = token.startsWith("EAA")
+    ? "https://graph.facebook.com/v22.0"
+    : "https://graph.instagram.com/v22.0";
+
+  try {
+    const res = await fetch(
+      `${baseHost}/${encodeURIComponent(cleanId)}?fields=username,name&access_token=${encodeURIComponent(
+        token
+      )}`,
+      { cache: "no-store", signal: AbortSignal.timeout(4500) }
+    );
+    if (!res.ok) {
+      igDisplayNameCache.set(cleanId, { expiresAt: Date.now() + 30 * 60 * 1000 });
+      return {};
+    }
+    const json = (await res.json()) as { username?: string; name?: string };
+    const username = json.username?.replace(/^@/, "").trim() || undefined;
+    const displayName = json.name?.trim() || undefined;
+    igDisplayNameCache.set(cleanId, {
+      username,
+      displayName,
+      expiresAt: Date.now() + IG_PROFILE_CACHE_TTL_MS,
+    });
+    return { username, displayName };
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Batch-resolves missing Instagram Profile Display Names for a list of IGSIDs (max 25 uncached per call)
+ * and persists newly discovered names into Supabase so future loads are instant.
+ */
+export async function batchResolveIgDisplayNames(
+  items: Array<{ igScopedId?: string; igHandle?: string; igDisplayName?: string }>
+): Promise<Map<string, string>> {
+  const resolved = new Map<string, string>();
+  const toFetch: Array<{ igScopedId: string; igHandle?: string }> = [];
+  const seen = new Set<string>();
+
+  for (const it of items) {
+    const id = it.igScopedId?.trim();
+    if (!id) continue;
+    if (it.igDisplayName?.trim()) {
+      resolved.set(id, it.igDisplayName.trim());
+      continue;
+    }
+    if (seen.has(id)) continue;
+    seen.add(id);
+    toFetch.push({ igScopedId: id, igHandle: it.igHandle });
+  }
+
+  const capped = toFetch.slice(0, 24);
+  for (let i = 0; i < capped.length; i += 6) {
+    const slice = capped.slice(i, i + 6);
+    await Promise.all(
+      slice.map(async (item) => {
+        const prof = await fetchIgProfileDisplayName(item.igScopedId);
+        if (prof.displayName) {
+          resolved.set(item.igScopedId, prof.displayName);
+          void saveCustomerIgDisplayName({
+            igScopedId: item.igScopedId,
+            igHandle: prof.username || item.igHandle,
+            igDisplayName: prof.displayName,
+          });
+        }
+      })
+    );
+  }
+
+  return resolved;
+}
 
 interface GraphConversationNode {
   id: string;

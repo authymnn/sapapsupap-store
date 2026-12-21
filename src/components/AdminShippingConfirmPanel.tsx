@@ -59,12 +59,23 @@ export interface DispatchFeedbackRow {
   entryId: string;
   customerName: string;
   igHandle?: string;
+  igDisplayName?: string;
   itemCodes?: string[];
   trackingNumber?: string;
   sent: boolean;
   reason: string;
   messageText: string;
   error?: string;
+}
+
+function formatIgIdentity(igHandle?: string, igDisplayName?: string, fallbackName?: string): string {
+  const h = (igHandle || "").trim().replace(/^@/, "");
+  const dn = (igDisplayName || "").trim();
+  if (h && dn && dn.toLowerCase() !== h.toLowerCase()) {
+    return `@${h} (${dn})`;
+  }
+  if (h) return `@${h}`;
+  return fallbackName || "ลูกค้า";
 }
 
 interface PhotoLightboxState {
@@ -567,6 +578,7 @@ export function AdminShippingConfirmPanel({
     customerName: entry.customerName,
     phone: entry.phone,
     igHandle: entry.igHandle,
+    igDisplayName: entry.igDisplayName,
     igScopedId: entry.igScopedId,
     itemCodes: getEffectiveCodes(entry),
     itemImages: entry.itemImages,
@@ -1012,9 +1024,7 @@ export function AdminShippingConfirmPanel({
                   <p className="mt-0.5 text-[11px] text-amber-900/90 dark:text-amber-200/80">
                     แชทที่ยังไม่แจ้ง:{" "}
                     {failedRows
-                      .map((r) =>
-                        r.igHandle ? `@${r.igHandle} (${r.customerName})` : r.customerName
-                      )
+                      .map((r) => formatIgIdentity(r.igHandle, r.igDisplayName, r.customerName))
                       .join(", ")}
                   </p>
                 )}
@@ -1173,10 +1183,13 @@ export function AdminShippingConfirmPanel({
                         )}
                         {entry.igHandle ? (
                           <span className="text-[13px] font-semibold text-[#181715] dark:text-[#F5F2EB]">
-                            @{entry.igHandle}{" "}
-                            <span className="font-normal text-stone-500 dark:text-stone-400">
-                              ({entry.customerName})
-                            </span>
+                            @{entry.igHandle}
+                            {entry.igDisplayName &&
+                            entry.igDisplayName.toLowerCase() !== entry.igHandle.toLowerCase() ? (
+                              <span className="font-normal text-stone-500 dark:text-stone-400">
+                                {" "}({entry.igDisplayName})
+                              </span>
+                            ) : null}
                           </span>
                         ) : (
                           <span className="text-[13px] font-semibold text-[#181715] dark:text-[#F5F2EB]">
@@ -1315,8 +1328,13 @@ export function AdminShippingConfirmPanel({
                       </div>
                     )}
 
-                    {/* Calm Address Line */}
+                    {/* Calm Address Line (with recipient shipping name!) */}
                     <p className="text-xs font-normal leading-relaxed text-stone-500 dark:text-stone-400">
+                      {entry.igHandle && entry.customerName ? (
+                        <span className="font-medium text-stone-700 dark:text-stone-300">
+                          {entry.customerName} ·{" "}
+                        </span>
+                      ) : null}
                       {entry.address}
                       {entry.postalCode && !entry.address?.includes(entry.postalCode)
                         ? ` ${entry.postalCode}`
@@ -1620,18 +1638,9 @@ export function AdminShippingConfirmPanel({
                             <span className="flex h-5 min-w-5 items-center justify-center rounded-md bg-[#181715] px-1 text-[10px] font-semibold text-white dark:bg-[#F3EFE8] dark:text-[#111110]">
                               {idx + 1}
                             </span>
-                            {r.igHandle ? (
-                              <span className="font-semibold text-pink-700 dark:text-pink-400">
-                                @{r.igHandle}{" "}
-                                <span className="text-[#181715] dark:text-white">
-                                  ({r.customerName})
-                                </span>
-                              </span>
-                            ) : (
-                              <span className="font-semibold text-[#181715] dark:text-white">
-                                {r.customerName}
-                              </span>
-                            )}
+                            <span className="font-semibold text-[#181715] dark:text-white">
+                              {formatIgIdentity(r.igHandle, r.igDisplayName, r.customerName)}
+                            </span>
                             {r.itemCodes && r.itemCodes.length > 0 && (
                               <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[#233754] ring-1 ring-[#E2DCD1] dark:bg-[#191816] dark:text-[#D5C5B2] dark:ring-[#34312D]">
                                 {r.itemCodes.join(", ")}

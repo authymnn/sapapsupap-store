@@ -234,9 +234,7 @@ export function buildTelegramOrderHtml(order: WebOrderRecord): string {
   );
 
   if (order.customer.igHandle) {
-    lines.push(
-      `• IG ลูกค้า: ${escapeHtml(formatHandleWithName(order.customer.igHandle, order.customer.name))}`
-    );
+    lines.push(`• IG ลูกค้า: @${escapeHtml(order.customer.igHandle.replace(/^@/, ""))}`);
   }
   if (order.customer.note) {
     lines.push(`• หมายเหตุ: ${escapeHtml(order.customer.note)}`);
@@ -805,6 +803,7 @@ export async function sendTelegramIgCommentQueueAlert(params: {
 export async function sendTelegramIgDmAutoOrderAlert(params: {
   orderSeq: number;
   igHandle?: string;
+  igDisplayName?: string;
   customerName: string;
   phone: string;
   itemCodes: string[];
@@ -883,8 +882,13 @@ export async function sendTelegramIgDmAutoOrderAlert(params: {
         ? `♻️ <i>ใช้ที่อยู่เดิมจากประวัติลูกค้าในฐานข้อมูลอัตโนมัติ</i>`
         : "",
       params.igHandle
-        ? `👤 ลูกค้า IG: <b>${escapeHtml(formatHandleWithName(params.igHandle, params.customerName))}</b>`
+        ? `👤 ลูกค้า IG: <b>${escapeHtml(
+            formatHandleWithName(params.igHandle, params.igDisplayName)
+          )}</b>`
         : `👤 ลูกค้า: <b>${escapeHtml(params.customerName)}</b>`,
+      params.igHandle && params.customerName
+        ? `📦 ชื่อผู้รับ: ${escapeHtml(params.customerName)}`
+        : "",
       `👕 รหัสสินค้า: <b>${escapeHtml(codesDisplay)}</b>`,
       params.slipAmount
         ? `💵 ยอดที่อ่านจากสลิป: <b>฿${params.slipAmount.toLocaleString()}</b>`

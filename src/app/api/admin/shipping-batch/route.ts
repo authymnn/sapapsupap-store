@@ -1,6 +1,9 @@
 import { NextResponse } from "next/server";
 import { requireAdminAuth } from "@/lib/admin-auth";
-import { sendShippedNotificationToCustomerIgDm } from "@/lib/ig-customer-dm";
+import {
+  batchResolveIgDisplayNames,
+  sendShippedNotificationToCustomerIgDm,
+} from "@/lib/ig-customer-dm";
 import { scanConfirmedIgDmOrdersForBatch } from "@/lib/ig-dm-importer";
 import { generatePackingPhotoSheets, type PackingPhotoOrderInput } from "@/lib/packing-sheet";
 import { sendTelegramBatchSummary, sendTelegramPackingPhotoSheets } from "@/lib/telegram";
@@ -30,6 +33,7 @@ export interface ShippingBatchEntry {
   address?: string;
   postalCode?: string;
   igHandle?: string;
+  igDisplayName?: string;
   igScopedId?: string;
   itemCodes: string[];
   itemImages?: Record<string, string>;
@@ -180,6 +184,7 @@ export async function GET(req: Request) {
         address: ig.address,
         postalCode: ig.postalCode,
         igHandle: ig.igHandle,
+        igDisplayName: ig.igDisplayName,
         igScopedId: ig.igScopedId,
         itemCodes: codes,
         itemImages,
@@ -190,6 +195,26 @@ export async function GET(req: Request) {
 
     entries.sort(
       (a, b) => new Date(b.confirmedAt).getTime() - new Date(a.confirmedAt).getTime()
+    );
+
+    // Enrich real Instagram Profile Display Names (via cached Graph API lookup) for ready-to-ship + recent shipped!
+    const nameMap = await batchResolveIgDisplayNames([
+      ...entries.filter((e) => !e.dispatch && e.igScopedId),
+      ...dispatches.slice(0, 30).filter((d) => d.igScopedId),
+    ]).catch(() => new Map<string, string>());
+
+    for (const e of entries) {
+      if (!e.igDisplayName && e.igScopedId && nameMap.has(e.igScopedId)) {
+        e.igDisplayName = nameMap.get(e.igScopedId);
+      }
+      if (e.dispatch && !e.dispatch.igDisplayName && e.dispatch.igScopedId && nameMap.has(e.dispatch.igScopedId)) {
+        e.dispatch = { ...e.dispatch, igDisplayName: nameMap.get(e.dispatch.igScopedId) };
+      }
+    }
+    const enrichedDispatches = dispatches.map((d) =>
+      !d.igDisplayName && d.igScopedId && nameMap.has(d.igScopedId)
+        ? { ...d, igDisplayName: nameMap.get(d.igScopedId) }
+        : d
     );
 
     const lastIgSyncAt = latestPullMs > 0 ? new Date(latestPullMs).toISOString() : null;
@@ -205,7 +230,7 @@ export async function GET(req: Request) {
       lastIgSyncAt,
       needsAutoSync,
       entries,
-      dispatches,
+      dispatches: enrichedDispatches,
     });
   } catch (err) {
     console.error("[Shipping Batch GET] Error:", err);
@@ -275,6 +300,7 @@ interface BatchPostOrderInput {
   customerName: string;
   phone: string;
   igHandle?: string;
+  igDisplayName?: string;
   igScopedId?: string;
   itemCodes: string[];
   itemImages?: Record<string, string>;
@@ -393,6 +419,7 @@ export async function POST(req: Request) {
               customerName: ord.customerName,
               phone: ord.phone,
               igHandle: dm.resolvedIgHandle || ord.igHandle,
+              igDisplayName: ord.igDisplayName,
               igScopedId: dm.resolvedIgsid || ord.igScopedId,
               itemCodes: ord.itemCodes,
               trackingNumber: ord.trackingNumber,

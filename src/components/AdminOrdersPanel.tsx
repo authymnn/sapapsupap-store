@@ -245,7 +245,9 @@ export function AdminOrdersPanel({
   const [showReserveQ2, setShowReserveQ2] = useState(false);
 
   // Shipped stage filters & bulk DM sender
-  const [shippedDmFilter, setShippedDmFilter] = useState<"all" | "unsent" | "sent">("all");
+  const [shippedDmFilter, setShippedDmFilter] = useState<
+    "all" | "unsent" | "in_transit" | "received_done"
+  >("all");
   const [selectedDispatchIds, setSelectedDispatchIds] = useState<Set<string>>(new Set());
   const [histTrackingMap, setHistTrackingMap] = useState<Record<string, string>>({});
   const [busyDispatchId, setBusyDispatchId] = useState<string | null>(null);
@@ -656,6 +658,7 @@ export function AdminOrdersPanel({
               customerName: d.customerName,
               phone: d.phone,
               igHandle: d.igHandle,
+              igDisplayName: d.igDisplayName,
               igScopedId: d.igScopedId,
               itemCodes: d.itemCodes,
               trackingNumber: tracking || undefined,
@@ -676,7 +679,7 @@ export function AdminOrdersPanel({
       setFeedback({
         type: r?.sent ? "ok" : "err",
         text: r?.sent
-          ? `ส่งแจ้งจัดส่งให้ ${formatHandleWithName(d.igHandle, d.customerName)} แล้ว`
+          ? `ส่งแจ้งจัดส่งให้ ${formatHandleWithName(d.igHandle, d.igDisplayName, d.customerName)} แล้ว`
           : `ติดกฎ Meta (${r?.reason === "outside_24h" ? "เกิน 24 ชม." : "ไม่พบแชท"}) — กด "ก๊อป+เปิดแชท" เพื่อวางส่งเองได้เลย`,
       });
     } catch {
@@ -736,6 +739,41 @@ export function AdminOrdersPanel({
     }
   };
 
+  const handleMarkDeliveryStatus = async (
+    entryId: string,
+    deliveryStatus: "in_transit" | "received" | "completed"
+  ) => {
+    setBusyDispatchId(entryId);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/admin/shipping-confirm", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ entryIds: [entryId], deliveryStatus }),
+      });
+      const data = await res.json().catch(() => null);
+      if (!res.ok || !data?.ok) {
+        setFeedback({ type: "err", text: data?.error || "อัปเดตสถานะรับสินค้าไม่สำเร็จ" });
+        return;
+      }
+      const saved: ShippingDispatchRecord | undefined = data.dispatches?.[0];
+      if (saved) {
+        setDispatches((prev) => prev.map((x) => (x.entryId === saved.entryId ? saved : x)));
+      }
+      setFeedback({
+        type: "ok",
+        text:
+          deliveryStatus === "received"
+            ? 'อัปเดตสถานะเป็น "ลูกค้ารับสินค้าแล้ว" เรียบร้อย'
+            : deliveryStatus === "completed"
+            ? 'อัปเดตสถานะเป็น "เรียบร้อยแล้ว" เรียบร้อย'
+            : 'เปลี่ยนกลับเป็น "กำลังจัดส่ง" แล้ว',
+      });
+    } finally {
+      setBusyDispatchId(null);
+    }
+  };
+
   const handleBulkSendSelectedDispatches = async (targets: ShippingDispatchRecord[]) => {
     if (targets.length === 0) return;
     setBulkSendingDispatches(true);
@@ -753,6 +791,7 @@ export function AdminOrdersPanel({
             customerName: d.customerName,
             phone: d.phone,
             igHandle: d.igHandle,
+            igDisplayName: d.igDisplayName,
             igScopedId: d.igScopedId,
             itemCodes: d.itemCodes,
             trackingNumber: (histTrackingMap[d.entryId] ?? d.trackingNumber ?? "").trim() || undefined,
@@ -907,7 +946,7 @@ export function AdminOrdersPanel({
     const q = query.trim().toLowerCase();
     if (!q) return channelDispatches;
     return channelDispatches.filter((d) =>
-      `${d.customerName} ${d.phone} ${d.igHandle || ""} ${d.orderRef} ${d.trackingNumber || ""} ${(d.itemCodes || []).join(" ")}`
+      `${d.customerName} ${d.phone} ${d.igHandle || ""} ${d.igDisplayName || ""} ${d.orderRef} ${d.trackingNumber || ""} ${(d.itemCodes || []).join(" ")}`
         .toLowerCase()
         .includes(q)
     );
@@ -917,14 +956,26 @@ export function AdminOrdersPanel({
     () => searchFilteredDispatches.filter((d) => !d.igDmSent).length,
     [searchFilteredDispatches]
   );
-  const sentDispatchCount = useMemo(
-    () => searchFilteredDispatches.filter((d) => d.igDmSent).length,
+  const inTransitDispatchCount = useMemo(
+    () => searchFilteredDispatches.filter((d) => d.deliveryStatus === "in_transit").length,
+    [searchFilteredDispatches]
+  );
+  const receivedDoneDispatchCount = useMemo(
+    () =>
+      searchFilteredDispatches.filter(
+        (d) => d.deliveryStatus === "received" || d.deliveryStatus === "completed"
+      ).length,
     [searchFilteredDispatches]
   );
 
   const filteredDispatches = useMemo(() => {
     if (shippedDmFilter === "unsent") return searchFilteredDispatches.filter((d) => !d.igDmSent);
-    if (shippedDmFilter === "sent") return searchFilteredDispatches.filter((d) => d.igDmSent);
+    if (shippedDmFilter === "in_transit")
+      return searchFilteredDispatches.filter((d) => d.deliveryStatus === "in_transit");
+    if (shippedDmFilter === "received_done")
+      return searchFilteredDispatches.filter(
+        (d) => d.deliveryStatus === "received" || d.deliveryStatus === "completed"
+      );
     return searchFilteredDispatches;
   }, [searchFilteredDispatches, shippedDmFilter]);
 
@@ -976,7 +1027,7 @@ export function AdminOrdersPanel({
   // ==================== RENDER SHIPPED SECTION (SHARED BY IG & WEB) ====================
   const renderShippedList = () => (
     <div className="space-y-2.5">
-      {/* Sub-filter Pills: All / Unsent / Sent */}
+      {/* Sub-filter Pills: All / Unsent DM / In Transit / Received & Done */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5 text-[11.5px]">
           <button
@@ -1005,14 +1056,25 @@ export function AdminOrdersPanel({
           </button>
           <button
             type="button"
-            onClick={() => setShippedDmFilter("sent")}
+            onClick={() => setShippedDmFilter("in_transit")}
             className={`rounded-full px-3 py-1 font-medium transition ${
-              shippedDmFilter === "sent"
+              shippedDmFilter === "in_transit"
+                ? "bg-sky-600 text-white"
+                : "bg-white text-stone-600 ring-1 ring-[#EAE4D9] dark:bg-[#191816] dark:text-stone-300 dark:ring-[#2A2824]"
+            }`}
+          >
+            กำลังจัดส่ง ({inTransitDispatchCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => setShippedDmFilter("received_done")}
+            className={`rounded-full px-3 py-1 font-medium transition ${
+              shippedDmFilter === "received_done"
                 ? "bg-emerald-600 text-white"
                 : "bg-white text-stone-600 ring-1 ring-[#EAE4D9] dark:bg-[#191816] dark:text-stone-300 dark:ring-[#2A2824]"
             }`}
           >
-            แจ้งแชทแล้ว ({sentDispatchCount})
+            รับของแล้ว / เรียบร้อย ({receivedDoneDispatchCount})
           </button>
         </div>
       </div>
@@ -1050,7 +1112,7 @@ export function AdminOrdersPanel({
                   : `เลือกทั้งหมด (${filteredDispatches.length})`}
               </button>
 
-              {unsentDispatchCount > 0 && shippedDmFilter !== "sent" && (
+              {unsentDispatchCount > 0 && (
                 <button
                   type="button"
                   onClick={() =>
@@ -1146,8 +1208,13 @@ export function AdminOrdersPanel({
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-[13px] font-semibold text-[#181715] dark:text-[#F5F2EB]">
-                            {formatHandleWithName(d.igHandle, d.customerName)}
+                            {formatHandleWithName(d.igHandle, d.igDisplayName, d.customerName)}
                           </span>
+                          {d.igHandle && d.customerName && (
+                            <span className="text-[11.5px] font-normal text-stone-500 dark:text-stone-400">
+                              · {d.customerName}
+                            </span>
+                          )}
                           <span className="font-mono text-[11px] font-normal text-stone-400">
                             {d.phone}
                           </span>
@@ -1164,6 +1231,23 @@ export function AdminOrdersPanel({
                               {d.carrier ? ` (${d.carrier})` : ""}
                             </span>
                           )}
+                          {/* Delivery Lifecycle Badge (Received / 6-day Completed / In Transit) */}
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10.5px] font-normal ${
+                              d.deliveryStatus === "received"
+                                ? "bg-emerald-100/80 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
+                                : d.deliveryStatus === "completed"
+                                ? "bg-stone-100 text-stone-600 dark:bg-[#262420] dark:text-stone-300"
+                                : "bg-sky-50 text-sky-700 dark:bg-sky-950/40 dark:text-sky-300"
+                            }`}
+                          >
+                            {d.deliveryStatus === "received"
+                              ? "ลูกค้ารับสินค้าแล้ว"
+                              : d.deliveryStatus === "completed"
+                              ? "เรียบร้อยแล้ว"
+                              : "กำลังจัดส่ง"}
+                          </span>
+                          {/* IG DM Shipped Notification Status */}
                           <span
                             className={`rounded-full px-2 py-0.5 text-[10.5px] font-normal ${
                               d.igDmSent
@@ -1180,6 +1264,12 @@ export function AdminOrdersPanel({
                               : "ยังไม่แจ้งแชท"}
                           </span>
                         </div>
+                        {d.receivedNote && (
+                          <p className="text-[11px] font-normal text-stone-400">
+                            {d.receivedNote}
+                            {d.reviewReplySent ? " · ตอบชวนรีวิวส่งฟรีแล้ว" : ""}
+                          </p>
+                        )}
                       </div>
                       <span className="shrink-0 text-[11px] font-normal text-stone-400">
                         {formatDateTime(d.shippedAt)}
@@ -1232,6 +1322,17 @@ export function AdminOrdersPanel({
                         >
                           <CheckCircle2 className="h-3 w-3" />
                           <span>ติ๊กแจ้งแล้ว</span>
+                        </button>
+                      )}
+                      {d.deliveryStatus === "in_transit" && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => void handleMarkDeliveryStatus(d.entryId, "received")}
+                          className="inline-flex items-center gap-1 rounded-xl border border-[#E5DFD3] bg-white px-2.5 py-1.5 text-[11px] font-medium text-stone-700 hover:border-emerald-400 hover:text-emerald-700 disabled:opacity-50 dark:border-[#302D29] dark:bg-[#22201D] dark:text-stone-200"
+                        >
+                          <PackageCheck className="h-3 w-3 text-emerald-600" />
+                          <span>รับของแล้ว</span>
                         </button>
                       )}
                       {matchedWebOrder && (
@@ -1813,7 +1914,12 @@ export function AdminOrdersPanel({
                   <div className="mt-2.5 grid grid-cols-1 gap-2.5 md:grid-cols-2">
                     <div className="rounded-xl bg-[#FAF8F4] p-2.5 text-xs dark:bg-[#22201D]">
                       <p className="font-semibold text-[#181715] dark:text-[#F5F2EB]">
-                        {formatHandleWithName(order.customer.igHandle, order.customer.name)}
+                        {order.customer.name}
+                        {order.customer.igHandle ? (
+                          <span className="ml-1.5 font-normal text-stone-500 dark:text-stone-400">
+                            · @{order.customer.igHandle.replace(/^@/, "")}
+                          </span>
+                        ) : null}
                       </p>
                       <p className="mt-0.5 flex items-center gap-1.5 font-mono text-[11px] font-normal text-stone-500 dark:text-stone-400">
                         <Phone className="h-3 w-3 shrink-0" />
@@ -2015,10 +2121,13 @@ export function AdminOrdersPanel({
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <p className="truncate text-[13.5px] font-semibold text-[#181715] dark:text-[#F5F2EB]">
-                            {formatHandleWithName(c.igHandle, c.name)}
+                            {c.igHandle
+                              ? formatHandleWithName(c.igHandle, c.igDisplayName, c.name)
+                              : c.name}
                           </p>
-                          <p className="mt-0.5 font-mono text-[11px] font-normal text-stone-500 dark:text-stone-400">
-                            {c.phone}
+                          <p className="mt-0.5 text-[11px] font-normal text-stone-500 dark:text-stone-400">
+                            {c.igHandle && c.name ? `${c.name} · ` : ""}
+                            <span className="font-mono">{c.phone}</span>
                           </p>
                         </div>
                         <div className="flex shrink-0 flex-col items-end gap-1">
@@ -2134,7 +2243,7 @@ export function AdminOrdersPanel({
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="font-mono text-[11px] text-stone-400">#{idx + 1}</span>
                           <span className="font-semibold text-[#181715] dark:text-white">
-                            {formatHandleWithName(r.igHandle, r.customerName)}
+                            {formatHandleWithName(r.igHandle, r.igDisplayName, r.customerName)}
                           </span>
                           {r.itemCodes && r.itemCodes.length > 0 && (
                             <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10.5px] text-stone-600 ring-1 ring-[#EAE4D9] dark:bg-[#191816] dark:text-stone-300 dark:ring-[#302D29]">

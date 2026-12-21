@@ -22,6 +22,7 @@ export interface CustomerProfile {
   address: string;
   postalCode?: string;
   igHandle?: string;
+  igDisplayName?: string;
   igScopedId?: string;
   source?: "web" | "ig_dm";
   orderCount: number;
@@ -135,6 +136,7 @@ interface RawCustomerRow {
   address: string;
   postal_code?: string | null;
   ig_handle?: string | null;
+  ig_display_name?: string | null;
   ig_scoped_id?: string | null;
   source?: "web" | "ig_dm" | null;
   order_count?: number;
@@ -362,6 +364,7 @@ function mapCustomerRow(row: RawCustomerRow): CustomerProfile {
     address: row.postal_code ? row.address : extracted.cleanAddress,
     postalCode: row.postal_code || extracted.postalCode || undefined,
     igHandle: row.ig_handle || undefined,
+    igDisplayName: row.ig_display_name || undefined,
     igScopedId: row.ig_scoped_id || undefined,
     source: row.source === "ig_dm" ? "ig_dm" : "web",
     orderCount: row.order_count ?? 0,
@@ -1947,6 +1950,8 @@ export async function getCachedCatalogFromDb(): Promise<{
 
 // ==================== SHIPPING DISPATCHES (CONFIRM SHIPPED + TRACKING) ====================
 
+export type DeliveryLifecycleStatus = "in_transit" | "received" | "completed";
+
 export interface ShippingDispatchRecord {
   entryId: string;
   source: "web" | "ig_dm";
@@ -1954,6 +1959,7 @@ export interface ShippingDispatchRecord {
   customerName: string;
   phone: string;
   igHandle?: string;
+  igDisplayName?: string;
   igScopedId?: string;
   itemCodes: string[];
   trackingNumber?: string;
@@ -1962,6 +1968,10 @@ export interface ShippingDispatchRecord {
   igDmStatus?: string;
   igDmError?: string;
   messageText?: string;
+  deliveryStatus: DeliveryLifecycleStatus;
+  receivedAt?: string;
+  receivedNote?: string;
+  reviewReplySent: boolean;
   shippedAt: string;
   updatedAt: string;
 }
@@ -1973,6 +1983,7 @@ interface RawShippingDispatchRow {
   customer_name: string;
   phone: string;
   ig_handle?: string | null;
+  ig_display_name?: string | null;
   ig_scoped_id?: string | null;
   item_codes?: string[] | null;
   tracking_number?: string | null;
@@ -1981,11 +1992,18 @@ interface RawShippingDispatchRow {
   ig_dm_status?: string | null;
   ig_dm_error?: string | null;
   message_text?: string | null;
+  delivery_status?: string | null;
+  received_at?: string | null;
+  received_note?: string | null;
+  review_reply_sent?: boolean;
   shipped_at: string;
   updated_at: string;
 }
 
 function mapDispatchRow(r: RawShippingDispatchRow): ShippingDispatchRecord {
+  const rawDelivery = r.delivery_status || "in_transit";
+  const deliveryStatus: DeliveryLifecycleStatus =
+    rawDelivery === "received" || rawDelivery === "completed" ? rawDelivery : "in_transit";
   return {
     entryId: r.entry_id,
     source: r.source === "web" ? "web" : "ig_dm",
@@ -1993,6 +2011,7 @@ function mapDispatchRow(r: RawShippingDispatchRow): ShippingDispatchRecord {
     customerName: r.customer_name || "ลูกค้า",
     phone: r.phone || "",
     igHandle: r.ig_handle || undefined,
+    igDisplayName: r.ig_display_name || undefined,
     igScopedId: r.ig_scoped_id || undefined,
     itemCodes: Array.isArray(r.item_codes) ? r.item_codes : [],
     trackingNumber: r.tracking_number || undefined,
@@ -2001,6 +2020,10 @@ function mapDispatchRow(r: RawShippingDispatchRow): ShippingDispatchRecord {
     igDmStatus: r.ig_dm_status || undefined,
     igDmError: r.ig_dm_error || undefined,
     messageText: r.message_text || undefined,
+    deliveryStatus,
+    receivedAt: r.received_at || undefined,
+    receivedNote: r.received_note || undefined,
+    reviewReplySent: Boolean(r.review_reply_sent),
     shippedAt: r.shipped_at,
     updatedAt: r.updated_at,
   };
@@ -2023,6 +2046,7 @@ export async function upsertShippingDispatch(params: {
   customerName: string;
   phone: string;
   igHandle?: string;
+  igDisplayName?: string;
   igScopedId?: string;
   itemCodes: string[];
   trackingNumber?: string;
@@ -2031,6 +2055,10 @@ export async function upsertShippingDispatch(params: {
   igDmStatus?: string;
   igDmError?: string;
   messageText?: string;
+  deliveryStatus?: DeliveryLifecycleStatus;
+  receivedAt?: string;
+  receivedNote?: string;
+  reviewReplySent?: boolean;
   shippedAt?: string;
 }): Promise<ShippingDispatchRecord | null> {
   const supa = getSupabaseConfig();
@@ -2042,6 +2070,7 @@ export async function upsertShippingDispatch(params: {
     customer_name: params.customerName,
     phone: params.phone,
     ig_handle: params.igHandle || "",
+    ig_display_name: params.igDisplayName || "",
     ig_scoped_id: params.igScopedId || "",
     item_codes: params.itemCodes,
     tracking_number: params.trackingNumber || "",
@@ -2050,10 +2079,75 @@ export async function upsertShippingDispatch(params: {
     ig_dm_status: params.igDmStatus || "",
     ig_dm_error: params.igDmError || "",
     message_text: params.messageText || "",
+    ...(params.deliveryStatus ? { delivery_status: params.deliveryStatus } : {}),
+    ...(params.receivedAt ? { received_at: params.receivedAt } : {}),
+    ...(params.receivedNote ? { received_note: params.receivedNote } : {}),
+    ...(params.reviewReplySent !== undefined ? { review_reply_sent: params.reviewReplySent } : {}),
     shipped_at: params.shippedAt || new Date().toISOString(),
   });
   if (!rpc.ok || !rpc.data) return null;
   return mapDispatchRow(rpc.data);
+}
+
+export async function markDispatchDeliveryStatus(params: {
+  entryId: string;
+  deliveryStatus: DeliveryLifecycleStatus;
+  receivedNote?: string;
+  reviewReplySent?: boolean;
+  igDisplayName?: string;
+}): Promise<ShippingDispatchRecord | null> {
+  if (!params.entryId) return null;
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return null;
+  const payload: Record<string, unknown> = {
+    entry_id: params.entryId,
+    delivery_status: params.deliveryStatus,
+  };
+  if (params.receivedNote !== undefined) payload.received_note = params.receivedNote;
+  if (params.reviewReplySent !== undefined) payload.review_reply_sent = params.reviewReplySent;
+  if (params.igDisplayName) payload.ig_display_name = params.igDisplayName;
+  const rpc = await supaRpcCall<RawShippingDispatchRow | null>(
+    "mark_dispatch_delivery_status",
+    payload
+  );
+  if (!rpc.ok || !rpc.data) return null;
+  return mapDispatchRow(rpc.data);
+}
+
+export async function findRecentInTransitDispatch(params: {
+  igScopedId?: string;
+  igHandle?: string;
+}): Promise<ShippingDispatchRecord | null> {
+  const cleanIgsid = params.igScopedId?.trim() || "";
+  const cleanHandle = params.igHandle?.trim().replace(/^@/, "").toLowerCase() || "";
+  if (!cleanIgsid && !cleanHandle) return null;
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return null;
+  const rpc = await supaRpcCall<RawShippingDispatchRow | null>(
+    "find_recent_in_transit_dispatch",
+    {
+      ig_scoped_id: cleanIgsid || null,
+      ig_handle: cleanHandle || null,
+    }
+  );
+  if (!rpc.ok || !rpc.data) return null;
+  return mapDispatchRow(rpc.data);
+}
+
+export async function saveCustomerIgDisplayName(params: {
+  igScopedId?: string;
+  igHandle?: string;
+  igDisplayName: string;
+}): Promise<void> {
+  const cleanName = params.igDisplayName.trim();
+  if (!cleanName) return;
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return;
+  await supaRpcCall("save_ig_display_name", {
+    ig_scoped_id: params.igScopedId?.trim() || null,
+    ig_handle: params.igHandle?.trim().replace(/^@/, "") || null,
+    ig_display_name: cleanName,
+  }).catch(() => {});
 }
 
 export async function deleteShippingDispatch(entryId: string): Promise<boolean> {
@@ -2075,6 +2169,7 @@ export interface IgPulledOrderRecord {
   address: string;
   postalCode?: string;
   igHandle?: string;
+  igDisplayName?: string;
   igScopedId?: string;
   itemCodes: string[];
   itemImages: Record<string, string>;
@@ -2093,6 +2188,7 @@ interface RawIgPulledOrderRow {
   address: string;
   postal_code?: string | null;
   ig_handle?: string | null;
+  ig_display_name?: string | null;
   ig_scoped_id?: string | null;
   item_codes?: string[] | null;
   item_images?: Record<string, string> | null;
@@ -2112,6 +2208,7 @@ function mapIgPulledOrderRow(r: RawIgPulledOrderRow): IgPulledOrderRecord {
     address: r.address || "",
     postalCode: r.postal_code || undefined,
     igHandle: r.ig_handle || undefined,
+    igDisplayName: r.ig_display_name || undefined,
     igScopedId: r.ig_scoped_id || undefined,
     itemCodes: Array.isArray(r.item_codes) ? r.item_codes : [],
     itemImages:
@@ -2147,6 +2244,7 @@ export async function upsertIgPulledOrders(
     address: string;
     postalCode?: string;
     igHandle?: string;
+    igDisplayName?: string;
     igScopedId?: string;
     itemCodes: string[];
     itemImages?: Record<string, string>;
@@ -2165,6 +2263,7 @@ export async function upsertIgPulledOrders(
     address: o.address,
     postal_code: o.postalCode || "",
     ig_handle: o.igHandle || "",
+    ig_display_name: o.igDisplayName || "",
     ig_scoped_id: o.igScopedId || "",
     item_codes: o.itemCodes,
     item_images: o.itemImages || {},

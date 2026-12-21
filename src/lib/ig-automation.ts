@@ -1,5 +1,8 @@
 import { recordWebhookLog } from "./cart-orders";
-import { sendIgDmTextToIgsid } from "./ig-customer-dm";
+import {
+  fetchIgProfileDisplayName,
+  sendIgDmTextToIgsid,
+} from "./ig-customer-dm";
 import {
   parseThaiShippingFromDmText,
   resolveProductCodesFromIgUrls,
@@ -18,6 +21,7 @@ import {
   cancelAndPromoteIgQueue,
   enqueueIgCommentF,
   findCustomerByIgHandle,
+  findRecentInTransitDispatch,
   getCachedCatalogFromDb,
   getIgBotSettings,
   getIgCommenterCcStrikes,
@@ -25,10 +29,12 @@ import {
   listIgCommentQueues,
   listIgPostActiveQueues,
   listIgQueuesNeedingReminder,
+  markDispatchDeliveryStatus,
   markIgCommentQueuesPaid,
   markIgQueuesReminded,
   nextDailyIgOrderSeq,
   normalizeThaiPhone,
+  saveCustomerIgDisplayName,
   updateIgCommentQueue,
   upsertCustomerProfile,
   upsertIgDmSession,
@@ -94,6 +100,13 @@ const ADDRESS_PARTIAL_RE =
   /(?:ต\.|ตำบล|แขวง|อ\.|อำเภอ|เขต|จ\.|จังหวัด|กทม|กรุงเทพ|หมู่|ซอย|ซ\.|ถนน|ถ\.|บ้านเลขที่|เลขที่|คอนโด|หอพัก|\d+\/\d+)/;
 const SAME_ADDRESS_RE =
   /ที่อยู่เดิม|ที่อยู่เก่า|ส่งที่เดิม|ส่งตามเดิม|ใช้ที่อยู่เดิม|เหมือนเดิม|อันเดิม|ส่งเดิม|ที่เดิมเลย|ส่งที่อยู่เดิม/i;
+const PARCEL_RECEIVED_TEXT_RE =
+  /ได้รับของแล้ว|ได้รับสินค้าแล้ว|ได้รับพัสดุแล้ว|ได้ของแล้ว|ได้เสื้อแล้ว|ได้กางเกงแล้ว|ได้กระเป๋าแล้ว|ได้หมวกแล้ว|ของถึงแล้ว|พัสดุถึงแล้ว|ถึงแล้วครับ|ถึงแล้วค่ะ|ถึงแล้วคับ|ถึงแล้วค่า|รับของแล้ว|รับสินค้าแล้ว|รับพัสดุแล้ว|สินค้าถึงแล้ว|ถูกใจมาก|สวยมากครับ|สวยมากค่ะ|ใส่สวยมาก|ใส่ได้พอดี/i;
+const PARCEL_ISSUE_REJECT_RE =
+  /ยังไม่ได้|ไม่ได้รับ|ยังไม่ถึง|หาย|ผิดตัว|ผิดสี|ผิดไซส์|ตำหนิ|ขาด|เปื้อน|เปลี่ยน|คืน|สอบถาม|กี่วัน|ถึงวันไหน|เช็คพัสดุ|เช็กพัสดุ|เลขพัสดุ|tracking|[?？]/i;
+
+const REVIEW_FREE_SHIPPING_REPLY = `ขอบพระคุณมากเลยนะครับ 🤎
+ฝากรีวิวแล้วแท็ก @sapapsupap.store รับสิทธิ์ ‘ส่งฟรี’ ในออเดอร์ครั้งถัดไปได้เลยนะครับ 🛋✨`;
 
 const recentSoldReplyPosts = new Map<string, number>();
 const inFlightAutoSummaries = new Set<string>();
@@ -161,59 +174,46 @@ export function isAdminEchoConfirmTrigger(rawText: string): boolean {
 }
 
 /**
- * Resolves both @username and human display/real name (checking Supabase 2,300+ customers first,
- * then Instagram Graph API profile `name` field) so UI & Telegram always show `@handle (ชื่อ)`.
+ * Resolves a customer's Instagram Handle (`username`) + REAL Instagram Profile Display Name (`name`)
+ * (prioritizing Meta Graph API `GET /{igsid}?fields=username,name` and cached `customers.igDisplayName`
+ * — NOT the shipping full name — so UI & Telegram show `@ig_handle (ชื่อโปรไฟล์ IG)`).
  */
 export async function resolveCustomerDisplayProfile(
   igsid?: string,
   knownUsername?: string
 ): Promise<{ username?: string; name?: string }> {
   let username = knownUsername?.trim().replace(/^@/, "") || undefined;
-  let name: string | undefined;
+  let igDisplayName: string | undefined;
 
-  // 1. Check Supabase customers DB first (contains full Thai customer names from past orders!)
-  if (username) {
-    const existing = await findCustomerByIgHandle(username).catch(() => null);
-    if (existing?.name && existing.name.trim() && existing.name.trim() !== "ลูกค้า") {
-      name = existing.name.trim();
+  // 1. Live Instagram Graph API profile (`name` = real IG Profile Display Name shown in IG DM!)
+  if (igsid) {
+    const live = await fetchIgProfileDisplayName(igsid).catch(() => ({
+      username: undefined,
+      displayName: undefined,
+    }));
+    if (!username && live.username) username = live.username;
+    if (live.displayName) {
+      igDisplayName = live.displayName;
+      void saveCustomerIgDisplayName({
+        igScopedId: igsid,
+        igHandle: username,
+        igDisplayName,
+      });
     }
   }
 
-  // 2. Fallback to Instagram Graph API profile (returns IG profile display name + username)
-  if ((!username || !name) && igsid) {
-    const cfg = getIgGraphCfg();
-    if (cfg) {
-      try {
-        const res = await fetch(
-          `${cfg.baseHost}/${encodeURIComponent(
-            igsid
-          )}?fields=username,name&access_token=${encodeURIComponent(cfg.token)}`,
-          { cache: "no-store", signal: AbortSignal.timeout(5000) }
-        );
-        if (res.ok) {
-          const json = (await res.json()) as { username?: string; name?: string };
-          if (!username && json.username) {
-            username = json.username.replace(/^@/, "").trim() || undefined;
-          }
-          if (!name && json.name?.trim()) {
-            name = json.name.trim();
-          }
-        }
-      } catch {
-        // non-fatal
-      }
+  // 2. Fallback to cached `customers.igDisplayName` in Supabase (still IG Profile Name, NOT shipping name!)
+  if (!igDisplayName && (username || igsid)) {
+    const existing = await findCustomerByIgHandle(username, igsid).catch(() => null);
+    if (existing?.igDisplayName?.trim()) {
+      igDisplayName = existing.igDisplayName.trim();
+    }
+    if (!username && existing?.igHandle) {
+      username = existing.igHandle.replace(/^@/, "").trim() || undefined;
     }
   }
 
-  // If we just discovered username from Graph API, check Supabase DB for their Thai name too
-  if (username && !name) {
-    const existing = await findCustomerByIgHandle(username).catch(() => null);
-    if (existing?.name && existing.name.trim() && existing.name.trim() !== "ลูกค้า") {
-      name = existing.name.trim();
-    }
-  }
-
-  return { username, name };
+  return { username, name: igDisplayName };
 }
 
 function getIgGraphCfg(overrideAccountId?: string) {
@@ -2074,6 +2074,7 @@ export async function handleIgDmWebhookEvent(
   }
 
   // Only hit DB if we actually learned something relevant (code, address, or genuine slip)
+  // — OR check if this is a shipped customer confirming parcel receipt / sending an unboxing/product photo!
   if (
     discoveredCodes.size === 0 &&
     discoveredPostIds.size === 0 &&
@@ -2081,6 +2082,66 @@ export async function handleIgDmWebhookEvent(
     !partialAddressOnly &&
     !slipMeta
   ) {
+    const hasReceiptText = Boolean(
+      text &&
+        text.length <= 160 &&
+        PARCEL_RECEIVED_TEXT_RE.test(text) &&
+        !PARCEL_ISSUE_REJECT_RE.test(text)
+    );
+    const hasNonSlipMedia =
+      attachments.some((a) => a.type === "image" || a.type === "video") &&
+      !QUESTION_OR_INQUIRY_RE.test(text) &&
+      !PARCEL_ISSUE_REJECT_RE.test(text);
+
+    if (hasReceiptText || hasNonSlipMedia) {
+      const openDispatch = await findRecentInTransitDispatch({
+        igScopedId: senderId,
+        igHandle,
+      }).catch(() => null);
+
+      if (openDispatch) {
+        const igProf = await resolveCustomerDisplayProfile(senderId, igHandle).catch(() => ({
+          username: igHandle,
+          name: undefined,
+        }));
+        const note = hasReceiptText
+          ? "ลูกค้าแจ้งรับสินค้าทางแชท IG"
+          : "ลูกค้าส่งรูปสินค้าทางแชท IG";
+
+        await markDispatchDeliveryStatus({
+          entryId: openDispatch.entryId,
+          deliveryStatus: "received",
+          receivedNote: note,
+          reviewReplySent: true,
+          igDisplayName: igProf.name,
+        }).catch(() => {});
+
+        let repliedReview = false;
+        if (!openDispatch.reviewReplySent) {
+          await sleepMs(2200);
+          const replyRes = await sendIgDmTextToIgsid(
+            senderId,
+            REVIEW_FREE_SHIPPING_REPLY,
+            entryAccountId
+          );
+          repliedReview = replyRes.ok;
+        }
+
+        recordWebhookLog({
+          at: new Date().toISOString(),
+          type: "dm_order",
+          ref: openDispatch.itemCodes.join(",") || openDispatch.orderRef,
+          senderId: igHandle || senderId,
+          ok: true,
+          detail: `${note} → อัปเดตสถานะในเว็บเป็น "ลูกค้ารับสินค้าแล้ว"${
+            repliedReview ? " + ตอบกลับชวนรีวิวรับสิทธิ์ส่งฟรีแล้ว" : ""
+          }`,
+        });
+
+        return { handled: true, action: "parcel_received_updated" };
+      }
+    }
+
     return { handled: false, action: "ignored_normal_chat" };
   }
 
@@ -2252,6 +2313,12 @@ export async function handleIgDmWebhookEvent(
     }
   }
 
+  const igProfile = await resolveCustomerDisplayProfile(senderId, igHandle).catch(() => ({
+    username: igHandle,
+    name: undefined,
+  }));
+  const resolvedIgDisplayName = igProfile.name;
+
   // 3. Save directly into Supabase ig_pulled_orders (shows up immediately in /admin -> รอจัดส่ง!)
   const stableOrderId = `ig_auto_${bkkDate}_${seq}_${updatedSession.slipTransRef!.slice(-8)}`;
   await upsertIgPulledOrders([
@@ -2262,6 +2329,7 @@ export async function handleIgDmWebhookEvent(
       address: shipAddress,
       postalCode: shipPostal || undefined,
       igHandle,
+      igDisplayName: resolvedIgDisplayName,
       igScopedId: senderId,
       itemCodes: finalCodes,
       itemImages,
@@ -2310,6 +2378,7 @@ export async function handleIgDmWebhookEvent(
   await sendTelegramIgDmAutoOrderAlert({
     orderSeq: seq,
     igHandle,
+    igDisplayName: resolvedIgDisplayName,
     customerName: shipName,
     phone: shipPhone,
     itemCodes: finalCodes,

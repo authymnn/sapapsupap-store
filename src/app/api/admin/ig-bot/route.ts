@@ -9,6 +9,7 @@ import {
   runIdleQueue1HourReminders,
   sendPaymentDmToQueuedCommenter,
 } from "@/lib/ig-automation";
+import { batchResolveIgDisplayNames } from "@/lib/ig-customer-dm";
 import { buildSignedIgQrCardUrl } from "@/lib/ig-qr-card";
 import {
   getIgBotSettings,
@@ -24,10 +25,27 @@ export async function GET() {
   const denied = await requireAdminAuth();
   if (denied) return denied;
 
-  const [settings, queues] = await Promise.all([
+  const [settings, rawQueues] = await Promise.all([
     getIgBotSettings(),
     listIgCommentQueues({ limit: 80 }),
   ]);
+
+  // Enrich active queue items with real IG Profile Display Names (cached)
+  const nameMap = await batchResolveIgDisplayNames(
+    rawQueues
+      .filter((q) => q.status === "queued" || q.status === "confirmed")
+      .map((q) => ({
+        igScopedId: q.commenterIgsid,
+        igHandle: q.commenterUsername,
+        igDisplayName: q.commenterName,
+      }))
+  ).catch(() => new Map<string, string>());
+
+  const queues = rawQueues.map((q) =>
+    !q.commenterName && q.commenterIgsid && nameMap.has(q.commenterIgsid)
+      ? { ...q, commenterName: nameMap.get(q.commenterIgsid) }
+      : q
+  );
 
   after(async () => {
     await maybeRunOpportunistic1hReminders().catch(() => {});

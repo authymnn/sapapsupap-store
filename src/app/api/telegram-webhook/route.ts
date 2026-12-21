@@ -7,6 +7,7 @@ import {
   runIdleQueue1HourReminders,
   sendPaymentDmToQueuedCommenter,
 } from "@/lib/ig-automation";
+import { batchResolveIgDisplayNames } from "@/lib/ig-customer-dm";
 import { scanConfirmedIgDmOrdersForBatch } from "@/lib/ig-dm-importer";
 import { generatePackingPhotoSheets, type PackingPhotoOrderInput } from "@/lib/packing-sheet";
 import {
@@ -164,6 +165,8 @@ interface PendingOrderItem {
   customerName: string;
   phone: string;
   igHandle?: string;
+  igDisplayName?: string;
+  igScopedId?: string;
   itemCodes: string[];
   itemImages: Record<string, string>;
   packingBlock: string;
@@ -281,6 +284,8 @@ async function loadPendingPaidOrders(options?: {
       customerName: ig.customerName,
       phone: ig.phone,
       igHandle: ig.igHandle,
+      igDisplayName: ig.igDisplayName,
+      igScopedId: ig.igScopedId,
       itemCodes: codes,
       itemImages,
       packingBlock: ig.packingBlock,
@@ -292,6 +297,14 @@ async function loadPendingPaidOrders(options?: {
   pending.sort(
     (a, b) => new Date(a.confirmedAt).getTime() - new Date(b.confirmedAt).getTime()
   );
+
+  // Enrich real IG Profile Display Names so Telegram /pending shows @handle (IG Display Name)!
+  const nameMap = await batchResolveIgDisplayNames(pending).catch(() => new Map<string, string>());
+  for (const p of pending) {
+    if (!p.igDisplayName && p.igScopedId && nameMap.has(p.igScopedId)) {
+      p.igDisplayName = nameMap.get(p.igScopedId);
+    }
+  }
   return pending;
 }
 
@@ -326,10 +339,10 @@ async function sendPendingShippingSummaryToTelegram(params: {
     const headerNote =
       o.source === "web"
         ? o.igHandle
-          ? ` (${o.orderRef} · ${formatHandleWithName(o.igHandle, o.customerName)})`
+          ? ` (${o.orderRef} · ${formatHandleWithName(o.igHandle, o.igDisplayName)})`
           : ` (${o.orderRef})`
         : o.igHandle
-        ? ` (${formatHandleWithName(o.igHandle, o.customerName)})`
+        ? ` (${formatHandleWithName(o.igHandle, o.igDisplayName)})`
         : "";
     return `${num}.${headerNote}\nที่อยู่จัดส่ง:\n${cleanBlk}`;
   });

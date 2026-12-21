@@ -4,7 +4,9 @@ import { sendShippedNotificationToCustomerIgDm } from "@/lib/ig-customer-dm";
 import {
   deleteShippingDispatch,
   listShippingDispatches,
+  markDispatchDeliveryStatus,
   upsertShippingDispatch,
+  type DeliveryLifecycleStatus,
   type ShippingDispatchRecord,
 } from "@/lib/web-orders";
 
@@ -19,6 +21,7 @@ export interface ConfirmShipOrderPayload {
   customerName: string;
   phone: string;
   igHandle?: string;
+  igDisplayName?: string;
   igScopedId?: string;
   itemCodes: string[];
   trackingNumber?: string;
@@ -116,6 +119,7 @@ export async function POST(req: Request) {
             customerName: ord.customerName,
             phone: ord.phone,
             igHandle: resolvedIgHandle,
+            igDisplayName: ord.igDisplayName?.trim() || undefined,
             igScopedId: resolvedIgsid,
             itemCodes: ord.itemCodes || [],
             trackingNumber: ord.trackingNumber?.trim() || undefined,
@@ -170,6 +174,8 @@ export async function PATCH(req: Request) {
       entryIds?: string[];
       entryId?: string;
       markManualSent?: boolean;
+      deliveryStatus?: DeliveryLifecycleStatus;
+      receivedNote?: string;
     } | null;
 
     const ids = Array.isArray(body?.entryIds)
@@ -180,11 +186,39 @@ export async function PATCH(req: Request) {
 
     if (ids.length === 0) {
       return NextResponse.json(
-        { ok: false, error: "กรุณาระบุรายการที่ต้องการอัปเดตสถานะแจ้งแชท" },
+        { ok: false, error: "กรุณาระบุรายการที่ต้องการอัปเดตสถานะ" },
         { status: 400 }
       );
     }
 
+    // Mode A: Update delivery lifecycle status ("in_transit" | "received" | "completed")
+    if (
+      body?.deliveryStatus &&
+      ["in_transit", "received", "completed"].includes(body.deliveryStatus)
+    ) {
+      const updated: ShippingDispatchRecord[] = [];
+      for (const id of ids) {
+        const saved = await markDispatchDeliveryStatus({
+          entryId: id,
+          deliveryStatus: body.deliveryStatus,
+          receivedNote:
+            body.receivedNote ??
+            (body.deliveryStatus === "received"
+              ? "แอดมินติ๊กลูกค้ารับสินค้าแล้ว"
+              : body.deliveryStatus === "completed"
+              ? "แอดมินปิดงานเรียบร้อยแล้ว"
+              : undefined),
+        });
+        if (saved) updated.push(saved);
+      }
+      return NextResponse.json({
+        ok: true,
+        updatedCount: updated.length,
+        dispatches: updated,
+      });
+    }
+
+    // Mode B: Mark manual IG DM sent
     const markSent = body?.markManualSent !== false;
     const existing = await listShippingDispatches(500);
     const byId = new Map(existing.map((d) => [d.entryId, d]));
@@ -200,6 +234,7 @@ export async function PATCH(req: Request) {
         customerName: cur.customerName,
         phone: cur.phone,
         igHandle: cur.igHandle,
+        igDisplayName: cur.igDisplayName,
         igScopedId: cur.igScopedId,
         itemCodes: cur.itemCodes || [],
         trackingNumber: cur.trackingNumber,
@@ -221,7 +256,7 @@ export async function PATCH(req: Request) {
   } catch (err) {
     console.error("[Shipping Confirm PATCH] Error:", err);
     return NextResponse.json(
-      { ok: false, error: "อัปเดตสถานะแจ้งแชทไม่สำเร็จ" },
+      { ok: false, error: "อัปเดตสถานะไม่สำเร็จ" },
       { status: 500 }
     );
   }
