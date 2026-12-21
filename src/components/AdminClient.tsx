@@ -719,7 +719,7 @@ export function AdminClient({
             className="h-9 w-9 shrink-0 rounded-xl border border-[#D8C7B8] object-cover dark:border-[#3A3631]"
           />
           <div className="min-w-0">
-            <p className="truncate font-display text-sm font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+            <p className="truncate font-display text-sm font-semibold text-[#181715] dark:text-[#F5F2EB]">
               สภาพสุภาพ สโตร์
             </p>
             <p className="flex items-center gap-1 text-[10.5px] text-stone-500 dark:text-stone-400">
@@ -743,7 +743,7 @@ export function AdminClient({
       {/* Nav Groups */}
       <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
         <div>
-          <p className="mb-1.5 px-2.5 text-[10.5px] font-bold tracking-wider text-stone-400 uppercase dark:text-stone-500">
+          <p className="mb-1.5 px-2.5 text-[10.5px] font-medium tracking-wider text-stone-400 uppercase dark:text-stone-500">
             จัดการร้าน
           </p>
           <div className="space-y-1">
@@ -755,7 +755,7 @@ export function AdminClient({
                   key={item.id}
                   type="button"
                   onClick={() => navigateTab(item.id)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-bold transition ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-medium transition ${
                     isActive
                       ? "bg-[#181715] text-white shadow-2xs dark:bg-[#F3EFE8] dark:text-[#111110]"
                       : "text-stone-700 hover:bg-[#F5F1E9] dark:text-stone-300 dark:hover:bg-[#22201D]"
@@ -767,7 +767,7 @@ export function AdminClient({
                   </span>
                   {item.badge !== undefined && (
                     <span
-                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                         item.badgeTone === "amber"
                           ? "bg-amber-500 text-white"
                           : item.badgeTone === "emerald"
@@ -787,7 +787,7 @@ export function AdminClient({
         </div>
 
         <div>
-          <p className="mb-1.5 px-2.5 text-[10.5px] font-bold tracking-wider text-stone-400 uppercase dark:text-stone-500">
+          <p className="mb-1.5 px-2.5 text-[10.5px] font-medium tracking-wider text-stone-400 uppercase dark:text-stone-500">
             เครื่องมือ & ตั้งค่า
           </p>
           <div className="space-y-1">
@@ -799,7 +799,7 @@ export function AdminClient({
                   key={item.id}
                   type="button"
                   onClick={() => navigateTab(item.id)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-bold transition ${
+                  className={`flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-xs font-medium transition ${
                     isActive
                       ? "bg-[#181715] text-white shadow-2xs dark:bg-[#F3EFE8] dark:text-[#111110]"
                       : "text-stone-700 hover:bg-[#F5F1E9] dark:text-stone-300 dark:hover:bg-[#22201D]"
@@ -811,7 +811,7 @@ export function AdminClient({
                   </span>
                   {item.badge !== undefined && (
                     <span
-                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                      className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
                         isActive
                           ? "bg-white/20 text-white dark:bg-black/15 dark:text-[#111110]"
                           : "bg-stone-100 text-stone-600 dark:bg-[#262421] dark:text-stone-300"
@@ -836,7 +836,7 @@ export function AdminClient({
             void handleSync(false);
           }}
           disabled={isSyncing}
-          className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#181715] px-3 py-2 text-xs font-bold text-white transition hover:bg-stone-800 disabled:opacity-50 dark:bg-[#F3EFE8] dark:text-[#111110] dark:hover:bg-white"
+          className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-[#181715] px-3 py-2 text-xs font-medium text-white transition hover:bg-stone-800 disabled:opacity-50 dark:bg-[#F3EFE8] dark:text-[#111110] dark:hover:bg-white"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin" : ""}`} />
           <span>{isSyncing ? "กำลังซิงก์ IG..." : "ซิงก์ IG ตอนนี้"}</span>
@@ -846,7 +846,7 @@ export function AdminClient({
           type="button"
           onClick={handleLogout}
           disabled={loggingOut}
-          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-600 hover:text-white disabled:opacity-50 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white"
+          className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700 transition hover:bg-rose-600 hover:text-white disabled:opacity-50 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300 dark:hover:bg-rose-600 dark:hover:text-white"
         >
           <LogOut className="h-3.5 w-3.5" />
           <span>{loggingOut ? "กำลังออก..." : "ออกจากระบบ"}</span>
@@ -903,7 +903,7 @@ export function AdminClient({
               className="h-8 w-8 shrink-0 rounded-lg border border-[#D8C7B8] object-cover lg:hidden dark:border-[#3A3631]"
             />
             <div className="min-w-0">
-              <h1 className="truncate text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+              <h1 className="truncate text-sm font-bold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
                 {TAB_TITLES[activeTab].title}
               </h1>
               <p className="hidden text-[11px] text-stone-500 sm:block dark:text-stone-400">
@@ -916,7 +916,7 @@ export function AdminClient({
             <button
               type="button"
               onClick={openStorePreview}
-              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-bold text-emerald-800 transition hover:bg-emerald-100 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-950/80"
+              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-800 transition hover:bg-emerald-100 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300 dark:hover:bg-emerald-950/80"
             >
               <Eye className="h-3.5 w-3.5" />
               <span>ดูหน้าร้าน</span>
@@ -966,7 +966,7 @@ export function AdminClient({
                 <p className="text-[11px] font-semibold text-stone-500 dark:text-stone-400">
                   รายการทั้งหมด
                 </p>
-                <p className="mt-0.5 font-display text-xl font-extrabold text-[#181715] sm:text-2xl dark:text-[#F5F2EB]">
+                <p className="mt-0.5 font-display text-xl font-semibold text-[#181715] sm:text-2xl dark:text-[#F5F2EB]">
                   {counts.displayTotal.toLocaleString()}
                 </p>
                 <p className="truncate text-[10px] text-stone-400 dark:text-stone-500">
@@ -982,7 +982,7 @@ export function AdminClient({
                 <p className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
                   ตัวว่าง (พร้อมส่ง)
                 </p>
-                <p className="mt-0.5 font-display text-xl font-extrabold text-emerald-900 sm:text-2xl dark:text-emerald-200">
+                <p className="mt-0.5 font-display text-xl font-semibold text-emerald-900 sm:text-2xl dark:text-emerald-200">
                   {counts.available.toLocaleString()}
                 </p>
                 <p className="truncate text-[10px] text-emerald-700/80 dark:text-emerald-400/80">
@@ -998,7 +998,7 @@ export function AdminClient({
                 <p className="text-[11px] font-semibold text-amber-800 dark:text-amber-300">
                   ติดจอง
                 </p>
-                <p className="mt-0.5 font-display text-xl font-extrabold text-amber-900 sm:text-2xl dark:text-amber-200">
+                <p className="mt-0.5 font-display text-xl font-semibold text-amber-900 sm:text-2xl dark:text-amber-200">
                   {counts.reserved.toLocaleString()}
                 </p>
                 <p className="truncate text-[10px] text-amber-700/80 dark:text-amber-400/80">
@@ -1014,7 +1014,7 @@ export function AdminClient({
                 <p className="text-[11px] font-semibold text-stone-600 dark:text-stone-400">
                   ขายแล้ว (SOLD)
                 </p>
-                <p className="mt-0.5 font-display text-xl font-extrabold text-[#181715] sm:text-2xl dark:text-[#F5F2EB]">
+                <p className="mt-0.5 font-display text-xl font-semibold text-[#181715] sm:text-2xl dark:text-[#F5F2EB]">
                   {counts.displaySold.toLocaleString()}
                 </p>
                 <p className="truncate text-[10px] text-stone-500 dark:text-stone-400">
@@ -1210,7 +1210,7 @@ export function AdminClient({
                       <button
                         type="button"
                         onClick={resetAdminFilters}
-                        className="inline-flex items-center gap-0.5 rounded-lg bg-rose-50 px-2 py-1 font-bold text-rose-700 ring-1 ring-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:ring-rose-800/70"
+                        className="inline-flex items-center gap-0.5 rounded-lg bg-rose-50 px-2 py-1 font-medium text-rose-700 ring-1 ring-rose-200 dark:bg-rose-950/40 dark:text-rose-300 dark:ring-rose-800/70"
                       >
                         <X className="h-3 w-3" />
                         <span>ล้าง</span>
@@ -1223,13 +1223,13 @@ export function AdminClient({
               {/* Product List */}
               {filteredAdminProducts.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-[#D6CEC0] bg-white px-5 py-12 text-center dark:border-[#34312D] dark:bg-[#191816]">
-                  <p className="text-sm font-bold text-[#181715] dark:text-stone-100">
+                  <p className="text-sm font-medium text-[#181715] dark:text-stone-100">
                     ไม่พบสินค้าที่ตรงกับตัวกรอง
                   </p>
                   <button
                     type="button"
                     onClick={resetAdminFilters}
-                    className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#181715] px-4 py-2 text-xs font-bold text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                    className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#181715] px-4 py-2 text-xs font-medium text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                   >
                     <RotateCcw className="h-3.5 w-3.5" />
                     ล้างตัวกรอง
@@ -1268,11 +1268,11 @@ export function AdminClient({
                             />
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1">
-                                <span className="rounded-md bg-stone-100 px-1.5 py-0.5 text-[10.5px] font-bold text-stone-700 dark:bg-[#262421] dark:text-stone-200">
+                                <span className="rounded-md bg-stone-100 px-1.5 py-0.5 text-[10.5px] font-medium text-stone-700 dark:bg-[#262421] dark:text-stone-200">
                                   {item.code}
                                 </span>
                                 <span
-                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-bold ${st.badgeClass}`}
+                                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${st.badgeClass}`}
                                 >
                                   <span className={`h-1.5 w-1.5 rounded-full ${st.dotClass}`} />
                                   {st.label}
@@ -1286,13 +1286,13 @@ export function AdminClient({
                                   {item.category}
                                 </span>
                                 {item.lockStatusFromIgSync && (
-                                  <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
+                                  <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-900 dark:bg-amber-950/60 dark:text-amber-200">
                                     <Lock className="h-2.5 w-2.5" />
                                     ล็อก
                                   </span>
                                 )}
                                 {item.hiddenByAdmin && (
-                                  <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] font-bold text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
+                                  <span className="rounded-full bg-rose-100 px-1.5 py-0.5 text-[10px] font-medium text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
                                     ซ่อน
                                   </span>
                                 )}
@@ -1311,7 +1311,7 @@ export function AdminClient({
                                   สี{item.color}
                                 </span>
                                 <span>{item.size}</span>
-                                <span className="font-display font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                                <span className="font-display font-semibold text-[#181715] dark:text-[#F5F2EB]">
                                   {item.price ? `฿${item.price.toLocaleString()}` : "-"}
                                 </span>
                               </div>
@@ -1359,7 +1359,7 @@ export function AdminClient({
                                     })
                                   }
                                   title="ยืนยันให้บอทไปเม้นต์ / ลบเม้นต์ 🤖 บนโพสต์ IG ตามสถานะนี้"
-                                  className="inline-flex items-center gap-1 rounded-xl border border-pink-200 bg-pink-50 px-2.5 py-1.5 text-[11.5px] font-bold text-pink-700 transition hover:bg-pink-600 hover:text-white disabled:opacity-50 dark:border-pink-900/60 dark:bg-pink-950/40 dark:text-pink-300 dark:hover:bg-pink-600 dark:hover:text-white"
+                                  className="inline-flex items-center gap-1 rounded-xl border border-pink-200 bg-pink-50 px-2.5 py-1.5 text-[11.5px] font-medium text-pink-700 transition hover:bg-pink-600 hover:text-white disabled:opacity-50 dark:border-pink-900/60 dark:bg-pink-950/40 dark:text-pink-300 dark:hover:bg-pink-600 dark:hover:text-white"
                                 >
                                   <Instagram className="h-3 w-3" />
                                   <span>เม้นต์ IG</span>
@@ -1431,7 +1431,7 @@ export function AdminClient({
                             {/* Only show demo IG simulator row when NOT on live Meta IG */}
                             {!runtime.hasLiveIg && (
                               <div className="flex flex-wrap items-center gap-1 rounded-xl bg-[#FAF8F4] px-2 py-1 text-[10.5px] ring-1 ring-[#EAE4D9] dark:bg-[#22201D] dark:ring-[#34312D]">
-                                <span className="font-bold text-pink-600 dark:text-pink-400">
+                                <span className="font-medium text-pink-600 dark:text-pink-400">
                                   จำลอง IG:
                                 </span>
                                 <button
@@ -1475,7 +1475,7 @@ export function AdminClient({
                   <button
                     type="button"
                     onClick={() => setAdminVisibleCount((c) => c + ADMIN_PAGE_STEP)}
-                    className="rounded-full bg-[#181715] px-4 py-2 text-xs font-bold text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                    className="rounded-full bg-[#181715] px-4 py-2 text-xs font-medium text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                   >
                     โหลดเพิ่ม +{Math.min(ADMIN_PAGE_STEP, filteredAdminProducts.length - adminVisibleCount)} (เหลือ {filteredAdminProducts.length - adminVisibleCount})
                   </button>
@@ -1495,7 +1495,7 @@ export function AdminClient({
           {activeTab === "filtered-logs" && (
             <section className="grid grid-cols-1 gap-4 lg:grid-cols-12">
               <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs sm:p-5 lg:col-span-6 dark:border-[#2C2A26] dark:bg-[#191816]">
-                <h2 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+                <h2 className="text-sm font-bold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
                   โพสต์ประกาศ / ไม่ใช่สินค้า ({filteredOutItems.length})
                 </h2>
                 <p className="mt-1 text-xs leading-relaxed text-stone-500 dark:text-stone-400">
@@ -1514,7 +1514,7 @@ export function AdminClient({
                         className="rounded-xl border border-[#EAE4D9] bg-[#FAF8F4] p-3 dark:border-[#2E2B27] dark:bg-[#22201D]"
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
+                          <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-medium text-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
                             ซ่อนจากหน้าร้าน
                           </span>
                           <button
@@ -1526,7 +1526,7 @@ export function AdminClient({
                                 category: "เสื้อยืด",
                               })
                             }
-                            className="text-xs font-bold text-[#181715] underline hover:text-emerald-700 dark:text-stone-200 dark:hover:text-emerald-400"
+                            className="text-xs font-medium text-[#181715] underline hover:text-emerald-700 dark:text-stone-200 dark:hover:text-emerald-400"
                           >
                             กู้คืนเป็นสินค้า
                           </button>
@@ -1546,7 +1546,7 @@ export function AdminClient({
               </div>
 
               <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs sm:p-5 lg:col-span-6 dark:border-[#2C2A26] dark:bg-[#191816]">
-                <h2 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+                <h2 className="text-sm font-bold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
                   ประวัติการซิงก์ IG
                 </h2>
                 <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
@@ -1560,10 +1560,10 @@ export function AdminClient({
                       className="rounded-xl border border-[#EAE4D9] bg-[#FAF8F4] p-3 dark:border-[#2E2B27] dark:bg-[#22201D]"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-1.5">
-                        <span className="text-xs font-bold text-[#181715] dark:text-[#F5F2EB]">
+                        <span className="text-xs font-medium text-[#181715] dark:text-[#F5F2EB]">
                           {new Date(log.timestamp).toLocaleString("th-TH")}
                         </span>
-                        <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-bold text-stone-600 ring-1 ring-stone-200 dark:bg-[#191816] dark:text-stone-300 dark:ring-[#34312D]">
+                        <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-medium text-stone-600 ring-1 ring-stone-200 dark:bg-[#191816] dark:text-stone-300 dark:ring-[#34312D]">
                           {log.mode === "live-ig"
                             ? "Meta IG API"
                             : log.mode === "behold"
@@ -1596,14 +1596,14 @@ export function AdminClient({
               <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs sm:p-5 lg:col-span-7 dark:border-[#2C2A26] dark:bg-[#191816]">
                 <div className="flex items-center gap-2">
                   <KeyRound className="h-4 w-4 text-[#233754] dark:text-[#D5C5B2]" />
-                  <h2 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+                  <h2 className="text-sm font-bold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
                     เปลี่ยนรหัสผ่านแอดมิน
                   </h2>
                 </div>
 
                 <form onSubmit={handleChangePassword} className="mt-3.5 space-y-3">
                   <div>
-                    <label className="mb-1 block text-xs font-bold text-stone-700 dark:text-stone-300">
+                    <label className="mb-1 block text-xs font-medium text-stone-700 dark:text-stone-300">
                       รหัสผ่านปัจจุบัน
                     </label>
                     <input
@@ -1618,7 +1618,7 @@ export function AdminClient({
 
                   <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                     <div>
-                      <label className="mb-1 block text-xs font-bold text-stone-700 dark:text-stone-300">
+                      <label className="mb-1 block text-xs font-medium text-stone-700 dark:text-stone-300">
                         รหัสผ่านใหม่ (6+ ตัว)
                       </label>
                       <input
@@ -1631,7 +1631,7 @@ export function AdminClient({
                       />
                     </div>
                     <div>
-                      <label className="mb-1 block text-xs font-bold text-stone-700 dark:text-stone-300">
+                      <label className="mb-1 block text-xs font-medium text-stone-700 dark:text-stone-300">
                         ยืนยันรหัสใหม่
                       </label>
                       <input
@@ -1671,7 +1671,7 @@ export function AdminClient({
                     <button
                       type="submit"
                       disabled={savingPassword}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#181715] px-4 py-2 text-xs font-bold text-white disabled:opacity-50 dark:bg-[#F3EFE8] dark:text-[#111110]"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-[#181715] px-4 py-2 text-xs font-medium text-white disabled:opacity-50 dark:bg-[#F3EFE8] dark:text-[#111110]"
                     >
                       <Save className="h-3.5 w-3.5" />
                       <span>{savingPassword ? "กำลังบันทึก..." : "บันทึกรหัสผ่านใหม่"}</span>
@@ -1683,7 +1683,7 @@ export function AdminClient({
               <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs sm:p-5 lg:col-span-5 dark:border-[#2C2A26] dark:bg-[#191816]">
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                  <h3 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+                  <h3 className="text-sm font-bold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
                     สถานะความปลอดภัย
                   </h3>
                 </div>
@@ -1691,7 +1691,7 @@ export function AdminClient({
                   <div className="flex items-center justify-between rounded-xl bg-[#FAF8F4] px-3 py-2 dark:bg-[#22201D]">
                     <span className="text-stone-500 dark:text-stone-400">รหัสผ่าน</span>
                     <span
-                      className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                      className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${
                         authMeta.isDefault
                           ? "bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200"
                           : "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300"
@@ -1702,13 +1702,13 @@ export function AdminClient({
                   </div>
                   <div className="flex items-center justify-between rounded-xl bg-[#FAF8F4] px-3 py-2 dark:bg-[#22201D]">
                     <span className="text-stone-500 dark:text-stone-400">ที่เก็บ</span>
-                    <span className="font-bold text-[#181715] dark:text-stone-100">
+                    <span className="font-medium text-[#181715] dark:text-stone-100">
                       {authMeta.storage === "vercel-blob" ? "Private Blob" : "Local"}
                     </span>
                   </div>
                   <div className="flex items-center justify-between rounded-xl bg-[#FAF8F4] px-3 py-2 dark:bg-[#22201D]">
                     <span className="text-stone-500 dark:text-stone-400">อัปเดตล่าสุด</span>
-                    <span className="font-bold text-[#181715] dark:text-stone-100">
+                    <span className="font-medium text-[#181715] dark:text-stone-100">
                       {authMeta.updatedAt
                         ? new Date(authMeta.updatedAt).toLocaleDateString("th-TH")
                         : "ยังไม่เคยเปลี่ยน"}
@@ -1723,7 +1723,7 @@ export function AdminClient({
                   <div>
                     <div className="flex items-center gap-2">
                       <Instagram className="h-4 w-4 text-pink-600 dark:text-pink-400" />
-                      <h3 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+                      <h3 className="text-sm font-bold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
                         IG Webhook & ปุ่มแชทอัตโนมัติ
                       </h3>
                     </div>
@@ -1735,7 +1735,7 @@ export function AdminClient({
                     type="button"
                     onClick={handleSetupIcebreaker}
                     disabled={settingIcebreaker}
-                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3.5 py-2 text-xs font-bold text-white disabled:opacity-50"
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3.5 py-2 text-xs font-medium text-white disabled:opacity-50"
                   >
                     <MessageSquare className="h-3.5 w-3.5" />
                     <span>
@@ -1746,18 +1746,18 @@ export function AdminClient({
 
                 <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
                   <div className="rounded-xl border border-[#E6E0D5] bg-[#FAF8F4] p-2.5 text-xs dark:border-[#2E2B27] dark:bg-[#22201D]">
-                    <p className="text-[10.5px] font-bold text-stone-500 dark:text-stone-400">
+                    <p className="text-[10.5px] font-medium text-stone-500 dark:text-stone-400">
                       Callback URL
                     </p>
-                    <code className="mt-0.5 block break-all font-mono text-[11px] font-bold text-[#181715] dark:text-stone-100">
+                    <code className="mt-0.5 block break-all font-mono text-[11px] font-medium text-[#181715] dark:text-stone-100">
                       https://sapapsupap-store.vercel.app/api/ig-webhook
                     </code>
                   </div>
                   <div className="rounded-xl border border-[#E6E0D5] bg-[#FAF8F4] p-2.5 text-xs dark:border-[#2E2B27] dark:bg-[#22201D]">
-                    <p className="text-[10.5px] font-bold text-stone-500 dark:text-stone-400">
+                    <p className="text-[10.5px] font-medium text-stone-500 dark:text-stone-400">
                       Verify Token
                     </p>
-                    <code className="mt-0.5 block break-all font-mono text-[11px] font-bold text-[#181715] dark:text-stone-100">
+                    <code className="mt-0.5 block break-all font-mono text-[11px] font-medium text-[#181715] dark:text-stone-100">
                       sapapsupap_ig_verify_2026
                     </code>
                   </div>
@@ -1782,7 +1782,7 @@ export function AdminClient({
                   <div>
                     <div className="flex items-center gap-2">
                       <Database className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                      <h3 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+                      <h3 className="text-sm font-bold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
                         สถานะฐานข้อมูล · ตรวจสลิป · แจ้งเตือน Telegram
                       </h3>
                     </div>
@@ -1794,7 +1794,7 @@ export function AdminClient({
                     type="button"
                     onClick={() => void handleTestTelegramFromSettings()}
                     disabled={testingTg}
-                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-bold text-white transition hover:bg-sky-700 disabled:opacity-50"
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-sky-700 disabled:opacity-50"
                   >
                     {testingTg ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1805,7 +1805,7 @@ export function AdminClient({
                   </button>
                 </div>
 
-                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs font-bold">
+                <div className="mt-3 flex flex-wrap items-center gap-2 text-xs font-medium">
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300">
                     <Database className="h-3.5 w-3.5" />
                     <span>
@@ -1866,7 +1866,7 @@ export function AdminClient({
           <button
             type="button"
             onClick={() => navigateTab("web-orders")}
-            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition ${
+            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-medium transition ${
               activeTab === "web-orders"
                 ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                 : "text-stone-600 dark:text-stone-400"
@@ -1875,7 +1875,7 @@ export function AdminClient({
             <PackageCheck className="h-4 w-4" />
             <span>ออเดอร์</span>
             {ordersSummary.pendingOrders > 0 && (
-              <span className="absolute top-0.5 right-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-extrabold text-white">
+              <span className="absolute top-0.5 right-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-semibold text-white">
                 {ordersSummary.pendingOrders}
               </span>
             )}
@@ -1884,7 +1884,7 @@ export function AdminClient({
           <button
             type="button"
             onClick={() => navigateTab("in-store-scan")}
-            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition ${
+            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-medium transition ${
               activeTab === "in-store-scan"
                 ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                 : "text-stone-600 dark:text-stone-400"
@@ -1897,7 +1897,7 @@ export function AdminClient({
           <button
             type="button"
             onClick={() => navigateTab("analytics")}
-            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition ${
+            className={`relative flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-medium transition ${
               activeTab === "analytics"
                 ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                 : "text-stone-600 dark:text-stone-400"
@@ -1906,7 +1906,7 @@ export function AdminClient({
             <BarChart3 className="h-4 w-4" />
             <span>สถิติ</span>
             {onlineNowCount !== null && onlineNowCount > 0 && (
-              <span className="absolute top-0.5 right-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-600 px-1 text-[9px] font-extrabold text-white">
+              <span className="absolute top-0.5 right-2 flex h-4 min-w-4 items-center justify-center rounded-full bg-emerald-600 px-1 text-[9px] font-semibold text-white">
                 {onlineNowCount}
               </span>
             )}
@@ -1915,7 +1915,7 @@ export function AdminClient({
           <button
             type="button"
             onClick={() => navigateTab("catalog")}
-            className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition ${
+            className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-medium transition ${
               activeTab === "catalog"
                 ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                 : "text-stone-600 dark:text-stone-400"
@@ -1928,7 +1928,7 @@ export function AdminClient({
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
-            className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-bold transition ${
+            className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-1.5 text-[10px] font-medium transition ${
               activeTab !== "web-orders" &&
               activeTab !== "in-store-scan" &&
               activeTab !== "analytics" &&
@@ -1959,7 +1959,7 @@ export function AdminClient({
                   <Instagram className="h-4 w-4" />
                 </span>
                 <div>
-                  <h3 className="text-sm font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                  <h3 className="text-sm font-bold text-[#181715] dark:text-[#F5F2EB]">
                     {pendingStatusAction.mode === "sync_only"
                       ? "ยืนยันเม้นต์สถานะบนโพสต์ IG"
                       : "ยืนยันเปลี่ยนสถานะสินค้า"}
@@ -1980,7 +1980,7 @@ export function AdminClient({
             </div>
 
             <div className="mt-3.5 rounded-2xl border border-[#E6E0D5] bg-[#FAF8F4] p-3 text-xs dark:border-[#2C2A26] dark:bg-[#22201D]">
-              <div className="flex flex-wrap items-center gap-1.5 font-bold">
+              <div className="flex flex-wrap items-center gap-1.5 font-medium">
                 <span className="text-stone-500 dark:text-stone-400">สถานะ:</span>
                 {pendingStatusAction.mode === "change" && (
                   <>
@@ -2004,7 +2004,7 @@ export function AdminClient({
                   <>
                     ถ้ากด <strong className="text-[#181715] dark:text-white">เม้นต์ลง IG ด้วย</strong>{" "}
                     บอทจะลบเม้นต์ 🤖 เก่า (ถ้ามี) และเม้นต์{" "}
-                    <code className="rounded bg-white px-1.5 py-0.5 font-bold text-rose-700 dark:bg-[#191816] dark:text-rose-300">
+                    <code className="rounded bg-white px-1.5 py-0.5 font-medium text-rose-700 dark:bg-[#191816] dark:text-rose-300">
                       🤖 ❌SOLD❌
                     </code>{" "}
                     ใต้โพสต์ IG ของร้านทันที
@@ -2013,7 +2013,7 @@ export function AdminClient({
                   <>
                     ถ้ากด <strong className="text-[#181715] dark:text-white">เม้นต์ลง IG ด้วย</strong>{" "}
                     บอทจะเม้นต์{" "}
-                    <code className="rounded bg-white px-1.5 py-0.5 font-bold text-amber-800 dark:bg-[#191816] dark:text-amber-300">
+                    <code className="rounded bg-white px-1.5 py-0.5 font-medium text-amber-800 dark:bg-[#191816] dark:text-amber-300">
                       🤖 ติดจองแล้ว · รอแอดมินเช็กยอดครับ ⏳
                     </code>{" "}
                     ใต้โพสต์ IG ของร้านทันที
@@ -2037,7 +2037,7 @@ export function AdminClient({
                     syncIgComment: true,
                   })
                 }
-                className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-4 py-2.5 text-xs font-extrabold text-white shadow-sm transition hover:brightness-105 disabled:opacity-50"
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition hover:brightness-105 disabled:opacity-50"
               >
                 <Instagram className="h-4 w-4" />
                 <span>
@@ -2059,7 +2059,7 @@ export function AdminClient({
                       syncIgComment: false,
                     })
                   }
-                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-4 py-2.5 text-xs font-bold text-[#181715] transition hover:border-[#181715] disabled:opacity-50 dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-4 py-2.5 text-xs font-medium text-[#181715] transition hover:border-[#181715] disabled:opacity-50 dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
                 >
                   <Save className="h-3.5 w-3.5" />
                   <span>บันทึกถาวรเฉพาะหน้าเว็บ (ไม่เม้นต์ IG)</span>
@@ -2155,7 +2155,7 @@ function EditProductModal({
         className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-white p-5 shadow-2xl sm:rounded-3xl dark:bg-[#191816]"
       >
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-base font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+          <h3 className="text-base font-bold text-[#181715] dark:text-[#F5F2EB]">
             แก้ไขสินค้า [{product.code}]
           </h3>
           <button
@@ -2350,7 +2350,7 @@ function EditProductModal({
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-[#181715] px-4 py-2 text-xs font-bold text-white disabled:opacity-50 dark:bg-[#F3EFE8] dark:text-[#111110]"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-[#181715] px-4 py-2 text-xs font-medium text-white disabled:opacity-50 dark:bg-[#F3EFE8] dark:text-[#111110]"
           >
             <Save className="h-3.5 w-3.5" />
             <span>{saving ? "กำลังบันทึก..." : "บันทึก"}</span>

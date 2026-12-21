@@ -125,7 +125,7 @@ export function AdminQrTestPanel() {
       <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs sm:p-5 lg:col-span-7 dark:border-[#2C2A26] dark:bg-[#191816]">
         <div className="flex items-center gap-2">
           <QrCode className="h-4 w-4 text-[#009FE3]" />
-          <h2 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+          <h2 className="text-sm font-bold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
             สร้าง QR โอนเงินระบุยอด (ถุงเงิน)
           </h2>
         </div>
@@ -135,7 +135,7 @@ export function AdminQrTestPanel() {
 
         <form onSubmit={handleGenerateClick} className="mt-3.5 space-y-3">
           <div>
-            <label className="mb-1.5 block text-xs font-bold text-stone-700 dark:text-stone-300">
+            <label className="mb-1.5 block text-xs font-medium text-stone-700 dark:text-stone-300">
               ระบุยอดเงิน (บาท)
             </label>
             <div className="flex flex-wrap items-center gap-1.5">
@@ -144,7 +144,7 @@ export function AdminQrTestPanel() {
                   key={amt}
                   type="button"
                   onClick={() => handleSelectPreset(amt)}
-                  className={`rounded-xl px-3 py-1.5 text-xs font-bold transition ${
+                  className={`rounded-xl px-3 py-1.5 text-xs font-medium transition ${
                     Number(amountInput) === amt && mode !== "original"
                       ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                       : "bg-[#FAF8F4] text-stone-700 ring-1 ring-[#E2DCD1] hover:bg-[#EFEBE2] dark:bg-[#24221F] dark:text-stone-200 dark:ring-[#34312D]"
@@ -162,12 +162,12 @@ export function AdminQrTestPanel() {
                 onChange={(e) => setAmountInput(e.target.value)}
                 disabled={mode === "original"}
                 placeholder="เช่น 330"
-                className="w-24 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-bold text-[#181715] focus:border-[#181715] focus:outline-none disabled:opacity-50 dark:border-[#34312D] dark:bg-[#24221F] dark:text-stone-100"
+                className="w-24 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-medium text-[#181715] focus:border-[#181715] focus:outline-none disabled:opacity-50 dark:border-[#34312D] dark:bg-[#24221F] dark:text-stone-100"
               />
               <button
                 type="submit"
                 disabled={loadingQr}
-                className="inline-flex items-center gap-1 rounded-xl bg-[#009FE3] px-3 py-1.5 text-xs font-bold text-white transition hover:brightness-95 disabled:opacity-50"
+                className="inline-flex items-center gap-1 rounded-xl bg-[#009FE3] px-3 py-1.5 text-xs font-medium text-white transition hover:brightness-95 disabled:opacity-50"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${loadingQr ? "animate-spin" : ""}`} />
                 สร้าง QR
@@ -176,7 +176,7 @@ export function AdminQrTestPanel() {
           </div>
 
           <div>
-            <label className="mb-1.5 block text-xs font-bold text-stone-700 dark:text-stone-300">
+            <label className="mb-1.5 block text-xs font-medium text-stone-700 dark:text-stone-300">
               โหมด QR
             </label>
             <div className="flex flex-wrap gap-1.5">
@@ -191,7 +191,7 @@ export function AdminQrTestPanel() {
                   key={m.id}
                   type="button"
                   onClick={() => handleSelectMode(m.id)}
-                  className={`rounded-xl px-2.5 py-1.5 text-[11px] font-bold transition ${
+                  className={`rounded-xl px-2.5 py-1.5 text-[11px] font-medium transition ${
                     mode === m.id
                       ? "bg-[#233754] text-white"
                       : "bg-[#FAF8F4] text-stone-600 ring-1 ring-[#E2DCD1] hover:bg-[#EFEBE2] dark:bg-[#24221F] dark:text-stone-300 dark:ring-[#34312D]"
@@ -212,7 +212,7 @@ export function AdminQrTestPanel() {
 
         {qrResult && (
           <div className="mt-4 flex flex-col items-center rounded-2xl border border-[#E6E0D5] bg-[#FAF8F4] p-4 text-center dark:border-[#2C2A26] dark:bg-[#22201D]">
-            <span className="rounded-full bg-[#113566] px-3 py-0.5 text-[10.5px] font-bold text-white">
+            <span className="rounded-full bg-[#113566] px-3 py-0.5 text-[10.5px] font-medium text-white">
               THAI QR · ถุงเงิน
             </span>
 
@@ -224,10 +224,10 @@ export function AdminQrTestPanel() {
               />
             </div>
 
-            <p className="mt-2.5 text-sm font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+            <p className="mt-2.5 text-sm font-semibold text-[#181715] dark:text-[#F5F2EB]">
               {qrResult.merchantLabel}
             </p>
-            <p className="font-display text-lg font-extrabold text-[#0082B8] dark:text-sky-400">
+            <p className="font-display text-lg font-semibold text-[#0082B8] dark:text-sky-400">
               {qrResult.amount !== null
                 ? `฿${qrResult.amount.toLocaleString(undefined, {
                     minimumFractionDigits: 2,
@@ -237,7 +237,7 @@ export function AdminQrTestPanel() {
             </p>
 
             <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5 text-[10.5px]">
-              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 font-bold text-emerald-700 ring-1 ring-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-800/70">
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 font-medium text-emerald-700 ring-1 ring-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-800/70">
                 <CheckCircle2 className="h-3 w-3" />
                 CRC {qrResult.crc} {qrResult.crcValid ? "ผ่าน" : "ผิด"}
               </span>
@@ -249,7 +249,7 @@ export function AdminQrTestPanel() {
             <a
               href={qrResult.qrDataUrl}
               download={`sapapsupap-qr-${qrResult.amount ?? "static"}.png`}
-              className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#181715] px-4 py-2 text-xs font-bold text-white transition hover:bg-stone-800 dark:bg-[#F3EFE8] dark:text-[#111110]"
+              className="mt-3 inline-flex items-center gap-1.5 rounded-full bg-[#181715] px-4 py-2 text-xs font-medium text-white transition hover:bg-stone-800 dark:bg-[#F3EFE8] dark:text-[#111110]"
             >
               <Download className="h-3.5 w-3.5" />
               <span>บันทึกรูป QR ส่งลูกค้า</span>
@@ -262,7 +262,7 @@ export function AdminQrTestPanel() {
       <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs sm:p-5 lg:col-span-5 dark:border-[#2C2A26] dark:bg-[#191816]">
         <div className="flex items-center gap-2">
           <ShieldCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-          <h3 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+          <h3 className="text-sm font-bold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
             ทดสอบอ่านสลิปธนาคาร
           </h3>
         </div>
@@ -272,7 +272,7 @@ export function AdminQrTestPanel() {
 
         <label className="mt-3.5 flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#D8D0C3] bg-[#FAF8F4] px-4 py-6 text-center transition hover:border-[#181715] dark:border-[#3A3733] dark:bg-[#22201D] dark:hover:border-stone-500">
           <Upload className="h-5 w-5 text-stone-500 dark:text-stone-400" />
-          <span className="mt-2 text-xs font-bold text-[#181715] dark:text-[#F5F2EB]">
+          <span className="mt-2 text-xs font-medium text-[#181715] dark:text-[#F5F2EB]">
             {uploadingSlip ? "กำลังอ่านสลิป..." : "แตะเลือกรูปสลิปทดสอบ"}
           </span>
           <span className="mt-0.5 text-[11px] text-stone-500 dark:text-stone-400">
@@ -295,7 +295,7 @@ export function AdminQrTestPanel() {
 
         {slipResult && (
           <div className="mt-3.5 space-y-2 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-xs dark:border-emerald-800/70 dark:bg-emerald-950/40">
-            <div className="flex items-center gap-1.5 font-extrabold text-emerald-800 dark:text-emerald-300">
+            <div className="flex items-center gap-1.5 font-semibold text-emerald-800 dark:text-emerald-300">
               <CheckCircle2 className="h-4 w-4" />
               <span>
                 {slipResult.validMiniQr ? "อ่าน Mini-QR ผ่าน 100%" : "ไม่ใช่รูปแบบ Mini-QR มาตรฐาน"}
@@ -311,7 +311,7 @@ export function AdminQrTestPanel() {
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-stone-500 dark:text-stone-400">TransRef:</span>
-                <code className="break-all text-right font-mono font-bold text-[#181715] dark:text-stone-100">
+                <code className="break-all text-right font-mono font-medium text-[#181715] dark:text-stone-100">
                   {slipResult.transRef || "-"}
                 </code>
               </div>

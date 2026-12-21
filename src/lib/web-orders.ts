@@ -714,24 +714,40 @@ export async function listCustomers(limit = 500): Promise<CustomerProfile[]> {
   );
 }
 
-export async function findCustomerByIgHandle(rawHandle: string): Promise<CustomerProfile | null> {
+export async function findCustomerByIgHandle(
+  rawHandle?: string,
+  igScopedId?: string
+): Promise<CustomerProfile | null> {
   const clean = String(rawHandle || "").trim().replace(/^@/, "").toLowerCase();
-  if (!clean) return null;
+  const cleanIgsid = String(igScopedId || "").trim();
+  if (!clean && !cleanIgsid) return null;
 
   const supa = getSupabaseConfig();
   if (supa?.mode === "rpc_bridge") {
     const rpc = await supaRpcCall<RawCustomerRow | null>("find_customer_by_ig", {
-      ig_handle: clean,
+      ig_handle: clean || null,
+      ig_scoped_id: cleanIgsid || null,
     });
     if (rpc.ok && rpc.data) return mapCustomerRow(rpc.data);
   } else if (supa?.mode === "service_role") {
     try {
-      const res = await supaDirectFetch(
-        `customers?ig_handle=ilike.${encodeURIComponent(clean)}&order=updated_at.desc&limit=1`
-      );
-      if (res?.ok) {
-        const rows = (await res.json()) as RawCustomerRow[];
-        if (rows[0]) return mapCustomerRow(rows[0]);
+      if (cleanIgsid) {
+        const resById = await supaDirectFetch(
+          `customers?ig_scoped_id=eq.${encodeURIComponent(cleanIgsid)}&order=updated_at.desc&limit=1`
+        );
+        if (resById?.ok) {
+          const rows = (await resById.json()) as RawCustomerRow[];
+          if (rows[0]) return mapCustomerRow(rows[0]);
+        }
+      }
+      if (clean) {
+        const res = await supaDirectFetch(
+          `customers?ig_handle=ilike.${encodeURIComponent(clean)}&order=updated_at.desc&limit=1`
+        );
+        if (res?.ok) {
+          const rows = (await res.json()) as RawCustomerRow[];
+          if (rows[0]) return mapCustomerRow(rows[0]);
+        }
       }
     } catch {
       // ignore
@@ -2195,6 +2211,7 @@ export async function patchIgPulledOrder(
 export interface IgBotSettings {
   id: string;
   enableCommentFBot: boolean;
+  enablePublicCommentReply: boolean;
   enableDmAutoSummary: boolean;
   enable1hReminder: boolean;
   enableAdminEchoConfirm: boolean;
@@ -2252,6 +2269,7 @@ export interface IgDmOrderSessionRecord {
 interface RawIgBotSettingsRow {
   id?: string;
   enable_comment_f_bot?: boolean;
+  enable_public_comment_reply?: boolean;
   enable_dm_auto_summary?: boolean;
   enable_1h_reminder?: boolean;
   enable_admin_echo_confirm?: boolean;
@@ -2315,6 +2333,7 @@ function mapIgBotSettings(r: RawIgBotSettingsRow | null | undefined): IgBotSetti
   return {
     id: r?.id || "default",
     enableCommentFBot: r?.enable_comment_f_bot !== false,
+    enablePublicCommentReply: Boolean(r?.enable_public_comment_reply),
     enableDmAutoSummary: r?.enable_dm_auto_summary !== false,
     enable1hReminder: r?.enable_1h_reminder !== false,
     enableAdminEchoConfirm: r?.enable_admin_echo_confirm !== false,
@@ -2407,6 +2426,7 @@ export async function getIgBotSettings(): Promise<IgBotSettings> {
 
 export async function updateIgBotSettings(patch: {
   enableCommentFBot?: boolean;
+  enablePublicCommentReply?: boolean;
   enableDmAutoSummary?: boolean;
   enable1hReminder?: boolean;
   enableAdminEchoConfirm?: boolean;
@@ -2418,6 +2438,9 @@ export async function updateIgBotSettings(patch: {
   const payload: Record<string, unknown> = {};
   if (patch.enableCommentFBot !== undefined) {
     payload.enable_comment_f_bot = patch.enableCommentFBot;
+  }
+  if (patch.enablePublicCommentReply !== undefined) {
+    payload.enable_public_comment_reply = patch.enablePublicCommentReply;
   }
   if (patch.enableDmAutoSummary !== undefined) {
     payload.enable_dm_auto_summary = patch.enableDmAutoSummary;

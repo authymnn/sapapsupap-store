@@ -25,6 +25,7 @@ import {
 interface IgBotSettings {
   id: string;
   enableCommentFBot: boolean;
+  enablePublicCommentReply: boolean;
   enableDmAutoSummary: boolean;
   enable1hReminder: boolean;
   enableAdminEchoConfirm: boolean;
@@ -229,6 +230,7 @@ export default function AdminIgBotPanel({
   const handleToggle = async (
     field:
       | "enableCommentFBot"
+      | "enablePublicCommentReply"
       | "enableDmAutoSummary"
       | "enable1hReminder"
       | "enableAdminEchoConfirm",
@@ -250,12 +252,13 @@ export default function AdminIgBotPanel({
       }
       setSettings(data.settings);
       const labelMap: Record<typeof field, string> = {
-        enableCommentFBot: "บอทตอบเม้นต์ F + รวมยอดส่งรูป QR",
+        enableCommentFBot: "บอทรับคิว F + ทักแชท DM + แจ้ง Telegram",
+        enablePublicCommentReply: "ตอบคอมเมนต์สาธารณะใต้โพสต์ IG",
         enableDmAutoSummary: "บอทสรุปออเดอร์แชท IG อัตโนมัติ",
         enableAdminEchoConfirm: "จับคำสั่งแอดมินพิมพ์ยืนยันในแชท IG",
         enable1hReminder: "จี้ถามลูกค้าอัตโนมัติหลังเกิน 1 ชม.",
       };
-      const msg = `${nextVal ? "เปิดใช้งาน" : "ปิดชั่วคราว"} ${labelMap[field]} แล้ว`;
+      const msg = `${nextVal ? "เปิดใช้งาน" : "ปิดไว้"} ${labelMap[field]} แล้ว`;
       setFeedback({ type: "success", text: msg });
       onToast?.(msg);
     } finally {
@@ -501,7 +504,7 @@ export default function AdminIgBotPanel({
           <div>
             <div className="flex items-center gap-2">
               <Bot className="h-4.5 w-4.5 text-emerald-600 dark:text-emerald-400" />
-              <h3 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+              <h3 className="text-sm font-bold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
                 บอทอัตโนมัติ IG (คิว F หลายตัวรวมยอด + ส่งรูป QR ถุงเงิน + สรุปออเดอร์อัตโนมัติ)
               </h3>
             </div>
@@ -515,7 +518,7 @@ export default function AdminIgBotPanel({
               type="button"
               onClick={() => void handleRun1HourReminders()}
               disabled={runningReminders || loading}
-              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-900 transition hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-200"
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-indigo-300 bg-indigo-50 px-3 py-1.5 text-xs font-medium text-indigo-900 transition hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-800/70 dark:bg-indigo-950/40 dark:text-indigo-200"
             >
               {runningReminders ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -529,7 +532,7 @@ export default function AdminIgBotPanel({
               type="button"
               onClick={() => void handleRevalidateComments()}
               disabled={revalidating || loading}
-              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 transition hover:bg-amber-100 disabled:opacity-50 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200"
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-900 transition hover:bg-amber-100 disabled:opacity-50 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200"
             >
               {revalidating ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -543,7 +546,7 @@ export default function AdminIgBotPanel({
               type="button"
               onClick={() => void loadData()}
               disabled={loading}
-              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-1.5 text-xs font-bold text-[#181715] transition hover:border-[#181715] disabled:opacity-50 dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-1.5 text-xs font-medium text-[#181715] transition hover:border-[#181715] disabled:opacity-50 dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
               <span>รีเฟรชคิว</span>
@@ -551,18 +554,18 @@ export default function AdminIgBotPanel({
           </div>
         </div>
 
-        {/* Four ON/OFF Toggle Cards (2x2 Grid) */}
+        {/* Toggle Cards */}
         <div className="mt-3.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           <div className="flex items-start justify-between gap-3 rounded-2xl border border-[#E6E0D5] bg-[#FAF8F4] p-3.5 dark:border-[#2E2B27] dark:bg-[#22201D]">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <Sparkles className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-                <p className="text-xs font-extrabold text-[#181715] dark:text-stone-100">
-                  1. บอทตอบเม้นต์ F + รวมยอดส่งรูป QR (โหมดปลอดภัย)
+                <p className="text-xs font-semibold text-[#181715] dark:text-stone-100">
+                  1. บอทรับคิว F → ทักแชท DM คิว 1 + แจ้ง Telegram
                 </p>
               </div>
               <p className="mt-1 text-[11px] leading-relaxed text-stone-600 dark:text-stone-400">
-                หน่วงเวลาสุ่ม 3.5–7.5 วิ + สลับข้อความพร้อมรหัสสินค้าให้ดูธรรมชาติ ตอบคิว 1 + ทักแชทให้ลูกค้า F เพิ่มได้ หรือพิมพ์ <strong>&ldquo;ยืนยัน&rdquo;</strong> เพื่อรับยอดรวม + รูป QR ทันที
+                ลูกค้าเม้นต์ F → จดคิว + ทักแชท DM แจ้งคิว 1 โดยตรง (ไม่ยิงเม้นต์ใต้โพสต์) + แจ้ง Telegram ให้แอดมินกดยืนยันรวมยอดส่ง QR
               </p>
             </div>
             <button
@@ -571,7 +574,7 @@ export default function AdminIgBotPanel({
               onClick={() =>
                 settings && void handleToggle("enableCommentFBot", !settings.enableCommentFBot)
               }
-              aria-label="เปิดปิดบอทตอบเม้นต์ F"
+              aria-label="เปิดปิดบอทรับคิว F"
               className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
                 settings?.enableCommentFBot
                   ? "bg-emerald-600"
@@ -590,12 +593,12 @@ export default function AdminIgBotPanel({
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <MessageSquare className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
-                <p className="text-xs font-extrabold text-[#181715] dark:text-stone-100">
-                  2. สรุปออเดอร์อัตโนมัติ (สลิป + ที่อยู่ครบ)
+                <p className="text-xs font-semibold text-[#181715] dark:text-stone-100">
+                  2. สรุปออเดอร์อัตโนมัติ (สลิป + ที่อยู่ / ดึงที่อยู่เดิม)
                 </p>
               </div>
               <p className="mt-1 text-[11px] leading-relaxed text-stone-600 dark:text-stone-400">
-                เมื่อลูกค้าส่ง <strong>สลิปธนาคารจริง + ที่อยู่จัดส่งครบ</strong> ในแชท IG → บอทรันเลขออเดอร์ + สรุปรหัสสินค้าทุกตัวส่งแชทลูกค้า + แจ้ง Telegram + ลงหน้ารอจัดส่งทันที
+                ตรวจสลิปธนาคารจริง + ที่อยู่ (ลูกค้าเก่าส่งแค่สลิปหรือพิมพ์ &ldquo;ที่อยู่เดิม&rdquo; ระบบดึงที่อยู่จากประวัติให้ทันที) → สรุปลงแชท + Telegram + หน้ารอจัดส่ง
               </p>
             </div>
             <button
@@ -624,12 +627,12 @@ export default function AdminIgBotPanel({
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-                <p className="text-xs font-extrabold text-[#181715] dark:text-stone-100">
+                <p className="text-xs font-semibold text-[#181715] dark:text-stone-100">
                   3. จับคำสั่งแอดมินพิมพ์ยืนยันในแชท IG
                 </p>
               </div>
               <p className="mt-1 text-[11px] leading-relaxed text-stone-600 dark:text-stone-400">
-                เมื่อแอดมินพิมพ์ <strong>&ldquo;ยืนยัน&rdquo;</strong>, <strong>&ldquo;ยืนยันครับ&rdquo;</strong>, <strong>&ldquo;สรุปยอด&rdquo;</strong> หรือ <strong>&ldquo;/cf&rdquo;</strong> ในแชทลูกค้าบน IG → บอทรวมคิว 1 ทุกตัวแล้วส่งสรุป + รูป QR ให้ลูกค้าทันที
+                เมื่อแอดมินพิมพ์ &ldquo;ยืนยัน&rdquo;, &ldquo;ยืนยันครับ&rdquo;, &ldquo;สรุปยอด&rdquo; หรือ &ldquo;/cf&rdquo; ในแชทลูกค้า → บอทรวมคิว 1 ทุกตัวส่งสรุป + รูป QR ทันที
               </p>
             </div>
             <button
@@ -658,12 +661,12 @@ export default function AdminIgBotPanel({
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <BellRing className="h-3.5 w-3.5 shrink-0 text-indigo-600 dark:text-indigo-400" />
-                <p className="text-xs font-extrabold text-[#181715] dark:text-stone-100">
+                <p className="text-xs font-semibold text-[#181715] dark:text-stone-100">
                   4. จี้ถามอัตโนมัติเมื่อลูกค้า F เกิน 1 ชม.
                 </p>
               </div>
               <p className="mt-1 text-[11px] leading-relaxed text-stone-600 dark:text-stone-400">
-                ถ้าลูกค้าเม้นต์ F คิว 1 ไว้เกิน 1 ชม. แล้วยังไม่กดยืนยัน → บอทเช็กเม้นต์จริงแล้วทักถามในแชทให้ 1 ครั้งว่า &ldquo;ให้แอดมินสรุปยอดเลยไหมครับ&rdquo; + แจ้ง Telegram
+                ถ้าลูกค้าเม้นต์ F คิว 1 เกิน 1 ชม. ยังไม่ยืนยัน → บอทเช็กเม้นต์จริงแล้วทักถามในแชท 1 ครั้ง + แจ้ง Telegram
               </p>
             </div>
             <button
@@ -686,6 +689,43 @@ export default function AdminIgBotPanel({
               />
             </button>
           </div>
+
+          <div className="flex items-start justify-between gap-3 rounded-2xl border border-amber-200/80 bg-amber-50/40 p-3.5 sm:col-span-2 dark:border-amber-900/50 dark:bg-amber-950/20">
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                <p className="text-xs font-semibold text-[#181715] dark:text-stone-100">
+                  ตอบคอมเมนต์สาธารณะใต้โพสต์ IG (แนะนำให้ปิดไว้เพื่อความปลอดภัยบัญชี)
+                </p>
+              </div>
+              <p className="mt-1 text-[11px] leading-relaxed text-stone-600 dark:text-stone-400">
+                ปิดอยู่ = บอทไม่ไปเม้นต์ใต้โพสต์สาธารณะเลย ทักแชท DM คิว 1 และแจ้ง Telegram อย่างเดียว ป้องกัน IG ล็อกบัญชีชั่วคราวช่วงลงล็อตใหญ่
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={saving || !settings}
+              onClick={() =>
+                settings &&
+                void handleToggle(
+                  "enablePublicCommentReply",
+                  !settings.enablePublicCommentReply
+                )
+              }
+              aria-label="เปิดปิดการตอบคอมเมนต์ใต้โพสต์ IG"
+              className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition ${
+                settings?.enablePublicCommentReply
+                  ? "bg-amber-600"
+                  : "bg-stone-300 dark:bg-stone-700"
+              }`}
+            >
+              <span
+                className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow transition ${
+                  settings?.enablePublicCommentReply ? "translate-x-5.5" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
         </div>
 
         {/* Live Multi-Item QR Card Preview + Shipping Fee Config */}
@@ -693,7 +733,7 @@ export default function AdminIgBotPanel({
           <div className="space-y-3 sm:col-span-7">
             <div className="flex items-center gap-2">
               <QrCode className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-              <p className="text-xs font-extrabold text-[#181715] dark:text-stone-100">
+              <p className="text-xs font-semibold text-[#181715] dark:text-stone-100">
                 รูป QR ถุงเงินรวมยอด (ส่งให้เมื่อลูกค้าพิมพ์ &ldquo;ยืนยัน&rdquo; หรือแอดมินกดยืนยันรวมยอด)
               </p>
             </div>
@@ -713,7 +753,7 @@ export default function AdminIgBotPanel({
             </div>
 
             <form onSubmit={handleSaveShippingFee} className="flex flex-wrap items-center gap-2.5">
-              <label className="text-xs font-bold text-stone-600 dark:text-stone-400">
+              <label className="text-xs font-medium text-stone-600 dark:text-stone-400">
                 ค่าส่งเหมาต่อออเดอร์ (บาท):
               </label>
               <input
@@ -722,12 +762,12 @@ export default function AdminIgBotPanel({
                 max={500}
                 value={shippingFeeDraft}
                 onChange={(e) => setShippingFeeDraft(e.target.value)}
-                className="w-20 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-bold text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                className="w-20 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-medium text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
               />
               <button
                 type="submit"
                 disabled={saving || loading}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#181715] px-3.5 py-1.5 text-xs font-bold text-white transition hover:opacity-90 disabled:opacity-50 dark:bg-[#F3EFE8] dark:text-[#111110]"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#181715] px-3.5 py-1.5 text-xs font-medium text-white transition hover:opacity-90 disabled:opacity-50 dark:bg-[#F3EFE8] dark:text-[#111110]"
               >
                 {saving ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -744,7 +784,7 @@ export default function AdminIgBotPanel({
                   href={qrPreviewUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-1.5 text-xs font-bold text-[#181715] hover:border-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-1.5 text-xs font-medium text-[#181715] hover:border-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
                   <span>เปิดดูตัวอย่างรูป QR รวมหลายตัวเต็มจอ</span>
@@ -756,7 +796,7 @@ export default function AdminIgBotPanel({
           {/* Live Thumbnail Preview of Multi-Item QR Card */}
           {qrPreviewUrl && (
             <div className="flex flex-col items-center justify-center rounded-2xl border border-[#E6E0D5] bg-[#FAF8F4] p-3 sm:col-span-5 dark:border-[#2E2B27] dark:bg-[#22201D]">
-              <p className="mb-2 text-[11px] font-bold text-stone-500 dark:text-stone-400">
+              <p className="mb-2 text-[11px] font-medium text-stone-500 dark:text-stone-400">
                 ตัวอย่างรูป QR รวมยอดหลายตัว
               </p>
               <a
@@ -794,7 +834,7 @@ export default function AdminIgBotPanel({
           <div>
             <div className="flex items-center gap-2">
               <Layers className="h-4.5 w-4.5 text-emerald-600 dark:text-emerald-400" />
-              <h3 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+              <h3 className="text-sm font-bold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
                 รอยืนยันรวมยอดส่งให้ลูกค้า ({pendingCustomerBundles.length} คน)
               </h3>
             </div>
@@ -807,7 +847,7 @@ export default function AdminIgBotPanel({
         {manualFallback && (
           <div className="mt-3 rounded-2xl border border-amber-300 bg-amber-50 p-3.5 text-xs dark:border-amber-800 dark:bg-amber-950/40">
             <div className="flex items-start justify-between gap-2">
-              <p className="font-extrabold text-amber-950 dark:text-amber-200">
+              <p className="font-semibold text-amber-950 dark:text-amber-200">
                 ส่งข้อความให้{" "}
                 {formatIgHandleWithName(manualFallback.igHandle, manualFallback.customerName)} แบบกดก๊อป (เนื่องจากติดกรอบ 24 ชม. ของ Meta)
               </p>
@@ -826,7 +866,7 @@ export default function AdminIgBotPanel({
               <button
                 type="button"
                 onClick={() => void copyText("manual_bundle", manualFallback.summaryText)}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-[#181715] px-3 py-1.5 text-[11.5px] font-bold text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#181715] px-3 py-1.5 text-[11.5px] font-medium text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
               >
                 {copiedKey === "manual_bundle" ? (
                   <Check className="h-3.5 w-3.5 text-emerald-400" />
@@ -841,7 +881,7 @@ export default function AdminIgBotPanel({
                 href={manualFallback.qrImageUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400 bg-white px-3 py-1.5 text-[11.5px] font-bold text-amber-950 dark:border-amber-700 dark:bg-[#22201D] dark:text-amber-100"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400 bg-white px-3 py-1.5 text-[11.5px] font-medium text-amber-950 dark:border-amber-700 dark:bg-[#22201D] dark:text-amber-100"
               >
                 <QrCode className="h-3.5 w-3.5" />
                 <span>2. เปิดรูป QR รวมยอด</span>
@@ -851,7 +891,7 @@ export default function AdminIgBotPanel({
                   href={`https://ig.me/m/${encodeURIComponent(manualFallback.igHandle)}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3 py-1.5 text-[11.5px] font-bold text-white"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3 py-1.5 text-[11.5px] font-medium text-white"
                 >
                   <ExternalLink className="h-3.5 w-3.5" />
                   <span>3. เปิดแชท @{manualFallback.igHandle}</span>
@@ -877,24 +917,24 @@ export default function AdminIgBotPanel({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-extrabold text-[#181715] dark:text-stone-100">
+                      <span className="text-sm font-semibold text-[#181715] dark:text-stone-100">
                         {formatIgHandleWithName(bundle.igHandle, bundle.customerName, bundle.igsid)}
                       </span>
-                      <span className="rounded-full bg-[#181715] px-2.5 py-0.5 text-[11px] font-extrabold text-white dark:bg-[#F3EFE8] dark:text-[#111110]">
+                      <span className="rounded-full bg-[#181715] px-2.5 py-0.5 text-[11px] font-semibold text-white dark:bg-[#F3EFE8] dark:text-[#111110]">
                         {bundle.items.length} ชิ้น
                       </span>
                       {bundle.reminded && (
-                        <span className="rounded-full border border-indigo-300 bg-indigo-50 px-2 py-0.5 text-[10.5px] font-extrabold text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200">
+                        <span className="rounded-full border border-indigo-300 bg-indigo-50 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-800 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200">
                           ⏰ จี้ถามแล้ว
                         </span>
                       )}
                       {bundle.ccStrikes > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-rose-300 bg-rose-50 px-2 py-0.5 text-[10.5px] font-extrabold text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
+                        <span className="inline-flex items-center gap-1 rounded-full border border-rose-300 bg-rose-50 px-2 py-0.5 text-[10.5px] font-semibold text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300">
                           <AlertTriangle className="h-3 w-3" />
                           <span>เคยลบเม้นต์ {bundle.ccStrikes} ครั้ง</span>
                         </span>
                       )}
-                      <span className="text-xs font-extrabold text-emerald-800 dark:text-emerald-300">
+                      <span className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
                         {grandTotal !== null
                           ? `รวมส่ง ฿${grandTotal.toLocaleString()} (สินค้า ฿${bundle.subtotal.toLocaleString()} + ส่ง ฿${shipFee})`
                           : `ค่าส่งเหมา ฿${shipFee}`}
@@ -912,11 +952,11 @@ export default function AdminIgBotPanel({
                         key={it.id}
                         className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFD8CC] bg-white px-2.5 py-1 text-xs dark:border-[#34312D] dark:bg-[#191816]"
                       >
-                        <span className="font-mono font-extrabold text-[#181715] dark:text-stone-100">
+                        <span className="font-mono font-semibold text-[#181715] dark:text-stone-100">
                           {it.productCode || "IG"}
                         </span>
                         {it.productPrice ? (
-                          <span className="font-bold text-stone-600 dark:text-stone-300">
+                          <span className="font-medium text-stone-600 dark:text-stone-300">
                             ฿{it.productPrice.toLocaleString()}
                           </span>
                         ) : null}
@@ -951,7 +991,7 @@ export default function AdminIgBotPanel({
                           bundle.items
                         )
                       }
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-extrabold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
                     >
                       {isBusy ? (
                         <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -968,7 +1008,7 @@ export default function AdminIgBotPanel({
                         href={`https://ig.me/m/${encodeURIComponent(bundle.igHandle)}`}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-white px-3 py-2 text-xs font-bold text-[#181715] hover:border-[#181715] dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-100"
+                        className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-white px-3 py-2 text-xs font-medium text-[#181715] hover:border-[#181715] dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-100"
                       >
                         <ExternalLink className="h-3.5 w-3.5" />
                         <span>เปิดแชท IG</span>
@@ -986,7 +1026,7 @@ export default function AdminIgBotPanel({
       <div className="rounded-2xl border border-[#E6E0D5] bg-white p-4 shadow-2xs sm:p-5 dark:border-[#2C2A26] dark:bg-[#191816]">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+            <h3 className="text-sm font-bold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
               ประวัติคิวเม้นต์ F ทั้งหมด ({queues.length})
             </h3>
             <p className="mt-0.5 text-xs text-stone-500 dark:text-stone-400">
@@ -1018,7 +1058,7 @@ export default function AdminIgBotPanel({
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span
-                        className={`rounded-full px-2 py-0.5 text-[11px] font-extrabold ${
+                        className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                           q.queueNumber === 1
                             ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                             : "bg-stone-200 text-stone-800 dark:bg-stone-700 dark:text-stone-100"
@@ -1026,16 +1066,16 @@ export default function AdminIgBotPanel({
                       >
                         คิว {q.queueNumber}
                       </span>
-                      <span className="rounded-md bg-white px-2 py-0.5 font-mono text-xs font-extrabold text-[#181715] dark:bg-[#191816] dark:text-stone-100">
+                      <span className="rounded-md bg-white px-2 py-0.5 font-mono text-xs font-semibold text-[#181715] dark:bg-[#191816] dark:text-stone-100">
                         {q.productCode || "IG"}
                       </span>
                       {q.productPrice ? (
-                        <span className="text-[11px] font-bold text-stone-500 dark:text-stone-400">
+                        <span className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
                           ฿{q.productPrice.toLocaleString()}
                         </span>
                       ) : null}
                       <span
-                        className={`rounded-full border px-2 py-0.5 text-[10.5px] font-bold ${
+                        className={`rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${
                           q.status === "cancelled" && q.cancelReason === "deleted_comment"
                             ? "border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300"
                             : statusMeta.cls
@@ -1046,17 +1086,17 @@ export default function AdminIgBotPanel({
                           : statusMeta.label}
                       </span>
                       {q.promotedFromQueue && q.promotedFromQueue > 1 && (
-                        <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200">
+                        <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-medium text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200">
                           เลื่อนจากคิว {q.promotedFromQueue} → คิว 1
                         </span>
                       )}
                       {q.reminderSentAt && q.status === "queued" && (
-                        <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-bold text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200">
+                        <span className="rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-medium text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-200">
                           ⏰ จี้ถามแล้ว
                         </span>
                       )}
                       {(q.ccStrikes ?? 0) > 0 && (
-                        <span className="inline-flex items-center gap-0.5 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-medium text-rose-700 dark:bg-rose-950/60 dark:text-rose-300">
                           <AlertTriangle className="h-2.5 w-2.5" />
                           <span>ลบเม้นต์ {q.ccStrikes} ครั้ง</span>
                         </span>
@@ -1086,7 +1126,7 @@ export default function AdminIgBotPanel({
                             `ส่งรูป QR โอนเงินให้ @${handle || "ลูกค้า"} (คิว ${q.queueNumber}) แล้ว!`
                           )
                         }
-                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
                       >
                         {isBusy ? (
                           <Loader2 className="h-3 w-3 animate-spin" />
@@ -1102,7 +1142,7 @@ export default function AdminIgBotPanel({
                         href={`https://ig.me/m/${encodeURIComponent(handle)}`}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 rounded-lg border border-[#DFD8CC] bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#181715] hover:border-[#181715] dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-100"
+                        className="inline-flex items-center gap-1 rounded-lg border border-[#DFD8CC] bg-white px-2.5 py-1.5 text-[11px] font-medium text-[#181715] hover:border-[#181715] dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-100"
                       >
                         <ExternalLink className="h-3 w-3" />
                         <span>แชท IG</span>
@@ -1120,7 +1160,7 @@ export default function AdminIgBotPanel({
                             `ยกเลิกคิว ${q.queueNumber} ของ [${q.productCode}] แล้ว`
                           )
                         }
-                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1.5 text-[11px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300"
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1.5 text-[11px] font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-50 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300"
                       >
                         <XCircle className="h-3 w-3" />
                         <span>ยกเลิกคิว</span>
@@ -1137,14 +1177,14 @@ export default function AdminIgBotPanel({
       {/* Meta Webhook Verification Reminder with Direct App Link */}
       <div className="rounded-2xl border border-indigo-200/80 bg-indigo-50/70 p-3.5 text-[11.5px] leading-relaxed text-indigo-950 dark:border-indigo-900/60 dark:bg-indigo-950/30 dark:text-indigo-200">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="font-extrabold">
+          <p className="font-semibold">
             ลิงก์ตรวจตั้งค่า Webhook บน Meta Developers (แอป sapapsupap.store):
           </p>
           <a
             href="https://developers.facebook.com/apps/1116941697841564/webhooks/"
             target="_blank"
             rel="noreferrer"
-            className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-indigo-700"
+            className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-indigo-700"
           >
             <span>เปิดหน้า Webhooks</span>
             <ExternalLink className="h-3 w-3" />
@@ -1158,7 +1198,7 @@ export default function AdminIgBotPanel({
               onClick={() =>
                 void copyText("url", "https://sapapsupap-store.vercel.app/api/ig-webhook")
               }
-              className="inline-flex items-center gap-1 rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-indigo-900 hover:bg-white dark:bg-indigo-900/50 dark:text-indigo-100"
+              className="inline-flex items-center gap-1 rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-indigo-900 hover:bg-white dark:bg-indigo-900/50 dark:text-indigo-100"
             >
               <span>https://sapapsupap-store.vercel.app/api/ig-webhook</span>
               {copiedKey === "url" ? (
@@ -1171,7 +1211,7 @@ export default function AdminIgBotPanel({
             <button
               type="button"
               onClick={() => void copyText("token", "sapapsupap_ig_verify_2026")}
-              className="inline-flex items-center gap-1 rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-indigo-900 hover:bg-white dark:bg-indigo-900/50 dark:text-indigo-100"
+              className="inline-flex items-center gap-1 rounded bg-white/80 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-indigo-900 hover:bg-white dark:bg-indigo-900/50 dark:text-indigo-100"
             >
               <span>sapapsupap_ig_verify_2026</span>
               {copiedKey === "token" ? (

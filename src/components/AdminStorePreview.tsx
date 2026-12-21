@@ -42,13 +42,13 @@ export function AdminStorePreview({
         <button
           type="button"
           onClick={onExit}
-          className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-extrabold text-[#181715] shadow-xs transition hover:bg-stone-100 active:scale-[0.98]"
+          className="inline-flex items-center gap-1.5 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-[#181715] shadow-xs transition hover:bg-stone-100 active:scale-[0.98]"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
           <span>กลับหลังบ้าน</span>
         </button>
 
-        <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-bold text-stone-200 sm:text-xs">
+        <div className="flex min-w-0 items-center gap-1.5 text-[11px] font-medium text-stone-200 sm:text-xs">
           <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-400" />
           <span className="truncate">โหมดจำลองหน้าร้าน</span>
         </div>
@@ -59,7 +59,7 @@ export function AdminStorePreview({
             <button
               type="button"
               onClick={() => setDesktopFrame("mobile")}
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
                 desktopFrame === "mobile"
                   ? "bg-white text-[#181715]"
                   : "text-stone-300 hover:text-white"
@@ -71,7 +71,7 @@ export function AdminStorePreview({
             <button
               type="button"
               onClick={() => setDesktopFrame("full")}
-              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+              className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium transition ${
                 desktopFrame === "full"
                   ? "bg-white text-[#181715]"
                   : "text-stone-300 hover:text-white"
@@ -122,7 +122,7 @@ export function AdminStorePreview({
           <div className="flex flex-col items-center px-4 py-6">
             <div className="w-[398px] overflow-hidden rounded-[44px] border-[6px] border-[#262523] bg-[#111110] shadow-2xl ring-1 ring-black/20 dark:border-[#3A3733]">
               {/* Top Phone Status Speaker Notch */}
-              <div className="flex items-center justify-between bg-[#181715] px-6 py-2 text-[10px] font-bold text-stone-300">
+              <div className="flex items-center justify-between bg-[#181715] px-6 py-2 text-[10px] font-medium text-stone-300">
                 <span>sapapsupap-store.vercel.app</span>
                 <span className="h-2.5 w-16 rounded-full bg-black/70" />
                 <span>390px</span>

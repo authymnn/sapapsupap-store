@@ -603,7 +603,7 @@ export function StorefrontClient({
                 className="h-12 w-12 shrink-0 rounded-full border-2 border-[#D8C7B8] object-cover shadow-xs sm:h-16 sm:w-16 dark:border-[#4A433B]"
               />
               <div className="min-w-0">
-                <h1 className="truncate text-base font-extrabold text-[#181715] sm:text-xl dark:text-[#F5F2EB]">
+                <h1 className="truncate text-base font-bold text-[#181715] sm:text-xl dark:text-[#F5F2EB]">
                   สภาพสุภาพ.สโตร์
                 </h1>
                 <p className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-stone-600 sm:text-xs dark:text-stone-400">
@@ -629,7 +629,7 @@ export function StorefrontClient({
                     : "bg-[#FAF8F4] text-[#181715] ring-1 ring-[#E6E0D5] hover:bg-[#EFEBE2] dark:bg-[#22201D] dark:text-[#F5F2EB] dark:ring-[#322F2B]"
                 }`}
               >
-                <p className="font-display text-sm font-extrabold sm:text-lg">
+                <p className="font-display text-sm font-semibold sm:text-lg">
                   {stats.displayTotal.toLocaleString()}
                 </p>
                 <p className="text-[9.5px] font-semibold sm:text-[10px]">รายการทั้งหมด</p>
@@ -644,7 +644,7 @@ export function StorefrontClient({
                     : "bg-stone-100 text-stone-700 ring-1 ring-stone-200 hover:bg-stone-200 dark:bg-[#262421] dark:text-stone-300 dark:ring-[#38342F]"
                 }`}
               >
-                <p className="font-display text-sm font-extrabold sm:text-lg">
+                <p className="font-display text-sm font-semibold sm:text-lg">
                   {stats.displaySold.toLocaleString()}
                 </p>
                 <p className="text-[9.5px] font-semibold sm:text-[10px]">ขายแล้ว</p>
@@ -661,7 +661,7 @@ export function StorefrontClient({
                     : "bg-emerald-50 text-emerald-800 ring-1 ring-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-800"
                 }`}
               >
-                <p className="font-display text-sm font-extrabold sm:text-lg">
+                <p className="font-display text-sm font-semibold sm:text-lg">
                   {stats.available.toLocaleString()}
                 </p>
                 <p className="text-[9.5px] font-semibold sm:text-[10px]">
@@ -687,7 +687,7 @@ export function StorefrontClient({
               setMobileFiltersOpen((v) => !v);
               void ensureFullCatalogLoaded();
             }}
-            className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-bold transition ${
+            className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-medium transition ${
               mobileFiltersOpen || activeAdvancedFilterCount > 0
                 ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
                 : "border-[#D8D0C3] bg-white text-[#181715] dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
@@ -696,7 +696,7 @@ export function StorefrontClient({
             <SlidersHorizontal className="h-3 w-3" />
             <span>กรอง</span>
             {activeAdvancedFilterCount > 0 && (
-              <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-400 px-1 text-[10px] font-extrabold text-[#181715]">
+              <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-amber-400 px-1 text-[10px] font-semibold text-[#181715]">
                 {activeAdvancedFilterCount}
               </span>
             )}
@@ -710,7 +710,7 @@ export function StorefrontClient({
             onClick={() =>
               setStatusFilter(statusFilter === "available" ? "all" : "available")
             }
-            className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-bold transition ${
+            className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-medium transition ${
               statusFilter === "available"
                 ? "border-emerald-600 bg-emerald-600 text-white"
                 : "border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
@@ -737,7 +737,7 @@ export function StorefrontClient({
               key={g.id}
               type="button"
               onClick={() => handleGroupChange(g.id)}
-              className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-bold transition ${
+              className={`shrink-0 rounded-full px-3 py-1.5 text-[11px] font-medium transition ${
                 groupFilter === g.id
                   ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                   : "bg-white text-stone-700 ring-1 ring-[#E2DCD1] dark:bg-[#1C1B19] dark:text-stone-300 dark:ring-[#322F2B]"
@@ -756,7 +756,7 @@ export function StorefrontClient({
               aria-label="เลือกความยาวแขน"
               value={sleeveFilter}
               onChange={(e) => setSleeveFilter(e.target.value)}
-              className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
+              className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-medium focus:outline-none ${
                 sleeveFilter !== "all"
                   ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
                   : "border-[#DCD5C9] bg-white text-stone-700 dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
@@ -784,7 +784,7 @@ export function StorefrontClient({
                 aria-label="เลือกความยาวขากางเกง"
                 value={pantsLengthFilter}
                 onChange={(e) => setPantsLengthFilter(e.target.value)}
-                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
+                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-medium focus:outline-none ${
                   pantsLengthFilter !== "all"
                     ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
                     : "border-[#DCD5C9] bg-white text-stone-700 dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
@@ -808,7 +808,7 @@ export function StorefrontClient({
                 aria-label="เลือกขนาดรอบเอว"
                 value={waistFilter}
                 onChange={(e) => setWaistFilter(e.target.value)}
-                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
+                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-medium focus:outline-none ${
                   waistFilter !== "all"
                     ? "border-[#233754] bg-[#233754] text-white"
                     : "border-[#DCD5C9] bg-white text-stone-700 dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
@@ -836,7 +836,7 @@ export function StorefrontClient({
               aria-label="เลือกรูปแบบกระเป๋า"
               value={bagCarryFilter}
               onChange={(e) => setBagCarryFilter(e.target.value)}
-              className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
+              className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-medium focus:outline-none ${
                 bagCarryFilter !== "all"
                   ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
                   : "border-[#DCD5C9] bg-white text-stone-700 dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
@@ -864,7 +864,7 @@ export function StorefrontClient({
                 aria-label="เลือกทรงหมวก"
                 value={categoryFilter}
                 onChange={(e) => setCategoryFilter(e.target.value)}
-                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
+                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-medium focus:outline-none ${
                   categoryFilter !== "all"
                     ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
                     : "border-[#DCD5C9] bg-white text-stone-700 dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
@@ -888,7 +888,7 @@ export function StorefrontClient({
                 aria-label="เลือกขนาดรอบหัว"
                 value={headSizeFilter}
                 onChange={(e) => setHeadSizeFilter(e.target.value)}
-                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
+                className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-medium focus:outline-none ${
                   headSizeFilter !== "all"
                     ? "border-[#233754] bg-[#233754] text-white"
                     : "border-[#DCD5C9] bg-white text-stone-700 dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
@@ -916,7 +916,7 @@ export function StorefrontClient({
               aria-label="เลือกประเภทย่อย"
               value={categoryFilter}
               onChange={(e) => setCategoryFilter(e.target.value)}
-              className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
+              className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-medium focus:outline-none ${
                 categoryFilter !== "all"
                   ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
                   : "border-[#DCD5C9] bg-white text-stone-700 dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
@@ -943,7 +943,7 @@ export function StorefrontClient({
               aria-label="เลือกไซส์ด่วน"
               value={sizeFilter}
               onChange={(e) => setSizeFilter(e.target.value)}
-              className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
+              className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-medium focus:outline-none ${
                 sizeFilter !== "all"
                   ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
                   : "border-[#DCD5C9] bg-white text-stone-700 dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
@@ -968,7 +968,7 @@ export function StorefrontClient({
             aria-label="เลือกสีด่วน"
             value={colorFilter}
             onChange={(e) => setColorFilter(e.target.value)}
-            className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
+            className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-medium focus:outline-none ${
               colorFilter !== "all"
                 ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
                 : "border-[#DCD5C9] bg-white text-stone-700 dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
@@ -993,7 +993,7 @@ export function StorefrontClient({
               aria-label="เลือก LOT"
               value={lotFilter}
               onChange={(e) => setLotFilter(e.target.value)}
-              className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold focus:outline-none ${
+              className={`shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-medium focus:outline-none ${
                 lotFilter !== "all"
                   ? "border-[#233754] bg-[#233754] text-white"
                   : "border-[#DCD5C9] bg-white text-stone-700 dark:border-[#34312D] dark:bg-[#1C1B19] dark:text-stone-200"
@@ -1018,7 +1018,7 @@ export function StorefrontClient({
             <button
               type="button"
               onClick={resetFilters}
-              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 ring-1 ring-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-800"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-rose-50 px-2.5 py-1 text-[11px] font-medium text-rose-700 ring-1 ring-rose-200 dark:bg-rose-950/60 dark:text-rose-300 dark:ring-rose-800"
             >
               <X className="h-3 w-3" />
               ล้าง
@@ -1118,7 +1118,7 @@ export function StorefrontClient({
                   <button
                     type="button"
                     onClick={resetFilters}
-                    className="rounded-full bg-stone-100 px-3 py-1 text-[11px] font-bold text-stone-700 dark:bg-[#292724] dark:text-stone-200"
+                    className="rounded-full bg-stone-100 px-3 py-1 text-[11px] font-medium text-stone-700 dark:bg-[#292724] dark:text-stone-200"
                   >
                     ล้างทั้งหมด
                   </button>
@@ -1126,7 +1126,7 @@ export function StorefrontClient({
                 <button
                   type="button"
                   onClick={() => setMobileFiltersOpen(false)}
-                  className="rounded-full bg-[#181715] px-4 py-1 text-[11px] font-bold text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                  className="rounded-full bg-[#181715] px-4 py-1 text-[11px] font-medium text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                 >
                   ดูผลลัพธ์
                 </button>
@@ -1143,7 +1143,7 @@ export function StorefrontClient({
           <aside className="hidden lg:sticky lg:top-[84px] lg:block lg:w-64 lg:shrink-0">
             <div className="max-h-[calc(100vh-100px)] overflow-y-auto rounded-3xl border border-[#E6E0D5] bg-white p-4 shadow-2xs dark:border-[#2B2926] dark:bg-[#171614]">
               <div className="flex items-center justify-between border-b border-[#EFECE5] pb-3 dark:border-[#2A2824]">
-                <div className="flex items-center gap-1.5 text-sm font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                <div className="flex items-center gap-1.5 text-sm font-semibold text-[#181715] dark:text-[#F5F2EB]">
                   <SlidersHorizontal className="h-4 w-4" />
                   <span>ตัวกรองสินค้า</span>
                 </div>
@@ -1151,7 +1151,7 @@ export function StorefrontClient({
                   <button
                     type="button"
                     onClick={resetFilters}
-                    className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700 hover:underline dark:text-rose-400"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-rose-700 hover:underline dark:text-rose-400"
                   >
                     <RotateCcw className="h-3 w-3" />
                     ล้างค่า
@@ -1175,7 +1175,7 @@ export function StorefrontClient({
                 onClick={() =>
                   setStatusFilter(statusFilter === "available" ? "all" : "available")
                 }
-                className={`mt-3 flex w-full items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold transition ${
+                className={`mt-3 flex w-full items-center justify-between rounded-xl border px-3 py-2 text-xs font-medium transition ${
                   statusFilter === "available"
                     ? "border-emerald-600 bg-emerald-600 text-white"
                     : "border-emerald-200 bg-emerald-50/70 text-emerald-900 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300"
@@ -1187,7 +1187,7 @@ export function StorefrontClient({
 
               {/* Group Pills */}
               <div className="mt-4">
-                <p className="mb-1.5 text-[11px] font-bold text-stone-500 dark:text-stone-400">
+                <p className="mb-1.5 text-[11px] font-medium text-stone-500 dark:text-stone-400">
                   หมวดสินค้า
                 </p>
                 <div className="grid grid-cols-2 gap-1.5">
@@ -1204,7 +1204,7 @@ export function StorefrontClient({
                       key={g.id}
                       type="button"
                       onClick={() => handleGroupChange(g.id)}
-                      className={`rounded-xl px-2.5 py-1.5 text-left text-xs font-bold transition ${
+                      className={`rounded-xl px-2.5 py-1.5 text-left text-xs font-medium transition ${
                         groupFilter === g.id
                           ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                           : "bg-[#FAF8F4] text-stone-700 hover:bg-[#EFEBE2] dark:bg-[#22201D] dark:text-stone-300 dark:hover:bg-[#2C2A26]"
@@ -1219,7 +1219,7 @@ export function StorefrontClient({
               {/* Context-Aware Sub-Filters tailored to the selected group */}
               {groupFilter === "shirt" && (
                 <div className="mt-3.5 rounded-2xl border border-[#EAE4D9] bg-[#FAF8F4] p-2.5 dark:border-[#2E2B27] dark:bg-[#22201D]">
-                  <p className="mb-1.5 text-[11px] font-extrabold text-[#233754] dark:text-[#D5C5B2]">
+                  <p className="mb-1.5 text-[11px] font-semibold text-[#233754] dark:text-[#D5C5B2]">
                     ตัวกรองเฉพาะเสื้อ
                   </p>
                   <div className="flex flex-wrap gap-1">
@@ -1228,7 +1228,7 @@ export function StorefrontClient({
                         key={opt.id}
                         type="button"
                         onClick={() => setSleeveFilter(opt.id)}
-                        className={`rounded-lg px-2 py-1 text-[11px] font-bold transition ${
+                        className={`rounded-lg px-2 py-1 text-[11px] font-medium transition ${
                           sleeveFilter === opt.id
                             ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                             : "bg-white text-stone-700 ring-1 ring-[#E2DCD1] dark:bg-[#191816] dark:text-stone-300 dark:ring-[#322F2B]"
@@ -1243,11 +1243,11 @@ export function StorefrontClient({
 
               {groupFilter === "pants" && (
                 <div className="mt-3.5 space-y-2.5 rounded-2xl border border-[#EAE4D9] bg-[#FAF8F4] p-2.5 dark:border-[#2E2B27] dark:bg-[#22201D]">
-                  <p className="text-[11px] font-extrabold text-[#233754] dark:text-[#D5C5B2]">
+                  <p className="text-[11px] font-semibold text-[#233754] dark:text-[#D5C5B2]">
                     ตัวกรองเฉพาะกางเกง
                   </p>
                   <div>
-                    <label className="mb-1 block text-[10.5px] font-bold text-stone-500 dark:text-stone-400">
+                    <label className="mb-1 block text-[10.5px] font-medium text-stone-500 dark:text-stone-400">
                       ความยาวขา
                     </label>
                     <div className="flex flex-wrap gap-1">
@@ -1256,7 +1256,7 @@ export function StorefrontClient({
                           key={opt.id}
                           type="button"
                           onClick={() => setPantsLengthFilter(opt.id)}
-                          className={`rounded-lg px-2 py-1 text-[11px] font-bold transition ${
+                          className={`rounded-lg px-2 py-1 text-[11px] font-medium transition ${
                             pantsLengthFilter === opt.id
                               ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                               : "bg-white text-stone-700 ring-1 ring-[#E2DCD1] dark:bg-[#191816] dark:text-stone-300 dark:ring-[#322F2B]"
@@ -1268,7 +1268,7 @@ export function StorefrontClient({
                     </div>
                   </div>
                   <div>
-                    <label className="mb-1 block text-[10.5px] font-bold text-stone-500 dark:text-stone-400">
+                    <label className="mb-1 block text-[10.5px] font-medium text-stone-500 dark:text-stone-400">
                       ขนาดรอบเอว (นิ้ว)
                     </label>
                     <select
@@ -1289,7 +1289,7 @@ export function StorefrontClient({
 
               {groupFilter === "bag" && (
                 <div className="mt-3.5 rounded-2xl border border-[#EAE4D9] bg-[#FAF8F4] p-2.5 dark:border-[#2E2B27] dark:bg-[#22201D]">
-                  <p className="mb-1.5 text-[11px] font-extrabold text-[#233754] dark:text-[#D5C5B2]">
+                  <p className="mb-1.5 text-[11px] font-semibold text-[#233754] dark:text-[#D5C5B2]">
                     รูปแบบการสะพายกระเป๋า
                   </p>
                   <div className="flex flex-wrap gap-1">
@@ -1298,7 +1298,7 @@ export function StorefrontClient({
                         key={opt.id}
                         type="button"
                         onClick={() => setBagCarryFilter(opt.id)}
-                        className={`rounded-lg px-2 py-1 text-[11px] font-bold transition ${
+                        className={`rounded-lg px-2 py-1 text-[11px] font-medium transition ${
                           bagCarryFilter === opt.id
                             ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                             : "bg-white text-stone-700 ring-1 ring-[#E2DCD1] dark:bg-[#191816] dark:text-stone-300 dark:ring-[#322F2B]"
@@ -1313,11 +1313,11 @@ export function StorefrontClient({
 
               {groupFilter === "hat" && (
                 <div className="mt-3.5 space-y-2.5 rounded-2xl border border-[#EAE4D9] bg-[#FAF8F4] p-2.5 dark:border-[#2E2B27] dark:bg-[#22201D]">
-                  <p className="text-[11px] font-extrabold text-[#233754] dark:text-[#D5C5B2]">
+                  <p className="text-[11px] font-semibold text-[#233754] dark:text-[#D5C5B2]">
                     ตัวกรองเฉพาะหมวก
                   </p>
                   <div>
-                    <label className="mb-1 block text-[10.5px] font-bold text-stone-500 dark:text-stone-400">
+                    <label className="mb-1 block text-[10.5px] font-medium text-stone-500 dark:text-stone-400">
                       ทรงหมวก
                     </label>
                     <div className="flex flex-wrap gap-1">
@@ -1329,7 +1329,7 @@ export function StorefrontClient({
                           key={opt.id}
                           type="button"
                           onClick={() => setCategoryFilter(opt.id)}
-                          className={`rounded-lg px-2 py-1 text-[11px] font-bold transition ${
+                          className={`rounded-lg px-2 py-1 text-[11px] font-medium transition ${
                             categoryFilter === opt.id
                               ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                               : "bg-white text-stone-700 ring-1 ring-[#E2DCD1] dark:bg-[#191816] dark:text-stone-300 dark:ring-[#322F2B]"
@@ -1341,7 +1341,7 @@ export function StorefrontClient({
                     </div>
                   </div>
                   <div>
-                    <label className="mb-1 block text-[10.5px] font-bold text-stone-500 dark:text-stone-400">
+                    <label className="mb-1 block text-[10.5px] font-medium text-stone-500 dark:text-stone-400">
                       ขนาดรอบหัว (cm)
                     </label>
                     <select
@@ -1363,7 +1363,7 @@ export function StorefrontClient({
               {/* Clean Main Dropdowns: สี · ไซส์ · LOT */}
               <div className="mt-4 space-y-2.5">
                 <div>
-                  <label className="mb-1 block text-[11px] font-bold text-stone-500 dark:text-stone-400">
+                  <label className="mb-1 block text-[11px] font-medium text-stone-500 dark:text-stone-400">
                     สี (Color)
                   </label>
                   <select
@@ -1382,7 +1382,7 @@ export function StorefrontClient({
 
                 {groupFilter !== "hat" && (
                   <div>
-                    <label className="mb-1 block text-[11px] font-bold text-stone-500 dark:text-stone-400">
+                    <label className="mb-1 block text-[11px] font-medium text-stone-500 dark:text-stone-400">
                       {groupFilter === "bag"
                         ? "ขนาดกระเป๋า"
                         : groupFilter === "pants"
@@ -1408,7 +1408,7 @@ export function StorefrontClient({
 
                 {availableLots.length > 0 && (
                   <div>
-                    <label className="mb-1 block text-[11px] font-bold text-stone-500 dark:text-stone-400">
+                    <label className="mb-1 block text-[11px] font-medium text-stone-500 dark:text-stone-400">
                       LOT สินค้า
                     </label>
                     <select
@@ -1427,7 +1427,7 @@ export function StorefrontClient({
                 )}
 
                 <div>
-                  <label className="mb-1 block text-[11px] font-bold text-stone-500 dark:text-stone-400">
+                  <label className="mb-1 block text-[11px] font-medium text-stone-500 dark:text-stone-400">
                     ประเภท & สไตล์
                   </label>
                   <div className="grid grid-cols-2 gap-1.5">
@@ -1459,7 +1459,7 @@ export function StorefrontClient({
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-[11px] font-bold text-stone-500 dark:text-stone-400">
+                  <label className="mb-1 block text-[11px] font-medium text-stone-500 dark:text-stone-400">
                     สถานะ & เรียงลำดับ
                   </label>
                   <div className="grid grid-cols-2 gap-1.5">
@@ -1493,7 +1493,7 @@ export function StorefrontClient({
             <div className="mb-3 hidden items-center justify-between sm:flex">
               <p className="text-xs font-semibold text-stone-600 dark:text-stone-400">
                 แสดง{" "}
-                <span className="font-bold text-[#181715] dark:text-[#F5F2EB]">
+                <span className="font-medium text-[#181715] dark:text-[#F5F2EB]">
                   {displayedProducts.length}
                 </span>{" "}
                 จาก {fullCatalogLoaded ? filteredProducts.length : stats.total} รายการ
@@ -1515,7 +1515,7 @@ export function StorefrontClient({
 
             {filteredProducts.length === 0 ? (
               <div className="mx-2 mt-4 rounded-3xl border border-dashed border-[#D6CEC0] bg-white px-6 py-16 text-center sm:mx-0 dark:border-[#34312D] dark:bg-[#171614]">
-                <p className="text-base font-bold text-[#181715] sm:text-lg dark:text-[#F5F2EB]">
+                <p className="text-base font-medium text-[#181715] sm:text-lg dark:text-[#F5F2EB]">
                   {loadingFullCatalog ? "กำลังโหลดสินค้าทั้งหมด..." : "ไม่พบสินค้าที่ตรงกับตัวกรอง"}
                 </p>
                 <p className="mt-1 text-xs text-stone-500 sm:text-sm dark:text-stone-400">
@@ -1581,7 +1581,7 @@ export function StorefrontClient({
 
                         <div className="absolute top-1.5 right-1.5 left-1.5 flex items-center justify-between gap-1 sm:top-2.5 sm:right-2.5 sm:left-2.5">
                           <span
-                            className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9px] font-bold shadow-xs sm:px-2.5 sm:py-1 sm:text-[11px] ${statusMeta.badgeClass}`}
+                            className={`inline-flex items-center gap-1 rounded-full border px-1.5 py-0.5 text-[9px] font-medium shadow-xs sm:px-2.5 sm:py-1 sm:text-[11px] ${statusMeta.badgeClass}`}
                           >
                             <span
                               className={`h-1.5 w-1.5 rounded-full ${statusMeta.dotClass}`}
@@ -1599,7 +1599,7 @@ export function StorefrontClient({
                                 <Copy className="h-2.5 w-2.5" />
                               </span>
                             )}
-                            <span className="rounded-full bg-white/92 px-1.5 py-0.5 font-display text-[9px] font-extrabold text-[#233754] shadow-xs sm:px-2 sm:text-[10px]">
+                            <span className="rounded-full bg-white/92 px-1.5 py-0.5 font-display text-[9px] font-semibold text-[#233754] shadow-xs sm:px-2 sm:text-[10px]">
                               {product.code}
                             </span>
                           </div>
@@ -1607,7 +1607,7 @@ export function StorefrontClient({
 
                         {isSold && (
                           <div className="absolute inset-0 flex items-center justify-center bg-black/22">
-                            <span className="rounded-lg bg-[#181715]/88 px-2 py-1 font-display text-[10px] font-extrabold tracking-wider text-white sm:rounded-xl sm:px-3.5 sm:py-1.5 sm:text-xs">
+                            <span className="rounded-lg bg-[#181715]/88 px-2 py-1 font-display text-[10px] font-semibold tracking-wider text-white sm:rounded-xl sm:px-3.5 sm:py-1.5 sm:text-xs">
                               SOLD OUT
                             </span>
                           </div>
@@ -1615,7 +1615,7 @@ export function StorefrontClient({
 
                         {isReserved && (
                           <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-amber-950/18">
-                            <span className="rounded-lg bg-amber-500/95 px-2 py-1 text-center text-[9.5px] font-extrabold text-white shadow-sm sm:rounded-xl sm:px-3 sm:py-1.5 sm:text-[11px]">
+                            <span className="rounded-lg bg-amber-500/95 px-2 py-1 text-center text-[9.5px] font-semibold text-white shadow-sm sm:rounded-xl sm:px-3 sm:py-1.5 sm:text-[11px]">
                               ติดจอง · ทักสอบถาม
                             </span>
                           </div>
@@ -1651,7 +1651,7 @@ export function StorefrontClient({
                         {/* Mobile-Only IG-Style Bottom Price & Real Measurement Overlay */}
                         <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/40 to-transparent px-1.5 pt-5 pb-1.5 text-white sm:hidden">
                           <div className="flex items-center justify-between gap-1">
-                            <span className="font-display text-[11px] font-extrabold leading-none">
+                            <span className="font-display text-[11px] font-semibold leading-none">
                               {isSold
                                 ? "SOLD"
                                 : product.price
@@ -1693,7 +1693,7 @@ export function StorefrontClient({
                               />
                               สี{product.color}
                             </span>
-                            <span className="max-w-[118px] truncate rounded-md bg-[#F4F1EB] px-1.5 py-0.5 text-[10px] font-bold text-stone-700 dark:bg-[#272522] dark:text-stone-200">
+                            <span className="max-w-[118px] truncate rounded-md bg-[#F4F1EB] px-1.5 py-0.5 text-[10px] font-medium text-stone-700 dark:bg-[#272522] dark:text-stone-200">
                               {compactSize}
                             </span>
                           </div>
@@ -1719,7 +1719,7 @@ export function StorefrontClient({
                         </div>
 
                         <div className="mt-3 flex items-center justify-between gap-2 border-t border-[#F1EDE5] pt-2.5 dark:border-[#2B2926]">
-                          <span className="font-display text-base font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                          <span className="font-display text-base font-semibold text-[#181715] dark:text-[#F5F2EB]">
                             {isSold
                               ? "SOLD"
                               : product.price
@@ -1742,7 +1742,7 @@ export function StorefrontClient({
                             <button
                               type="button"
                               onClick={(e) => handleDirectIgOrder(e, product)}
-                              className="inline-flex items-center gap-1 rounded-xl bg-amber-500 px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-amber-600"
+                              className="inline-flex items-center gap-1 rounded-xl bg-amber-500 px-2.5 py-1.5 text-[11px] font-medium text-white transition hover:bg-amber-600"
                             >
                               <MessageCircle className="h-3 w-3" />
                               <span>ติดจอง · สอบถาม</span>
@@ -1756,7 +1756,7 @@ export function StorefrontClient({
                                   toggleCartItem(product);
                                 }}
                                 title={isInCart ? "นำออกจากตะกร้า" : "ใส่ตะกร้า"}
-                                className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1.5 text-[11px] font-bold transition ${
+                                className={`inline-flex items-center gap-1 rounded-xl border px-2 py-1.5 text-[11px] font-medium transition ${
                                   isInCart
                                     ? "border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700"
                                     : "border-[#D8D0C3] bg-[#FAF8F4] text-[#181715] hover:border-[#181715] dark:border-[#34312D] dark:bg-[#24221F] dark:text-stone-100"
@@ -1772,7 +1772,7 @@ export function StorefrontClient({
                               <button
                                 type="button"
                                 onClick={(e) => handleDirectIgOrder(e, product)}
-                                className="inline-flex items-center gap-1 rounded-xl bg-[#181715] px-2.5 py-1.5 text-[11px] font-bold text-white transition hover:bg-gradient-to-r hover:from-[#833AB4] hover:via-[#E1306C] hover:to-[#F77737] dark:bg-[#F3EFE8] dark:text-[#111110] dark:hover:text-white"
+                                className="inline-flex items-center gap-1 rounded-xl bg-[#181715] px-2.5 py-1.5 text-[11px] font-medium text-white transition hover:bg-gradient-to-r hover:from-[#833AB4] hover:via-[#E1306C] hover:to-[#F77737] dark:bg-[#F3EFE8] dark:text-[#111110] dark:hover:text-white"
                               >
                                 <MessageCircle className="h-3 w-3" />
                                 <span>สั่ง IG</span>
@@ -1805,7 +1805,7 @@ export function StorefrontClient({
                           void ensureFullCatalogLoaded();
                           setVisibleCount((c) => c + PAGE_STEP);
                         }}
-                        className="rounded-full bg-[#181715] px-6 py-2.5 text-xs font-bold text-white shadow-sm transition hover:bg-stone-800 disabled:opacity-60 sm:text-sm dark:bg-[#F3EFE8] dark:text-[#111110] dark:hover:bg-white"
+                        className="rounded-full bg-[#181715] px-6 py-2.5 text-xs font-medium text-white shadow-sm transition hover:bg-stone-800 disabled:opacity-60 sm:text-sm dark:bg-[#F3EFE8] dark:text-[#111110] dark:hover:bg-white"
                       >
                         {loadingFullCatalog
                           ? "กำลังโหลดเพิ่ม..."
@@ -1845,13 +1845,13 @@ export function StorefrontClient({
         >
           <span className="relative flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] text-white">
             <ShoppingBag className="h-4 w-4" />
-            <span className="absolute -top-1.5 -right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-emerald-500 px-1 font-display text-[10px] font-extrabold text-white ring-2 ring-[#181715] dark:ring-[#F3EFE8]">
+            <span className="absolute -top-1.5 -right-1.5 flex h-5 min-w-5 items-center justify-center rounded-full bg-emerald-500 px-1 font-display text-[10px] font-semibold text-white ring-2 ring-[#181715] dark:ring-[#F3EFE8]">
               {cartItems.length}
             </span>
           </span>
           <div className="pr-0.5 text-left leading-tight">
-            <p className="text-xs font-extrabold">ตะกร้า ({cartItems.length})</p>
-            <p className="font-display text-[10.5px] font-bold opacity-80">
+            <p className="text-xs font-semibold">ตะกร้า ({cartItems.length})</p>
+            <p className="font-display text-[10.5px] font-medium opacity-80">
               {cartSubtotal > 0 ? `฿${cartSubtotal.toLocaleString()}` : "ก๊อปลิงก์สั่ง IG"}
             </p>
           </div>

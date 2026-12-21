@@ -85,11 +85,14 @@ interface PreviewSheet {
 
 export interface ShippingQueueSyncSummary {
   readyToShipCount: number;
+  igReadyToShipCount: number;
+  webReadyToShipCount: number;
   dispatches: ShippingDispatchRecord[];
   lastIgSyncAt: string | null;
 }
 
 interface AdminShippingConfirmPanelProps {
+  sourceFilter?: "ig_dm" | "web" | "all";
   refreshKey?: number;
   onDataSync?: (summary: ShippingQueueSyncSummary) => void;
 }
@@ -201,6 +204,7 @@ export async function copyTextReliable(text: string): Promise<boolean> {
 }
 
 export function AdminShippingConfirmPanel({
+  sourceFilter = "all",
   refreshKey = 0,
   onDataSync,
 }: AdminShippingConfirmPanelProps = {}) {
@@ -251,8 +255,11 @@ export function AdminShippingConfirmPanel({
   const notifyParent = useCallback(
     (list: ShippingBatchEntry[], hist: ShippingDispatchRecord[], syncAt: string | null) => {
       if (!onDataSyncRef.current) return;
+      const unshippedAll = list.filter((e) => !e.dispatch);
       onDataSyncRef.current({
-        readyToShipCount: list.filter((e) => !e.dispatch).length,
+        readyToShipCount: unshippedAll.length,
+        igReadyToShipCount: unshippedAll.filter((e) => e.source === "ig_dm").length,
+        webReadyToShipCount: unshippedAll.filter((e) => e.source === "web").length,
         dispatches: hist,
         lastIgSyncAt: syncAt,
       });
@@ -382,7 +389,9 @@ export function AdminShippingConfirmPanel({
   // Chronological oldest -> newest so #1, #2, #3 match printed shipping labels
   const unshippedEntries = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    const list = entries.filter((e) => !e.dispatch);
+    const list = entries.filter(
+      (e) => !e.dispatch && (sourceFilter === "all" || e.source === sourceFilter)
+    );
     const ordered = [...list].reverse();
     if (!q) return ordered;
     return ordered.filter((e) => {
@@ -390,7 +399,7 @@ export function AdminShippingConfirmPanel({
       const hay = `${e.customerName} ${e.phone} ${e.igHandle || ""} ${e.orderRef} ${codes} ${e.address || ""}`.toLowerCase();
       return hay.includes(q);
     });
-  }, [entries, searchQuery, getEffectiveCodes]);
+  }, [entries, searchQuery, getEffectiveCodes, sourceFilter]);
 
   const selectedUnshipped = useMemo(
     () => unshippedEntries.filter((e) => selectedIds.has(e.id)),
@@ -733,58 +742,67 @@ export function AdminShippingConfirmPanel({
 
   return (
     <div className="space-y-3">
-      {/* Compact Unified Queue Control Card */}
-      <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 shadow-2xs dark:border-[#2C2A26] dark:bg-[#191816]">
-        {/* Row 1: Sync status + On-demand Pull IG + Search */}
+      {/* Minimal Unified Queue Control Card */}
+      <div className="rounded-2xl border border-[#EAE4D9] bg-white p-3.5 dark:border-[#292723] dark:bg-[#191816]">
+        {/* Row 1: Quiet Controls + Search */}
         <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              disabled={pullingIg || autoSyncingBg}
-              onClick={() => void fetchQueue({ syncIg: true, hoursVal: hours })}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3 py-1.5 text-xs font-extrabold text-white shadow-xs transition hover:brightness-105 disabled:opacity-55"
-            >
-              {pullingIg || autoSyncingBg ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <DownloadCloud className="h-3.5 w-3.5" />
-              )}
-              <span>
-                {pullingIg
-                  ? "กำลังดึงออเดอร์ IG..."
-                  : autoSyncingBg
-                  ? "กำลังซิงก์ IG อัตโนมัติ..."
-                  : "ดึงออเดอร์ใหม่จาก IG"}
+            {sourceFilter !== "web" && (
+              <>
+                <button
+                  type="button"
+                  disabled={pullingIg || autoSyncingBg}
+                  onClick={() => void fetchQueue({ syncIg: true, hoursVal: hours })}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-[#181715] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-stone-800 disabled:opacity-55 dark:bg-[#F3EFE8] dark:text-[#111110] dark:hover:bg-stone-200"
+                >
+                  {pullingIg || autoSyncingBg ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <DownloadCloud className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {pullingIg
+                      ? "กำลังดึงแชท IG..."
+                      : autoSyncingBg
+                      ? "กำลังซิงก์..."
+                      : "ดึงออเดอร์ IG"}
+                  </span>
+                </button>
+
+                <select
+                  aria-label="ช่วงเวลาย้อนหลังดึงแชท IG"
+                  value={hours}
+                  onChange={(e) => setHours(Number(e.target.value))}
+                  className="rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-2 py-1.5 text-[11px] font-normal text-stone-600 dark:border-[#302D29] dark:bg-[#22201D] dark:text-stone-300"
+                >
+                  {HOUR_OPTIONS.map((opt) => (
+                    <option key={opt.hours} value={opt.hours}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+
+                <span className="text-[11px] font-normal text-stone-400 dark:text-stone-500">
+                  {formatRelativeSync(lastIgSyncAt)}
+                </span>
+              </>
+            )}
+            {sourceFilter === "web" && (
+              <span className="text-xs font-medium text-stone-500 dark:text-stone-400">
+                ออเดอร์หน้าเว็บที่ยืนยันยอดแล้ว · รอแพ็คจัดส่ง ({unshippedEntries.length})
               </span>
-            </button>
-
-            <select
-              aria-label="ช่วงเวลาย้อนหลังดึงแชท IG"
-              value={hours}
-              onChange={(e) => setHours(Number(e.target.value))}
-              className="rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2 py-1.5 text-[11px] font-bold text-stone-700 dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-200"
-            >
-              {HOUR_OPTIONS.map((opt) => (
-                <option key={opt.hours} value={opt.hours}>
-                  ย้อนหลัง {opt.label}
-                </option>
-              ))}
-            </select>
-
-            <span className="text-[11px] font-medium text-stone-400 dark:text-stone-500">
-              · {formatRelativeSync(lastIgSyncAt)} (อัปเดตอัตโนมัติทุก 30 นาที)
-            </span>
+            )}
           </div>
 
           <div className="flex items-center gap-1.5">
-            <div className="relative flex-1 sm:w-56">
+            <div className="relative flex-1 sm:w-52">
               <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-stone-400" />
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="ค้นหาชื่อ, เบอร์, @IG, L240..."
-                className="w-full rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] py-1.5 pr-2.5 pl-8 text-xs text-[#181715] placeholder:text-stone-400 focus:border-[#181715] focus:bg-white focus:outline-none dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                placeholder="ค้นหาชื่อ, เบอร์, @IG, รหัส..."
+                className="w-full rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] py-1.5 pr-2.5 pl-8 text-xs font-normal text-[#181715] placeholder:text-stone-400 focus:border-stone-500 focus:bg-white focus:outline-none dark:border-[#302D29] dark:bg-[#22201D] dark:text-stone-100"
               />
             </div>
 
@@ -792,9 +810,9 @@ export function AdminShippingConfirmPanel({
               type="button"
               onClick={() => setShowTemplateEditor((v) => !v)}
               title="แก้ไขข้อความแจ้งจัดส่งให้ลูกค้า"
-              className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-[11px] font-bold text-stone-700 hover:border-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-200"
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-2.5 py-1.5 text-[11px] font-medium text-stone-600 hover:border-stone-400 dark:border-[#302D29] dark:bg-[#22201D] dark:text-stone-300"
             >
-              <MessageCircle className="h-3.5 w-3.5 text-pink-600 dark:text-pink-400" />
+              <MessageCircle className="h-3.5 w-3.5 text-stone-500" />
               <span className="hidden sm:inline">ข้อความแจ้ง</span>
               {showTemplateEditor ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
             </button>
@@ -803,50 +821,56 @@ export function AdminShippingConfirmPanel({
 
         {/* Collapsible Customer DM Template Editor */}
         {showTemplateEditor && (
-          <div className="mt-3 rounded-2xl border border-pink-200 bg-pink-50/40 p-3 dark:border-pink-900/50 dark:bg-pink-950/20">
+          <div className="mt-3 rounded-xl border border-[#EAE4D9] bg-[#FAF8F4] p-3 dark:border-[#2C2A26] dark:bg-[#22201D]">
             <div className="flex items-center justify-between gap-2">
-              <p className="text-[11px] font-extrabold text-pink-900 dark:text-pink-300">
-                ข้อความที่จะส่งเข้าแชท IG ลูกค้าเมื่อกดยืนยันจัดส่ง (ระบบแทรกรหัสสินค้า + เลข Tracking ให้ด้านบนเอง)
+              <p className="text-[11px] font-medium text-stone-700 dark:text-stone-200">
+                ข้อความที่จะส่งเข้าแชท IG ลูกค้าเมื่อกดยืนยันจัดส่ง
               </p>
               <button
                 type="button"
                 onClick={() => setCustomDmBody(DEFAULT_SHIPPED_TEMPLATE)}
-                className="text-[10.5px] font-bold text-stone-500 underline hover:text-[#181715] dark:text-stone-400"
+                className="text-[11px] font-normal text-stone-500 underline hover:text-[#181715] dark:text-stone-400"
               >
                 คืนค่าเดิม
               </button>
             </div>
             <textarea
-              rows={7}
+              rows={6}
               value={customDmBody}
               onChange={(e) => setCustomDmBody(e.target.value)}
-              className="mt-2 w-full rounded-xl border border-[#DFD8CC] bg-white p-2.5 font-sans text-xs leading-relaxed text-[#181715] focus:border-[#181715] focus:outline-none dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-100"
+              className="mt-2 w-full rounded-xl border border-[#E5DFD3] bg-white p-2.5 font-sans text-xs font-normal leading-relaxed text-[#181715] focus:border-stone-500 focus:outline-none dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-100"
             />
           </div>
         )}
 
-        {/* Row 2: Select All + Packing Tools + 2 Primary Actions (only when queue has orders) */}
+        {/* Row 2: Minimal Select + Bulk Actions (only when queue has orders) */}
         {unshippedEntries.length > 0 && (
-          <div className="mt-3 space-y-2.5 border-t border-[#F1EDE5] pt-3 dark:border-[#282623]">
+          <div className="mt-3 space-y-2.5 border-t border-[#F1ECE3] pt-3 dark:border-[#262420]">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 <button
                   type="button"
-                  onClick={() =>
-                    setSelectedIds(
-                      selectedIds.size === unshippedEntries.length
-                        ? new Set()
-                        : new Set(unshippedEntries.map((e) => e.id))
-                    )
-                  }
-                  className="rounded-lg bg-[#FAF8F4] px-2.5 py-1 font-bold text-emerald-700 ring-1 ring-[#E2DCD1] dark:bg-[#22201D] dark:text-emerald-400 dark:ring-[#34312D]"
+                  onClick={() => {
+                    const visibleIds = unshippedEntries.map((e) => e.id);
+                    const allSelected = visibleIds.every((id) => selectedIds.has(id));
+                    setSelectedIds((prev) => {
+                      const next = new Set(prev);
+                      if (allSelected) {
+                        for (const id of visibleIds) next.delete(id);
+                      } else {
+                        for (const id of visibleIds) next.add(id);
+                      }
+                      return next;
+                    });
+                  }}
+                  className="rounded-lg border border-[#E5DFD3] bg-[#FAF8F4] px-2.5 py-1 text-[11px] font-medium text-stone-700 hover:border-stone-400 dark:border-[#302D29] dark:bg-[#22201D] dark:text-stone-200"
                 >
-                  {selectedIds.size === unshippedEntries.length
-                    ? "ยกเลิกเลือกทั้งหมด"
+                  {unshippedEntries.every((e) => selectedIds.has(e.id))
+                    ? "ล้างที่เลือก"
                     : `เลือกทั้งหมด (${unshippedEntries.length})`}
                 </button>
-                <span className="font-semibold text-stone-500 dark:text-stone-400">
-                  เลือกแล้ว <strong className="text-[#181715] dark:text-white">{numberedSelected.length}</strong> แชท (ติ๊กเลือกเฉพาะคนที่จัดส่งแล้วได้)
+                <span className="text-[11.5px] font-normal text-stone-500 dark:text-stone-400">
+                  เลือกแล้ว <span className="font-semibold text-[#181715] dark:text-white">{numberedSelected.length}</span> แชท
                 </span>
               </div>
 
@@ -855,17 +879,17 @@ export function AdminShippingConfirmPanel({
                   type="button"
                   disabled={numberedSelected.length === 0}
                   onClick={() => void handleCopy("batch_text", compiledBatchText)}
-                  className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-2.5 py-1.5 text-[11px] font-bold text-[#181715] disabled:opacity-40 dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                  className="inline-flex items-center gap-1 rounded-xl border border-[#E5DFD3] bg-white px-2.5 py-1.5 text-[11px] font-medium text-stone-700 hover:border-stone-400 disabled:opacity-40 dark:border-[#302D29] dark:bg-[#22201D] dark:text-stone-200"
                 >
                   {copiedKey === "batch_text" ? (
                     <>
                       <Check className="h-3.5 w-3.5 text-emerald-600" />
-                      <span>ก๊อปรันเลขแล้ว</span>
+                      <span>ก๊อปแล้ว</span>
                     </>
                   ) : (
                     <>
-                      <Copy className="h-3.5 w-3.5" />
-                      <span>ก๊อปที่อยู่รันเลข</span>
+                      <Copy className="h-3.5 w-3.5 text-stone-400" />
+                      <span>ก๊อปที่อยู่</span>
                     </>
                   )}
                 </button>
@@ -874,92 +898,86 @@ export function AdminShippingConfirmPanel({
                   type="button"
                   disabled={loadingPreview || numberedSelected.length === 0}
                   onClick={() => void handlePreviewPhotos()}
-                  className="inline-flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-900 disabled:opacity-40 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-200"
+                  className="inline-flex items-center gap-1 rounded-xl border border-[#E5DFD3] bg-white px-2.5 py-1.5 text-[11px] font-medium text-stone-700 hover:border-stone-400 disabled:opacity-40 dark:border-[#302D29] dark:bg-[#22201D] dark:text-stone-200"
                 >
                   {loadingPreview ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
-                    <ImageIcon className="h-3.5 w-3.5" />
+                    <ImageIcon className="h-3.5 w-3.5 text-stone-400" />
                   )}
-                  <span>ดูรูปเสื้อ+เลขล็อต</span>
+                  <span>รูปเสื้อ</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={sendingTg || numberedSelected.length === 0}
+                  onClick={() => void handleSendSummaryToTelegram()}
+                  className="inline-flex items-center gap-1 rounded-xl border border-[#E5DFD3] bg-white px-2.5 py-1.5 text-[11px] font-medium text-stone-700 hover:border-stone-400 disabled:opacity-40 dark:border-[#302D29] dark:bg-[#22201D] dark:text-stone-200"
+                >
+                  {sendingTg ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Send className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" />
+                  )}
+                  <span>ส่งสรุป TG ({numberedSelected.length})</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={confirmingAll || numberedSelected.length === 0}
+                  onClick={() => void handleConfirmShipOrders(numberedSelected)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-700 disabled:opacity-45"
+                >
+                  {confirmingAll ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Truck className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {confirmingAll
+                      ? "กำลังส่งแชทแจ้ง..."
+                      : `ยืนยันจัดส่ง + แจ้งแชท IG (${numberedSelected.length})`}
+                  </span>
                 </button>
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 text-[11px]">
-              <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-stone-700 dark:text-stone-300">
+            <div className="flex flex-wrap items-center gap-4 text-[11px] font-normal text-stone-500 dark:text-stone-400">
+              <label className="inline-flex cursor-pointer items-center gap-1.5">
                 <input
                   type="checkbox"
                   checked={includePhotosTg}
                   onChange={(e) => setIncludePhotosTg(e.target.checked)}
-                  className="accent-sky-600"
+                  className="accent-stone-700"
                 />
-                <span>แนบแผ่นรูปเสื้อ + เลขลำดับ + เลขล็อตส่ง Telegram</span>
+                <span>แนบรูปเสื้อเข้า TG</span>
               </label>
 
-              <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-pink-800 dark:text-pink-300">
+              <label className="inline-flex cursor-pointer items-center gap-1.5">
                 <input
                   type="checkbox"
                   checked={notifyCustomersOnBatch}
                   onChange={(e) => setNotifyCustomersOnBatch(e.target.checked)}
-                  className="accent-pink-600"
+                  className="accent-emerald-600"
                 />
-                <span>แจ้งแชท IG ลูกค้าทันทีตอนกดส่งสรุป TG</span>
+                <span>แจ้งแชทลูกค้าพร้อมตอนส่ง TG</span>
               </label>
-            </div>
-
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <button
-                type="button"
-                disabled={sendingTg || numberedSelected.length === 0}
-                onClick={() => void handleSendSummaryToTelegram()}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-sky-700 disabled:opacity-45"
-              >
-                {sendingTg ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Send className="h-4 w-4" />
-                )}
-                <span>
-                  {sendingTg
-                    ? "กำลังส่งสรุป & รูปเสื้อเข้า TG..."
-                    : `ส่งสรุปรันเลข${includePhotosTg ? " + รูปเสื้อ" : ""}เข้า Telegram (${numberedSelected.length})`}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                disabled={confirmingAll || numberedSelected.length === 0}
-                onClick={() => void handleConfirmShipOrders(numberedSelected)}
-                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2.5 text-xs font-extrabold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-45"
-              >
-                {confirmingAll ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Truck className="h-4 w-4" />
-                )}
-                <span>
-                  {confirmingAll
-                    ? "กำลังยืนยัน & แจ้งแชท IG ลูกค้า..."
-                    : `ยืนยันจัดส่งแล้ว + ส่งแชท IG ที่เลือก (${numberedSelected.length} แชท)`}
-                </span>
-              </button>
             </div>
           </div>
         )}
 
         {feedback && (
           <div
-            className={`mt-3 flex items-start gap-2 rounded-xl border px-3 py-2 text-xs font-semibold ${
+            className={`mt-3 flex items-start gap-2 rounded-xl border px-3 py-2 text-xs font-normal ${
               feedback.type === "ok"
-                ? "border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-800/70 dark:bg-emerald-950/40 dark:text-emerald-300"
-                : "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300"
+                ? "border-emerald-200 bg-emerald-50/70 text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300"
+                : "border-rose-200 bg-rose-50/70 text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-300"
             }`}
           >
             {feedback.type === "ok" ? (
-              <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+              <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             ) : (
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
             )}
             <span>{feedback.text}</span>
           </div>
@@ -981,7 +999,7 @@ export function AdminShippingConfirmPanel({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                <p className="text-xs font-semibold text-[#181715] dark:text-[#F5F2EB]">
                   ผลการแจ้งเตือนแชท IG: อัตโนมัติ {sentRows.length}/{lastDmResults.length} ราย
                   {failedRows.length > 0 && (
                     <span className="ml-1.5 text-amber-800 dark:text-amber-300">
@@ -1007,7 +1025,7 @@ export function AdminShippingConfirmPanel({
                   <button
                     type="button"
                     onClick={() => setDmModalOpen(true)}
-                    className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3 py-1.5 text-[11px] font-extrabold text-white shadow-xs"
+                    className="inline-flex items-center gap-1 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3 py-1.5 text-[11px] font-semibold text-white shadow-xs"
                   >
                     <Instagram className="h-3.5 w-3.5" />
                     <span>เปิดรายการที่ยังไม่แจ้ง ({failedRows.length})</span>
@@ -1016,7 +1034,7 @@ export function AdminShippingConfirmPanel({
                 <button
                   type="button"
                   onClick={() => setLastDmResults([])}
-                  className="rounded-lg px-2 py-1 text-[11px] font-bold text-stone-500 hover:bg-black/5 dark:text-stone-400"
+                  className="rounded-lg px-2 py-1 text-[11px] font-medium text-stone-500 hover:bg-black/5 dark:text-stone-400"
                 >
                   ซ่อน
                 </button>
@@ -1030,13 +1048,13 @@ export function AdminShippingConfirmPanel({
       {previewSheets.length > 0 && (
         <div className="rounded-2xl border border-amber-200 bg-amber-50/40 p-3.5 dark:border-amber-800/60 dark:bg-amber-950/20">
           <div className="mb-2 flex items-center justify-between">
-            <p className="text-xs font-extrabold text-amber-950 dark:text-amber-200">
+            <p className="text-xs font-semibold text-amber-950 dark:text-amber-200">
               👕 แผ่นรูปตัวเสื้อ + เลขลำดับ &amp; เลขล็อต ({previewSheets.length} แผ่น)
             </p>
             <button
               type="button"
               onClick={() => setPreviewSheets([])}
-              className="text-[11px] font-bold text-stone-500 hover:text-stone-800"
+              className="text-[11px] font-medium text-stone-500 hover:text-stone-800"
             >
               ปิดตัวอย่าง
             </button>
@@ -1068,7 +1086,7 @@ export function AdminShippingConfirmPanel({
                     alt={`Packing Sheet ${sh.pageIndex}`}
                     className="w-full rounded-lg object-contain transition group-hover:brightness-95"
                   />
-                  <span className="absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs">
+                  <span className="absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-full bg-black/70 px-2 py-0.5 text-[10px] font-medium text-white backdrop-blur-xs">
                     <ZoomIn className="h-3 w-3" />
                     <span>แตะขยาย</span>
                   </span>
@@ -1080,7 +1098,7 @@ export function AdminShippingConfirmPanel({
                   <a
                     href={sh.dataUrl}
                     download={`packing-sheet-${sh.pageIndex}.jpg`}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#181715] px-2.5 py-1 font-bold text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#181715] px-2.5 py-1 font-medium text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                   >
                     <Download className="h-3 w-3" />
                     <span>บันทึกรูป</span>
@@ -1101,7 +1119,7 @@ export function AdminShippingConfirmPanel({
       ) : unshippedEntries.length === 0 ? (
         <div className="rounded-2xl border border-dashed border-[#DFD8CC] bg-white py-12 text-center dark:border-[#34312D] dark:bg-[#191816]">
           <Truck className="mx-auto h-8 w-8 text-stone-400" />
-          <p className="mt-2 text-sm font-bold text-stone-700 dark:text-stone-200">
+          <p className="mt-2 text-sm font-medium text-stone-700 dark:text-stone-200">
             {pullingIg || autoSyncingBg
               ? "กำลังดึงออเดอร์ล่าสุดจากแชท IG..."
               : "ไม่มีออเดอร์ค้างรอจัดส่ง 🎉"}
@@ -1123,10 +1141,10 @@ export function AdminShippingConfirmPanel({
             return (
               <div
                 key={entry.id}
-                className={`rounded-2xl border bg-white p-3.5 shadow-2xs transition dark:bg-[#191816] ${
+                className={`rounded-2xl border bg-white p-3.5 transition dark:bg-[#191816] ${
                   checked
-                    ? "border-emerald-300 ring-1 ring-emerald-500/15 dark:border-emerald-800/70"
-                    : "border-[#E6E0D5] opacity-70 dark:border-[#2C2A26]"
+                    ? "border-stone-300 dark:border-stone-700"
+                    : "border-[#ECE7DD] opacity-70 dark:border-[#262420]"
                 }`}
               >
                 <div className="flex items-start gap-2.5">
@@ -1135,47 +1153,43 @@ export function AdminShippingConfirmPanel({
                       type="checkbox"
                       checked={checked}
                       onChange={() => toggleSelect(entry.id)}
-                      className="h-4 w-4 accent-emerald-600"
+                      className="h-4 w-4 cursor-pointer accent-emerald-600"
                     />
                     {seqNum !== null && (
-                      <span className="flex h-6 min-w-6 items-center justify-center rounded-lg bg-[#181715] px-1.5 font-display text-xs font-extrabold text-white dark:bg-[#F3EFE8] dark:text-[#111110]">
-                        #{seqNum}
+                      <span className="flex h-5 min-w-5 items-center justify-center rounded-md bg-stone-100 px-1 font-mono text-[11px] font-medium text-stone-600 dark:bg-[#262420] dark:text-stone-300">
+                        {seqNum}
                       </span>
                     )}
                   </div>
 
                   <div className="min-w-0 flex-1 space-y-2">
-                    {/* Top Row: Source, Name, Phone, IG, Time, Dismiss */}
+                    {/* Top Row: Name, Phone, Time, Dismiss */}
                     <div className="flex flex-wrap items-center justify-between gap-1.5">
                       <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                        <span
-                          className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
-                            entry.source === "web"
-                              ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300"
-                              : "bg-pink-100 text-pink-800 dark:bg-pink-950/70 dark:text-pink-300"
-                          }`}
-                        >
-                          {entry.source === "web" ? `เว็บ ${entry.orderRef}` : "แชท IG"}
-                        </span>
+                        {entry.source === "web" && (
+                          <span className="rounded-md bg-stone-100 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-stone-600 dark:bg-[#262420] dark:text-stone-300">
+                            {entry.orderRef}
+                          </span>
+                        )}
                         {entry.igHandle ? (
-                          <span className="font-extrabold text-pink-700 dark:text-pink-400">
+                          <span className="text-[13px] font-semibold text-[#181715] dark:text-[#F5F2EB]">
                             @{entry.igHandle}{" "}
-                            <span className="text-[#181715] dark:text-[#F5F2EB]">
+                            <span className="font-normal text-stone-500 dark:text-stone-400">
                               ({entry.customerName})
                             </span>
                           </span>
                         ) : (
-                          <span className="font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                          <span className="text-[13px] font-semibold text-[#181715] dark:text-[#F5F2EB]">
                             {entry.customerName}
                           </span>
                         )}
-                        <span className="font-mono text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                        <span className="font-mono text-[11px] font-normal text-stone-500 dark:text-stone-400">
                           {entry.phone}
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-1.5">
-                        <span className="text-[10.5px] text-stone-400">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-normal text-stone-400">
                           {formatThaiTime(entry.confirmedAt)}
                         </span>
                         {entry.source === "ig_dm" && (
@@ -1184,17 +1198,17 @@ export function AdminShippingConfirmPanel({
                             disabled={dismissingId === entry.id}
                             onClick={() => void handleDismissIgOrder(entry)}
                             title="นำออกจากคิวรอส่ง (เช่น ลูกค้าฝากถุงไว้ก่อน)"
-                            className="inline-flex items-center gap-0.5 rounded-lg px-1.5 py-0.5 text-[10.5px] font-bold text-stone-400 transition hover:bg-stone-100 hover:text-stone-700 dark:hover:bg-[#262421] dark:hover:text-stone-200"
+                            className="inline-flex items-center gap-0.5 rounded-lg px-1.5 py-0.5 text-[11px] font-normal text-stone-400 transition hover:bg-stone-100 hover:text-stone-700 dark:hover:bg-[#262421] dark:hover:text-stone-200"
                           >
                             <Archive className="h-3 w-3" />
-                            <span>ฝากถุง/นำออก</span>
+                            <span>ฝากถุง</span>
                           </button>
                         )}
                       </div>
                     </div>
 
                     {/* Item Codes + Clickable Zoomable Thumbnails + Persistent Code Edit */}
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {codes.length > 0 ? (
                         codes.map((code) => {
                           const imgUrl = entry.itemImages?.[code];
@@ -1223,20 +1237,17 @@ export function AdminShippingConfirmPanel({
                                   })
                                 }
                                 title="แตะเพื่อขยายดูรูปสินค้าใหญ่"
-                                className="group inline-flex cursor-zoom-in items-center gap-1.5 rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] py-1 pr-2.5 pl-1 text-xs font-extrabold text-[#233754] transition hover:border-[#181715] hover:bg-white dark:border-[#34312D] dark:bg-[#22201D] dark:text-[#D5C5B2] dark:hover:border-stone-400"
+                                className="group inline-flex cursor-zoom-in items-center gap-1.5 rounded-xl border border-[#EAE4D9] bg-[#FAF8F4] py-0.5 pr-2.5 pl-0.5 text-xs font-medium text-[#181715] transition hover:border-stone-400 dark:border-[#302D29] dark:bg-[#22201D] dark:text-stone-200"
                               >
-                                <span className="relative h-8 w-8 overflow-hidden rounded-lg">
+                                <span className="relative h-7 w-7 overflow-hidden rounded-lg">
                                   <img
                                     src={getThumbUrl(imgUrl, 360)}
                                     alt={code}
                                     referrerPolicy="no-referrer"
                                     className="h-full w-full object-cover transition group-hover:scale-105"
                                   />
-                                  <span className="absolute inset-0 flex items-center justify-center bg-black/0 text-white opacity-0 transition group-hover:bg-black/30 group-hover:opacity-100">
-                                    <ZoomIn className="h-3.5 w-3.5" />
-                                  </span>
                                 </span>
-                                <span>{code}</span>
+                                <span className="font-mono text-[11.5px]">{code}</span>
                               </button>
                             );
                           }
@@ -1244,15 +1255,15 @@ export function AdminShippingConfirmPanel({
                           return (
                             <span
                               key={code}
-                              className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2DCD1] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-extrabold text-[#233754] dark:border-[#34312D] dark:bg-[#22201D] dark:text-[#D5C5B2]"
+                              className="inline-flex items-center rounded-lg border border-[#EAE4D9] bg-[#FAF8F4] px-2 py-1 font-mono text-[11.5px] font-medium text-[#181715] dark:border-[#302D29] dark:bg-[#22201D] dark:text-stone-200"
                             >
-                              <span>{code}</span>
+                              {code}
                             </span>
                           );
                         })
                       ) : (
-                        <span className="rounded-lg bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-800 ring-1 ring-amber-200 dark:bg-amber-950/40 dark:text-amber-300 dark:ring-amber-800">
-                          ไม่พบรหัสล็อตในแชท — กดแก้รหัสเพื่อใส่เลขล็อตและดึงรูปเสื้อ
+                        <span className="rounded-lg bg-amber-50/70 px-2 py-0.5 text-[11px] font-normal text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">
+                          ไม่พบรหัสล็อต — กดแก้รหัสเพื่อเพิ่ม
                         </span>
                       )}
 
@@ -1267,7 +1278,7 @@ export function AdminShippingConfirmPanel({
                           }
                           setEditingCodeId(isEditingCode ? null : entry.id);
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-stone-500 hover:bg-stone-100 hover:text-[#181715] dark:text-stone-400 dark:hover:bg-[#262421]"
+                        className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-normal text-stone-400 hover:bg-stone-100 hover:text-stone-700 dark:hover:bg-[#262421] dark:hover:text-stone-200"
                       >
                         <Pencil className="h-3 w-3" />
                         <span>{isEditingCode ? "ปิด" : "แก้รหัส"}</span>
@@ -1286,13 +1297,13 @@ export function AdminShippingConfirmPanel({
                             }))
                           }
                           placeholder="พิมพ์รหัสสินค้า เช่น L240.26, L239.18"
-                          className="min-w-0 flex-1 rounded-xl border border-[#233754] bg-[#FAF8F4] px-3 py-1.5 font-mono text-xs font-bold text-[#181715] focus:outline-none dark:border-[#D5C5B2] dark:bg-[#22201D] dark:text-stone-100"
+                          className="min-w-0 flex-1 rounded-xl border border-stone-400 bg-[#FAF8F4] px-3 py-1.5 font-mono text-xs font-normal text-[#181715] focus:outline-none dark:border-stone-500 dark:bg-[#22201D] dark:text-stone-100"
                         />
                         <button
                           type="button"
                           disabled={savingCodeId === entry.id}
                           onClick={() => void handleSaveEditedCodes(entry)}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#181715] px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50 dark:bg-[#F3EFE8] dark:text-[#111110]"
+                          className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-[#181715] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50 dark:bg-[#F3EFE8] dark:text-[#111110]"
                         >
                           {savingCodeId === entry.id ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1304,16 +1315,16 @@ export function AdminShippingConfirmPanel({
                       </div>
                     )}
 
-                    {/* Compact Address Line */}
-                    <p className="text-[11px] leading-snug text-stone-500 dark:text-stone-400">
+                    {/* Calm Address Line */}
+                    <p className="text-xs font-normal leading-relaxed text-stone-500 dark:text-stone-400">
                       {entry.address}
                       {entry.postalCode && !entry.address?.includes(entry.postalCode)
                         ? ` ${entry.postalCode}`
                         : ""}
                     </p>
 
-                    {/* Tracking Number + Carrier + Confirm Ship + 1-Tap Copy & Open IG Chat */}
-                    <div className="flex flex-col gap-2 rounded-xl bg-[#FAF8F4] p-2.5 sm:flex-row sm:items-center dark:bg-[#22201D]">
+                    {/* Clean Minimal Footer: Tracking + Confirm Ship + Copy & Open IG */}
+                    <div className="flex flex-col gap-1.5 pt-1 sm:flex-row sm:items-center">
                       <div className="flex min-w-0 flex-1 flex-col gap-1.5 sm:flex-row sm:items-center">
                         <input
                           type="text"
@@ -1324,8 +1335,8 @@ export function AdminShippingConfirmPanel({
                               [entry.id]: e.target.value,
                             }))
                           }
-                          placeholder="เลข Tracking พัสดุ (ไม่บังคับ เช่น TH0123...)"
-                          className="min-w-0 flex-1 rounded-xl border border-[#DFD8CC] bg-white px-2.5 py-1.5 font-mono text-xs font-semibold text-[#181715] placeholder:font-sans placeholder:font-normal placeholder:text-stone-400 focus:border-emerald-600 focus:outline-none dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-100"
+                          placeholder="เลข Tracking (ไม่บังคับ)"
+                          className="min-w-0 flex-1 rounded-xl border border-[#EAE4D9] bg-[#FAF8F4] px-2.5 py-1.5 font-mono text-xs font-normal text-[#181715] placeholder:font-sans placeholder:text-stone-400 focus:border-stone-500 focus:bg-white focus:outline-none dark:border-[#302D29] dark:bg-[#22201D] dark:text-stone-100"
                         />
                         <select
                           aria-label="เลือกขนส่ง"
@@ -1336,9 +1347,9 @@ export function AdminShippingConfirmPanel({
                               [entry.id]: e.target.value,
                             }))
                           }
-                          className="rounded-xl border border-[#DFD8CC] bg-white px-2 py-1.5 text-[11px] font-semibold text-stone-700 dark:border-[#34312D] dark:bg-[#191816] dark:text-stone-200"
+                          className="rounded-xl border border-[#EAE4D9] bg-[#FAF8F4] px-2 py-1.5 text-[11px] font-normal text-stone-600 dark:border-[#302D29] dark:bg-[#22201D] dark:text-stone-300"
                         >
-                          <option value="">ขนส่ง (ไม่ระบุ)</option>
+                          <option value="">ขนส่ง</option>
                           {CARRIER_PRESETS.map((c) => (
                             <option key={c} value={c}>
                               {c}
@@ -1357,7 +1368,7 @@ export function AdminShippingConfirmPanel({
                               entry.id
                             )
                           }
-                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-extrabold text-white transition hover:bg-emerald-700 disabled:opacity-50 sm:flex-none"
+                          className="inline-flex flex-1 items-center justify-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-700 disabled:opacity-50 sm:flex-none"
                         >
                           {isSingleBusy ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1387,16 +1398,16 @@ export function AdminShippingConfirmPanel({
                               })
                             )
                           }
-                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-pink-300 bg-pink-50 px-2.5 py-1.5 text-[11px] font-extrabold text-pink-800 transition hover:bg-pink-600 hover:text-white dark:border-pink-800/70 dark:bg-pink-950/40 dark:text-pink-300 dark:hover:bg-pink-600 dark:hover:text-white"
+                          className="inline-flex items-center justify-center gap-1 rounded-xl border border-[#E5DFD3] bg-white px-2.5 py-1.5 text-[11px] font-medium text-stone-700 transition hover:border-stone-400 dark:border-[#302D29] dark:bg-[#22201D] dark:text-stone-200"
                         >
                           {copiedKey === `card_open_${entry.id}` ? (
                             <>
-                              <Check className="h-3.5 w-3.5" />
+                              <Check className="h-3.5 w-3.5 text-emerald-600" />
                               <span>ก๊อปแล้ว</span>
                             </>
                           ) : (
                             <>
-                              <ExternalLink className="h-3.5 w-3.5" />
+                              <ExternalLink className="h-3.5 w-3.5 text-stone-400" />
                               <span>{entry.igHandle ? "ก๊อป+เปิดแชท" : "ก๊อปข้อความ"}</span>
                             </>
                           )}
@@ -1429,10 +1440,10 @@ export function AdminShippingConfirmPanel({
               <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
-                    <span className="rounded-lg bg-emerald-600 px-2 py-0.5 font-mono text-xs font-extrabold text-white">
+                    <span className="rounded-lg bg-emerald-600 px-2 py-0.5 font-mono text-xs font-semibold text-white">
                       {current.label}
                     </span>
-                    <span className="truncate text-xs font-bold text-white/95">
+                    <span className="truncate text-xs font-medium text-white/95">
                       {lightbox.title}
                     </span>
                   </div>
@@ -1448,7 +1459,7 @@ export function AdminShippingConfirmPanel({
                     <a
                       href={current.imageUrl}
                       download={current.downloadName}
-                      className="inline-flex items-center gap-1 rounded-xl bg-white/15 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-white/25"
+                      className="inline-flex items-center gap-1 rounded-xl bg-white/15 px-2.5 py-1.5 text-[11px] font-medium text-white hover:bg-white/25"
                     >
                       <Download className="h-3.5 w-3.5" />
                       <span>บันทึก</span>
@@ -1520,7 +1531,7 @@ export function AdminShippingConfirmPanel({
                       onClick={() =>
                         setLightbox((prev) => (prev ? { ...prev, activeIndex: idx } : null))
                       }
-                      className={`rounded-lg px-2.5 py-1 font-mono text-[11px] font-bold transition ${
+                      className={`rounded-lg px-2.5 py-1 font-mono text-[11px] font-medium transition ${
                         idx === lightbox.activeIndex
                           ? "bg-emerald-500 text-white"
                           : "bg-white/10 text-white/75 hover:bg-white/20"
@@ -1557,7 +1568,7 @@ export function AdminShippingConfirmPanel({
                     <AlertCircle className="h-5 w-5" />
                   </span>
                   <div>
-                    <h3 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+                    <h3 className="text-sm font-bold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
                       แชทที่ยังไม่ได้แจ้งลูกค้า ({failedRows.length} ราย)
                     </h3>
                     <p className="text-[11px] text-stone-500 dark:text-stone-400">
@@ -1576,7 +1587,7 @@ export function AdminShippingConfirmPanel({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#F1EDE5] px-4 py-2.5 text-xs dark:border-[#282623]">
-                <div className="flex flex-wrap items-center gap-1.5 font-bold">
+                <div className="flex flex-wrap items-center gap-1.5 font-medium">
                   <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
                     ✅ แจ้งอัตโนมัติแล้ว {sentRows.length} ราย
                   </span>
@@ -1585,7 +1596,7 @@ export function AdminShippingConfirmPanel({
                   </span>
                 </div>
                 {failedRows.length > 0 && (
-                  <span className="text-[11px] font-extrabold text-pink-700 dark:text-pink-400">
+                  <span className="text-[11px] font-semibold text-pink-700 dark:text-pink-400">
                     ส่งเองแล้ว {manualDoneCount}/{failedRows.length} ราย
                   </span>
                 )}
@@ -1606,28 +1617,28 @@ export function AdminShippingConfirmPanel({
                       <div className="flex flex-wrap items-start justify-between gap-2">
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                            <span className="flex h-5 min-w-5 items-center justify-center rounded-md bg-[#181715] px-1 text-[10px] font-extrabold text-white dark:bg-[#F3EFE8] dark:text-[#111110]">
+                            <span className="flex h-5 min-w-5 items-center justify-center rounded-md bg-[#181715] px-1 text-[10px] font-semibold text-white dark:bg-[#F3EFE8] dark:text-[#111110]">
                               {idx + 1}
                             </span>
                             {r.igHandle ? (
-                              <span className="font-extrabold text-pink-700 dark:text-pink-400">
+                              <span className="font-semibold text-pink-700 dark:text-pink-400">
                                 @{r.igHandle}{" "}
                                 <span className="text-[#181715] dark:text-white">
                                   ({r.customerName})
                                 </span>
                               </span>
                             ) : (
-                              <span className="font-extrabold text-[#181715] dark:text-white">
+                              <span className="font-semibold text-[#181715] dark:text-white">
                                 {r.customerName}
                               </span>
                             )}
                             {r.itemCodes && r.itemCodes.length > 0 && (
-                              <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-[#233754] ring-1 ring-[#E2DCD1] dark:bg-[#191816] dark:text-[#D5C5B2] dark:ring-[#34312D]">
+                              <span className="rounded bg-white px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-[#233754] ring-1 ring-[#E2DCD1] dark:bg-[#191816] dark:text-[#D5C5B2] dark:ring-[#34312D]">
                                 {r.itemCodes.join(", ")}
                               </span>
                             )}
                             {r.trackingNumber && (
-                              <span className="rounded bg-sky-50 px-1.5 py-0.5 font-mono text-[10.5px] font-bold text-sky-900 dark:bg-sky-950/50 dark:text-sky-300">
+                              <span className="rounded bg-sky-50 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-sky-900 dark:bg-sky-950/50 dark:text-sky-300">
                                 📦 {r.trackingNumber}
                               </span>
                             )}
@@ -1651,7 +1662,7 @@ export function AdminShippingConfirmPanel({
                             });
                             void persistManualSentInDb(r.entryId, nextDone);
                           }}
-                          className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10.5px] font-extrabold transition ${
+                          className={`shrink-0 rounded-full px-2.5 py-0.5 text-[10.5px] font-semibold transition ${
                             isDone
                               ? "bg-emerald-600 text-white"
                               : "bg-white text-stone-500 ring-1 ring-stone-300 dark:bg-[#22201D] dark:text-stone-300 dark:ring-[#34312D]"
@@ -1677,7 +1688,7 @@ export function AdminShippingConfirmPanel({
                               r.messageText
                             );
                           }}
-                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3 py-2 text-xs font-extrabold text-white shadow-xs transition hover:brightness-105"
+                          className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3 py-2 text-xs font-semibold text-white shadow-xs transition hover:brightness-105"
                         >
                           {copiedKey === `modal_open_${r.entryId}` ? (
                             <>
@@ -1699,7 +1710,7 @@ export function AdminShippingConfirmPanel({
                         <button
                           type="button"
                           onClick={() => void handleCopy(`modal_copy_${r.entryId}`, r.messageText)}
-                          className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-white px-2.5 py-2 text-[11px] font-bold text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                          className="inline-flex items-center gap-1 rounded-xl border border-[#DFD8CC] bg-white px-2.5 py-2 text-[11px] font-medium text-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
                         >
                           {copiedKey === `modal_copy_${r.entryId}` ? (
                             <>
@@ -1723,7 +1734,7 @@ export function AdminShippingConfirmPanel({
                     <button
                       type="button"
                       onClick={() => setShowSentInDmModal((v) => !v)}
-                      className="flex w-full items-center justify-between text-xs font-bold text-emerald-900 dark:text-emerald-300"
+                      className="flex w-full items-center justify-between text-xs font-medium text-emerald-900 dark:text-emerald-300"
                     >
                       <span>✅ แชทที่ส่งแจ้งลูกค้าอัตโนมัติเรียบร้อยแล้ว ({sentRows.length} ราย)</span>
                       {showSentInDmModal ? (
@@ -1757,7 +1768,7 @@ export function AdminShippingConfirmPanel({
                 <button
                   type="button"
                   onClick={() => setDmModalOpen(false)}
-                  className="rounded-xl bg-[#181715] px-4 py-2 text-xs font-extrabold text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                  className="rounded-xl bg-[#181715] px-4 py-2 text-xs font-semibold text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                 >
                   ปิดหน้าต่าง
                 </button>

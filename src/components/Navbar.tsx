@@ -71,10 +71,10 @@ export function Navbar({
       />
       <div className="min-w-0">
         <div className="flex items-center gap-1.5">
-          <span className="truncate font-display text-sm font-extrabold tracking-tight text-[#181715] sm:text-lg dark:text-[#F5F2EB]">
+          <span className="truncate font-display text-sm font-bold tracking-tight text-[#181715] sm:text-lg dark:text-[#F5F2EB]">
             สภาพสุภาพ สโตร์
           </span>
-          <span className="hidden rounded-full bg-[#EFE7DC] px-2 py-0.5 font-display text-[10px] font-bold tracking-wide text-[#233754] sm:inline-flex dark:bg-[#262421] dark:text-[#D5C5B2]">
+          <span className="hidden rounded-full bg-[#EFE7DC] px-2 py-0.5 font-display text-[10px] font-medium tracking-wide text-[#233754] sm:inline-flex dark:bg-[#262421] dark:text-[#D5C5B2]">
             SAPAPSUPAP.STORE
           </span>
         </div>
@@ -139,7 +139,7 @@ export function Navbar({
                   <ShieldCheck className="h-3.5 w-3.5" />
                   <span>หลังบ้าน</span>
                   {pendingDropsCount > 0 && (
-                    <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">
+                    <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-medium text-white">
                       {pendingDropsCount}
                     </span>
                   )}
@@ -186,7 +186,7 @@ export function Navbar({
                     trackAnalyticsEvent("profile_click");
                   }
                 }}
-                className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3 py-1.5 text-[11px] font-bold text-white shadow-xs transition hover:brightness-105 sm:px-4 sm:py-2 sm:text-xs"
+                className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3 py-1.5 text-[11px] font-medium text-white shadow-xs transition hover:brightness-105 sm:px-4 sm:py-2 sm:text-xs"
               >
                 <MessageCircle className="h-3.5 w-3.5" />
                 <span>สั่งทาง IG</span>

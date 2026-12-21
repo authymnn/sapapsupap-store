@@ -679,6 +679,7 @@ export async function sendTelegramIgCommentQueueAlert(params: {
   commenterName?: string;
   commentText: string;
   igPermalink?: string;
+  publicReplyPosted?: boolean;
   privateDmSent: boolean;
   privateDmError?: string;
   accumulatedCodes?: string[];
@@ -723,7 +724,9 @@ export async function sendTelegramIgCommentQueueAlert(params: {
             : ""
         }`
       : "",
-    `• ตอบใต้โพสต์: 🤖 คิว ${params.queueNumber} รอแอดมินยืนยันแล้ว`,
+    params.publicReplyPosted === false
+      ? `• ตอบใต้โพสต์: ปิดไว้ (โหมดปลอดภัย — ทักแชท DM อย่างเดียว)`
+      : `• ตอบใต้โพสต์: 🤖 คิว ${params.queueNumber} รอแอดมินยืนยันแล้ว`,
     isFirst
       ? params.privateDmSent
         ? `• แชท IG: ✅ แจ้งคิว 1 ในแชทแล้ว (แจ้งลูกค้าว่า F เพิ่มได้ หรือพิมพ์ "ยืนยัน" เพื่อรับยอดรวม + รูป QR ทันที)`
@@ -813,6 +816,7 @@ export async function sendTelegramIgDmAutoOrderAlert(params: {
   slipRecipientName?: string;
   dmSentOk: boolean;
   dmError?: string;
+  usedSavedAddress?: boolean;
   slipImageBuffer?: Buffer | null;
 }): Promise<{ ok: boolean; error?: string }> {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
@@ -871,8 +875,13 @@ export async function sendTelegramIgDmAutoOrderAlert(params: {
     const codesDisplay =
       params.itemCodes.length > 0 ? params.itemCodes.join(", ") : "(ดูรหัสในแชท)";
     const lines = [
-      `📩 <b>ออเดอร์ใหม่จากแชท IG (สลิป + ที่อยู่ครบ!)</b> <code>#${params.orderSeq}</code>`,
+      `📩 <b>ออเดอร์ใหม่จากแชท IG (${
+        params.usedSavedAddress ? "สลิป + ดึงที่อยู่เดิมอัตโนมัติ!" : "สลิป + ที่อยู่ครบ!"
+      })</b> <code>#${params.orderSeq}</code>`,
       `🕒 ${escapeHtml(formatThaiDateTime(new Date().toISOString()))}`,
+      params.usedSavedAddress
+        ? `♻️ <i>ใช้ที่อยู่เดิมจากประวัติลูกค้าในฐานข้อมูลอัตโนมัติ</i>`
+        : "",
       params.igHandle
         ? `👤 ลูกค้า IG: <b>${escapeHtml(formatHandleWithName(params.igHandle, params.customerName))}</b>`
         : `👤 ลูกค้า: <b>${escapeHtml(params.customerName)}</b>`,

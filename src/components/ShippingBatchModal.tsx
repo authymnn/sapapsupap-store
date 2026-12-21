@@ -282,7 +282,7 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
           <div className="flex items-center gap-2">
             <ClipboardList className="h-4.5 w-4.5 text-emerald-600 dark:text-emerald-400" />
             <div>
-              <h3 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+              <h3 className="text-sm font-bold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
                 สรุปรอบจัดส่ง (รันเลข + แคปรูปเสื้อ + แจ้งลูกค้า)
               </h3>
               <p className="text-[11px] text-stone-500 dark:text-stone-400">
@@ -309,7 +309,7 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
                   key={opt.hours}
                   type="button"
                   onClick={() => setHours(opt.hours)}
-                  className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                  className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
                     hours === opt.hours
                       ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                       : "bg-white text-stone-600 ring-1 ring-[#E2DCD1] dark:bg-[#22201D] dark:text-stone-300 dark:ring-[#34312D]"
@@ -321,7 +321,7 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
             </div>
 
             <div className="flex items-center gap-2">
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 ring-1 ring-[#E2DCD1] dark:bg-[#22201D] dark:text-stone-200 dark:ring-[#34312D]">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-stone-700 ring-1 ring-[#E2DCD1] dark:bg-[#22201D] dark:text-stone-200 dark:ring-[#34312D]">
                 <input
                   type="checkbox"
                   checked={includeIg}
@@ -401,7 +401,7 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
                       : new Set(entries.map((e) => e.id))
                   )
                 }
-                className="font-bold text-emerald-700 hover:underline dark:text-emerald-400"
+                className="font-medium text-emerald-700 hover:underline dark:text-emerald-400"
               >
                 {selectedIds.size === entries.length ? "ยกเลิกทั้งหมด" : "เลือกทั้งหมด"}
               </button>
@@ -425,7 +425,7 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
 
           {dmResults.length > 0 && (
             <div className="space-y-1.5 rounded-2xl border border-pink-200 bg-pink-50/40 p-3 dark:border-pink-900/50 dark:bg-pink-950/20">
-              <p className="text-[11px] font-extrabold text-pink-900 dark:text-pink-300">
+              <p className="text-[11px] font-semibold text-pink-900 dark:text-pink-300">
                 ผลส่งแชท IG ลูกค้า ({dmResults.filter((r) => r.sent).length}/{dmResults.length} สำเร็จ)
               </p>
               {dmResults.map((r) => (
@@ -460,7 +460,7 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
                             );
                           }
                         }}
-                        className="inline-flex items-center gap-1 rounded-md bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-2 py-0.5 font-bold text-white"
+                        className="inline-flex items-center gap-1 rounded-md bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-2 py-0.5 font-medium text-white"
                       >
                         <ExternalLink className="h-2.5 w-2.5" />
                         <span>
@@ -486,7 +486,7 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
           ) : entries.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-[#DFD8CC] py-10 text-center dark:border-[#34312D]">
               <Package className="mx-auto h-7 w-7 text-stone-400" />
-              <p className="mt-2 text-xs font-bold text-stone-700 dark:text-stone-200">
+              <p className="mt-2 text-xs font-medium text-stone-700 dark:text-stone-200">
                 ยังไม่มีออเดอร์ที่ยืนยันในช่วง {hours} ชม. นี้
               </p>
               <p className="mt-1 text-[11px] text-stone-500 dark:text-stone-400">
@@ -498,14 +498,14 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
               {/* Selectable Order Checklist with Inline Code Editor */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <p className="text-[11px] font-bold text-stone-500 dark:text-stone-400">
+                  <p className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
                     เลือกออเดอร์ในรอบนี้ ({numberedSelected.length}/{entries.length})
                   </p>
                   <button
                     type="button"
                     disabled={loadingPreview || numberedSelected.length === 0}
                     onClick={() => void handlePreviewPhotos()}
-                    className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2 py-1 text-[11px] font-bold text-amber-900 ring-1 ring-amber-200 disabled:opacity-40 dark:bg-amber-950/40 dark:text-amber-200 dark:ring-amber-800/70"
+                    className="inline-flex items-center gap-1 rounded-lg bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-900 ring-1 ring-amber-200 disabled:opacity-40 dark:bg-amber-950/40 dark:text-amber-200 dark:ring-amber-800/70"
                   >
                     {loadingPreview ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
@@ -541,12 +541,12 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
                               {seqNum && (
-                                <span className="rounded bg-[#181715] px-1.5 py-0.5 font-display text-[10px] font-extrabold text-white dark:bg-[#F3EFE8] dark:text-[#111110]">
+                                <span className="rounded bg-[#181715] px-1.5 py-0.5 font-display text-[10px] font-semibold text-white dark:bg-[#F3EFE8] dark:text-[#111110]">
                                   #{seqNum}
                                 </span>
                               )}
                               <span
-                                className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-extrabold ${
+                                className={`rounded-full px-1.5 py-0.5 text-[9.5px] font-semibold ${
                                   entry.source === "web"
                                     ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300"
                                     : "bg-pink-100 text-pink-800 dark:bg-pink-950/70 dark:text-pink-300"
@@ -554,7 +554,7 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
                               >
                                 {entry.source === "web" ? "เว็บ" : "แชท IG"}
                               </span>
-                              <span className="font-bold text-[#181715] dark:text-[#F5F2EB]">
+                              <span className="font-medium text-[#181715] dark:text-[#F5F2EB]">
                                 {entry.customerName}
                               </span>
                               <span className="font-mono text-[11px] text-stone-500 dark:text-stone-400">
@@ -566,7 +566,7 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
                                 </span>
                               )}
                               {entry.dispatch && (
-                                <span className="rounded-full bg-emerald-600 px-1.5 py-0.5 text-[9.5px] font-bold text-white">
+                                <span className="rounded-full bg-emerald-600 px-1.5 py-0.5 text-[9.5px] font-medium text-white">
                                   ส่งแล้ว
                                 </span>
                               )}
@@ -574,7 +574,7 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
 
                             <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1 text-[11px]">
                               <div className="flex items-center gap-1.5">
-                                <span className="font-bold text-[#233754] dark:text-[#D5C5B2]">
+                                <span className="font-medium text-[#233754] dark:text-[#D5C5B2]">
                                   {codes.length > 0 ? codes.join(", ") : "(ดูรหัสในแชท)"}
                                 </span>
                                 <button
@@ -605,7 +605,7 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
                                   setCodesOverride((p) => ({ ...p, [entry.id]: e.target.value }))
                                 }
                                 placeholder="เช่น L240.26, L239.18"
-                                className="mt-1.5 w-full rounded-lg border border-[#233754] bg-white px-2 py-1 font-mono text-[11px] font-bold text-[#181715] dark:bg-[#191816] dark:text-stone-100"
+                                className="mt-1.5 w-full rounded-lg border border-[#233754] bg-white px-2 py-1 font-mono text-[11px] font-medium text-[#181715] dark:bg-[#191816] dark:text-stone-100"
                               />
                             )}
                           </div>
@@ -619,7 +619,7 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
               {/* Garment Packing Sheet Preview */}
               {previewSheets.length > 0 && (
                 <div className="space-y-2 rounded-2xl border border-amber-200 bg-amber-50/40 p-2.5 dark:border-amber-800/60 dark:bg-amber-950/20">
-                  <p className="text-[11px] font-extrabold text-amber-900 dark:text-amber-200">
+                  <p className="text-[11px] font-semibold text-amber-900 dark:text-amber-200">
                     👕 ตัวอย่างรูปเสื้อพร้อมเลขลำดับ + เลขล็อต ({previewSheets.length} แผ่น)
                   </p>
                   {previewSheets.map((sh) => (
@@ -636,7 +636,7 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
                         <a
                           href={sh.dataUrl}
                           download={`packing-sheet-${sh.pageIndex}.jpg`}
-                          className="inline-flex items-center gap-1 rounded-lg bg-[#181715] px-2 py-0.5 font-bold text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#181715] px-2 py-0.5 font-medium text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                         >
                           <Download className="h-3 w-3" />
                           <span>บันทึก</span>
@@ -650,7 +650,7 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
               {/* Live Compiled Preview */}
               {compiledText && (
                 <div>
-                  <p className="mb-1 text-[11px] font-bold text-stone-500 dark:text-stone-400">
+                  <p className="mb-1 text-[11px] font-medium text-stone-500 dark:text-stone-400">
                     ตัวอย่างข้อความรวม (เรียงตามลำดับ 1 → {numberedSelected.length})
                   </p>
                   <pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-2xl border border-[#E6E0D5] bg-[#FAF8F4] p-3 font-sans text-xs leading-relaxed text-[#181715] dark:border-[#2C2A26] dark:bg-[#141311] dark:text-stone-200">
@@ -668,7 +668,7 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
             type="button"
             onClick={handleCopyAll}
             disabled={numberedSelected.length === 0}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#181715] px-3 py-2.5 text-xs font-bold text-white transition hover:bg-stone-800 disabled:opacity-40 dark:bg-[#F3EFE8] dark:text-[#111110]"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[#181715] px-3 py-2.5 text-xs font-medium text-white transition hover:bg-stone-800 disabled:opacity-40 dark:bg-[#F3EFE8] dark:text-[#111110]"
           >
             {copied ? (
               <>
@@ -687,7 +687,7 @@ export function ShippingBatchModal({ onClose }: ShippingBatchModalProps) {
             type="button"
             onClick={handleSendTelegram}
             disabled={sendingTg || numberedSelected.length === 0}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-3 py-2.5 text-xs font-bold text-white transition hover:bg-sky-700 disabled:opacity-40"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-sky-600 px-3 py-2.5 text-xs font-medium text-white transition hover:bg-sky-700 disabled:opacity-40"
           >
             {sendingTg ? (
               <Loader2 className="h-3.5 w-3.5 animate-spin" />

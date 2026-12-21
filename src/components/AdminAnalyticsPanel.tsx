@@ -134,10 +134,10 @@ function FollowSplitBar({
   return (
     <div className="rounded-xl border border-[#ECE6DC] bg-[#FAF8F4] p-3 dark:border-[#2E2B27] dark:bg-[#22201D]">
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[11px] font-bold text-stone-600 dark:text-stone-300">
+        <span className="text-[11px] font-medium text-stone-600 dark:text-stone-300">
           {label}
         </span>
-        <span className="font-display text-base font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+        <span className="font-display text-base font-semibold text-[#181715] dark:text-[#F5F2EB]">
           {data.total.toLocaleString()}{" "}
           <span className="text-[10.5px] font-semibold text-stone-500">{unit}</span>
         </span>
@@ -158,7 +158,7 @@ function FollowSplitBar({
             />
           </div>
 
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-bold">
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[10.5px] font-medium">
             <span className="inline-flex items-center gap-1 text-indigo-700 dark:text-indigo-300">
               <UserCheck className="h-3 w-3" />
               ผู้ติดตาม: {data.followers.toLocaleString()} ({followerPct}%)
@@ -429,7 +429,7 @@ export function AdminAnalyticsPanel({
       {/* ==================== LIVE REALTIME HEADER BAR ==================== */}
       <div className="flex flex-col gap-3 rounded-2xl border border-[#E6E0D5] bg-white p-3.5 shadow-2xs sm:flex-row sm:items-center sm:justify-between sm:p-4 dark:border-[#2C2A26] dark:bg-[#191816]">
         <div className="flex flex-wrap items-center gap-2.5">
-          <span className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-extrabold text-emerald-900 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300">
+          <span className="inline-flex items-center gap-2 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-900 dark:border-emerald-800/70 dark:bg-emerald-950/50 dark:text-emerald-300">
             <span className="relative flex h-2.5 w-2.5">
               <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-75" />
               <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-emerald-500" />
@@ -467,7 +467,7 @@ export function AdminAnalyticsPanel({
             type="button"
             onClick={() => void loadAnalytics(true)}
             disabled={refreshing}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-1.5 text-xs font-bold text-[#181715] transition hover:border-[#181715] disabled:opacity-50 dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#DFD8CC] bg-[#FAF8F4] px-3 py-1.5 text-xs font-medium text-[#181715] transition hover:border-[#181715] disabled:opacity-50 dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
             <span>รีเฟรช</span>
@@ -486,16 +486,16 @@ export function AdminAnalyticsPanel({
         {/* Card 1: Visitors Today */}
         <div className="rounded-2xl border border-emerald-200/80 bg-white p-3.5 shadow-2xs dark:border-emerald-900/50 dark:bg-[#191816]">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-stone-500 dark:text-stone-400">
+            <span className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
               คนเข้าเว็บวันนี้
             </span>
             <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
               <Users className="h-3.5 w-3.5" />
             </span>
           </div>
-          <p className="mt-1.5 font-display text-2xl font-extrabold text-[#181715] sm:text-3xl dark:text-[#F5F2EB]">
+          <p className="mt-1.5 font-display text-2xl font-semibold text-[#181715] sm:text-3xl dark:text-[#F5F2EB]">
             {(analytics?.today.uniqueVisitors ?? 0).toLocaleString()}
-            <span className="ml-1 text-xs font-bold text-stone-500 dark:text-stone-400">คน</span>
+            <span className="ml-1 text-xs font-medium text-stone-500 dark:text-stone-400">คน</span>
           </p>
           <p className="mt-1 text-[11px] text-stone-500 dark:text-stone-400">
             เปิดดูหน้าเว็บ {(analytics?.today.pageViews ?? 0).toLocaleString()} ครั้ง · รวม{" "}
@@ -506,7 +506,7 @@ export function AdminAnalyticsPanel({
         {/* Card 2: Profile & IG App Today */}
         <div className="rounded-2xl border border-pink-200/80 bg-white p-3.5 shadow-2xs dark:border-pink-900/50 dark:bg-[#191816]">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-stone-500 dark:text-stone-400">
+            <span className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
               {igInsights?.insightsAvailable && igInsights.profileViewsSupported
                 ? "ดูโปรไฟล์แอป IG วันนี้"
                 : igInsights?.insightsAvailable && igInsights.reachToday
@@ -519,9 +519,9 @@ export function AdminAnalyticsPanel({
           </div>
           {igInsights?.insightsAvailable && igInsights.profileViewsSupported ? (
             <>
-              <p className="mt-1.5 font-display text-2xl font-extrabold text-[#181715] sm:text-3xl dark:text-[#F5F2EB]">
+              <p className="mt-1.5 font-display text-2xl font-semibold text-[#181715] sm:text-3xl dark:text-[#F5F2EB]">
                 {(igInsights.profileViewsToday ?? 0).toLocaleString()}
-                <span className="ml-1 text-xs font-bold text-stone-500 dark:text-stone-400">ครั้ง</span>
+                <span className="ml-1 text-xs font-medium text-stone-500 dark:text-stone-400">ครั้ง</span>
               </p>
               <p className="mt-1 text-[11px] text-stone-500 dark:text-stone-400">
                 คลิกจากเว็บ {(analytics?.today.profileClicks ?? 0).toLocaleString()} · ดูสินค้า{" "}
@@ -530,9 +530,9 @@ export function AdminAnalyticsPanel({
             </>
           ) : igInsights?.insightsAvailable && igInsights.reachToday ? (
             <>
-              <p className="mt-1.5 font-display text-2xl font-extrabold text-[#181715] sm:text-3xl dark:text-[#F5F2EB]">
+              <p className="mt-1.5 font-display text-2xl font-semibold text-[#181715] sm:text-3xl dark:text-[#F5F2EB]">
                 {igInsights.reachToday.total.toLocaleString()}
-                <span className="ml-1 text-xs font-bold text-stone-500 dark:text-stone-400">บัญชี</span>
+                <span className="ml-1 text-xs font-medium text-stone-500 dark:text-stone-400">บัญชี</span>
               </p>
               <p className="mt-1 text-[11px] text-stone-500 dark:text-stone-400">
                 ติดตาม {igInsights.reachToday.followers.toLocaleString()} · ไม่ติดตาม{" "}
@@ -541,9 +541,9 @@ export function AdminAnalyticsPanel({
             </>
           ) : (
             <>
-              <p className="mt-1.5 font-display text-2xl font-extrabold text-[#181715] sm:text-3xl dark:text-[#F5F2EB]">
+              <p className="mt-1.5 font-display text-2xl font-semibold text-[#181715] sm:text-3xl dark:text-[#F5F2EB]">
                 {(analytics?.today.profileVisitors ?? 0).toLocaleString()}
-                <span className="ml-1 text-xs font-bold text-stone-500 dark:text-stone-400">คน</span>
+                <span className="ml-1 text-xs font-medium text-stone-500 dark:text-stone-400">คน</span>
               </p>
               <p className="mt-1 text-[11px] text-stone-500 dark:text-stone-400">
                 คลิกโปรไฟล์ {(analytics?.today.profileClicks ?? 0).toLocaleString()} ครั้ง · ดูสินค้า{" "}
@@ -556,21 +556,21 @@ export function AdminAnalyticsPanel({
         {/* Card 3: Cart Metrics Today (Items + Users) */}
         <div className="rounded-2xl border border-amber-200/80 bg-white p-3.5 shadow-2xs dark:border-amber-900/50 dark:bg-[#191816]">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-stone-500 dark:text-stone-400">
+            <span className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
               หยิบใส่ตะกร้าวันนี้
             </span>
             <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300">
               <ShoppingBag className="h-3.5 w-3.5" />
             </span>
           </div>
-          <p className="mt-1.5 font-display text-2xl font-extrabold text-[#181715] sm:text-3xl dark:text-[#F5F2EB]">
+          <p className="mt-1.5 font-display text-2xl font-semibold text-[#181715] sm:text-3xl dark:text-[#F5F2EB]">
             {(analytics?.today.cartItemsAdded ?? 0).toLocaleString()}
-            <span className="ml-1 text-xs font-bold text-stone-500 dark:text-stone-400">ตัว</span>
+            <span className="ml-1 text-xs font-medium text-stone-500 dark:text-stone-400">ตัว</span>
             <span className="mx-1.5 text-sm font-normal text-stone-300 dark:text-stone-600">·</span>
             <span className="text-lg sm:text-xl">
               {(analytics?.today.cartUsers ?? 0).toLocaleString()}
             </span>
-            <span className="ml-1 text-xs font-bold text-stone-500 dark:text-stone-400">คน</span>
+            <span className="ml-1 text-xs font-medium text-stone-500 dark:text-stone-400">คน</span>
           </p>
           <p className="mt-1 text-[11px] text-stone-500 dark:text-stone-400">
             รวม {queryDays} วัน {(analytics?.rangeTotals.cartItemsAdded ?? 0).toLocaleString()} ตัว
@@ -581,16 +581,16 @@ export function AdminAnalyticsPanel({
         {/* Card 4: Checkout & Live Orders Today */}
         <div className="rounded-2xl border border-sky-200/80 bg-white p-3.5 shadow-2xs dark:border-sky-900/50 dark:bg-[#191816]">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-stone-500 dark:text-stone-400">
+            <span className="text-[11px] font-medium text-stone-500 dark:text-stone-400">
               สั่งซื้อ & ออเดอร์วันนี้
             </span>
             <span className="flex h-7 w-7 items-center justify-center rounded-xl bg-sky-50 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
               <PackageCheck className="h-3.5 w-3.5" />
             </span>
           </div>
-          <p className="mt-1.5 font-display text-2xl font-extrabold text-[#181715] sm:text-3xl dark:text-[#F5F2EB]">
+          <p className="mt-1.5 font-display text-2xl font-semibold text-[#181715] sm:text-3xl dark:text-[#F5F2EB]">
             {(orderStats?.todayOrders ?? 0).toLocaleString()}
-            <span className="ml-1 text-xs font-bold text-stone-500 dark:text-stone-400">
+            <span className="ml-1 text-xs font-medium text-stone-500 dark:text-stone-400">
               ออเดอร์
             </span>
           </p>
@@ -609,7 +609,7 @@ export function AdminAnalyticsPanel({
           <div>
             <div className="flex items-center gap-2">
               <BarChart3 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-              <h2 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+              <h2 className="text-sm font-bold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
                 กราฟติดตามผู้เข้าชม & การหยิบใส่ตะกร้า
               </h2>
             </div>
@@ -619,7 +619,7 @@ export function AdminAnalyticsPanel({
           </div>
 
           {/* Range Switcher */}
-          <div className="inline-flex rounded-xl border border-[#E6E0D5] bg-[#FAF8F4] p-1 text-[11px] font-bold dark:border-[#302D29] dark:bg-[#22201D]">
+          <div className="inline-flex rounded-xl border border-[#E6E0D5] bg-[#FAF8F4] p-1 text-[11px] font-medium dark:border-[#302D29] dark:bg-[#22201D]">
             {(
               [
                 { id: "today", label: "วันนี้ (รายชม.)" },
@@ -668,7 +668,7 @@ export function AdminAnalyticsPanel({
                     setRangeMode("14");
                   }
                 }}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-bold transition ${
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition ${
                   active
                     ? "border-[#181715] bg-[#181715] text-white dark:border-[#F3EFE8] dark:bg-[#F3EFE8] dark:text-[#111110]"
                     : "border-[#DFD8CC] bg-white text-stone-700 hover:border-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-300"
@@ -686,11 +686,11 @@ export function AdminAnalyticsPanel({
           <div className="mt-3.5 flex flex-col gap-2 rounded-xl border border-[#ECE6DC] bg-[#FAF8F4] px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between dark:border-[#2E2B27] dark:bg-[#22201D]">
             <div className="flex items-center gap-2">
               <span
-                className={`rounded-lg border px-2 py-0.5 text-[11px] font-extrabold ${metricMeta.badgeClass}`}
+                className={`rounded-lg border px-2 py-0.5 text-[11px] font-semibold ${metricMeta.badgeClass}`}
               >
                 {activeBar.label}
               </span>
-              <span className="font-display text-sm font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+              <span className="font-display text-sm font-semibold text-[#181715] dark:text-[#F5F2EB]">
                 {activeBar.primaryValue.toLocaleString()} {metricMeta.unit}
               </span>
             </div>
@@ -698,7 +698,7 @@ export function AdminAnalyticsPanel({
               {activeBar.detailLines.map((d) => (
                 <span key={d.label}>
                   <span className="text-stone-400 dark:text-stone-500">{d.label}:</span>{" "}
-                  <strong className="font-bold text-[#181715] dark:text-stone-100">
+                  <strong className="font-medium text-[#181715] dark:text-stone-100">
                     {d.value}
                   </strong>
                 </span>
@@ -745,7 +745,7 @@ export function AdminAnalyticsPanel({
                   >
                     {(isSelected || (chartBars.length <= 14 && bar.primaryValue > 0)) && (
                       <span
-                        className={`mb-1 font-display text-[9.5px] font-extrabold transition ${
+                        className={`mb-1 font-display text-[9.5px] font-semibold transition ${
                           isSelected
                             ? "text-[#181715] dark:text-white"
                             : "text-stone-400 dark:text-stone-500"
@@ -771,7 +771,7 @@ export function AdminAnalyticsPanel({
                     <span
                       className={`absolute -bottom-6 whitespace-nowrap text-[9.5px] font-semibold ${
                         bar.isCurrent
-                          ? "font-extrabold text-emerald-700 dark:text-emerald-400"
+                          ? "font-semibold text-emerald-700 dark:text-emerald-400"
                           : "text-stone-400 dark:text-stone-500"
                       }`}
                     >
@@ -795,7 +795,7 @@ export function AdminAnalyticsPanel({
                 <Instagram className="h-4 w-4" />
               </span>
               <div>
-                <h3 className="text-sm font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                <h3 className="text-sm font-bold text-[#181715] dark:text-[#F5F2EB]">
                   โปรไฟล์ @{igInsights?.username || "sapapsupap.store"} (แอป IG + เว็บ)
                 </h3>
                 <p className="text-[11px] text-stone-500 dark:text-stone-400">
@@ -804,7 +804,7 @@ export function AdminAnalyticsPanel({
               </div>
             </div>
             {igInsights?.followersCount !== null && igInsights?.followersCount !== undefined && (
-              <span className="rounded-full bg-pink-50 px-2.5 py-1 text-[11px] font-extrabold text-pink-700 dark:bg-pink-950/50 dark:text-pink-300">
+              <span className="rounded-full bg-pink-50 px-2.5 py-1 text-[11px] font-semibold text-pink-700 dark:bg-pink-950/50 dark:text-pink-300">
                 {igInsights.followersCount.toLocaleString()} ผู้ติดตาม
               </span>
             )}
@@ -816,10 +816,10 @@ export function AdminAnalyticsPanel({
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                 {igInsights.profileViewsSupported && (
                   <div className="rounded-xl border border-pink-200/80 bg-pink-50/70 p-2.5 dark:border-pink-900/50 dark:bg-pink-950/30">
-                    <p className="text-[10px] font-bold text-pink-700 dark:text-pink-300">
+                    <p className="text-[10px] font-medium text-pink-700 dark:text-pink-300">
                       ดูโปรไฟล์ในแอป ({igInsights.rangeDays} วัน)
                     </p>
-                    <p className="mt-0.5 font-display text-lg font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                    <p className="mt-0.5 font-display text-lg font-semibold text-[#181715] dark:text-[#F5F2EB]">
                       {(igInsights.profileViewsRange ?? 0).toLocaleString()}
                     </p>
                     <p className="text-[10px] text-stone-500 dark:text-stone-400">
@@ -829,10 +829,10 @@ export function AdminAnalyticsPanel({
                 )}
 
                 <div className="rounded-xl border border-[#ECE6DC] bg-[#FAF8F4] p-2.5 dark:border-[#2E2B27] dark:bg-[#22201D]">
-                  <p className="text-[10px] font-bold text-stone-500 dark:text-stone-400">
+                  <p className="text-[10px] font-medium text-stone-500 dark:text-stone-400">
                     ผู้ติดตามใหม่ ({igInsights.rangeDays} วัน)
                   </p>
-                  <p className="mt-0.5 font-display text-lg font-extrabold text-emerald-700 dark:text-emerald-300">
+                  <p className="mt-0.5 font-display text-lg font-semibold text-emerald-700 dark:text-emerald-300">
                     {igInsights.newFollowersRange !== null
                       ? `+${igInsights.newFollowersRange.toLocaleString()}`
                       : (igInsights.profileLinksTapsRange ?? 0).toLocaleString()}
@@ -845,10 +845,10 @@ export function AdminAnalyticsPanel({
                 </div>
 
                 <div className="rounded-xl border border-[#ECE6DC] bg-[#FAF8F4] p-2.5 dark:border-[#2E2B27] dark:bg-[#22201D]">
-                  <p className="text-[10px] font-bold text-stone-500 dark:text-stone-400">
+                  <p className="text-[10px] font-medium text-stone-500 dark:text-stone-400">
                     บัญชีที่มีส่วนร่วม ({igInsights.rangeDays} วัน)
                   </p>
-                  <p className="mt-0.5 font-display text-lg font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                  <p className="mt-0.5 font-display text-lg font-semibold text-[#181715] dark:text-[#F5F2EB]">
                     {(igInsights.accountsEngagedRange ?? 0).toLocaleString()}
                   </p>
                   <p className="text-[10px] text-stone-500 dark:text-stone-400">
@@ -885,12 +885,12 @@ export function AdminAnalyticsPanel({
               <div className="flex items-start gap-2">
                 <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-pink-600 dark:text-pink-400" />
                 <div className="text-[11px] leading-relaxed text-stone-700 dark:text-stone-300">
-                  <p className="font-bold text-[#181715] dark:text-white">
+                  <p className="font-medium text-[#181715] dark:text-white">
                     พร้อมดึงสถิติจากแอป IG (แยกผู้ติดตาม & ไม่ติดตาม) ทันทีเมื่อเพิ่มสิทธิ์
                   </p>
                   <p className="mt-0.5 text-stone-500 dark:text-stone-400">
                     เพิ่มสิทธิ์{" "}
-                    <code className="rounded bg-white px-1.5 py-0.5 font-bold text-pink-700 dark:bg-[#191816] dark:text-pink-300">
+                    <code className="rounded bg-white px-1.5 py-0.5 font-medium text-pink-700 dark:bg-[#191816] dark:text-pink-300">
                       instagram_manage_insights
                     </code>{" "}
                     ใน Meta Token แล้วอัปเดต{" "}
@@ -910,7 +910,7 @@ export function AdminAnalyticsPanel({
               <p className="text-[10px] font-semibold text-stone-500 dark:text-stone-400">
                 เว็บ → โปรไฟล์ (วันนี้)
               </p>
-              <p className="mt-0.5 font-display text-lg font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+              <p className="mt-0.5 font-display text-lg font-semibold text-[#181715] dark:text-[#F5F2EB]">
                 {(analytics?.today.profileVisitors ?? 0).toLocaleString()}{" "}
                 <span className="text-[10px] font-semibold text-stone-500">คน</span>
               </p>
@@ -923,7 +923,7 @@ export function AdminAnalyticsPanel({
               <p className="text-[10px] font-semibold text-stone-500 dark:text-stone-400">
                 เว็บ → โปรไฟล์ ({queryDays} วัน)
               </p>
-              <p className="mt-0.5 font-display text-lg font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+              <p className="mt-0.5 font-display text-lg font-semibold text-[#181715] dark:text-[#F5F2EB]">
                 {(analytics?.rangeTotals.profileVisitors ?? 0).toLocaleString()}{" "}
                 <span className="text-[10px] font-semibold text-stone-500">คน</span>
               </p>
@@ -936,7 +936,7 @@ export function AdminAnalyticsPanel({
               <p className="text-[10px] font-semibold text-stone-500 dark:text-stone-400">
                 เปิดดูสินค้า (วันนี้)
               </p>
-              <p className="mt-0.5 font-display text-lg font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+              <p className="mt-0.5 font-display text-lg font-semibold text-[#181715] dark:text-[#F5F2EB]">
                 {(analytics?.today.productViews ?? 0).toLocaleString()}{" "}
                 <span className="text-[10px] font-semibold text-stone-500">ครั้ง</span>
               </p>
@@ -955,7 +955,7 @@ export function AdminAnalyticsPanel({
                 <TrendingUp className="h-4 w-4" />
               </span>
               <div>
-                <h3 className="text-sm font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                <h3 className="text-sm font-bold text-[#181715] dark:text-[#F5F2EB]">
                   สินค้าที่ถูกหยิบใส่ตะกร้ามากที่สุด ({queryDays} วันล่าสุด)
                 </h3>
                 <p className="text-[11px] text-stone-500 dark:text-stone-400">
@@ -963,7 +963,7 @@ export function AdminAnalyticsPanel({
                 </p>
               </div>
             </div>
-            <span className="rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-extrabold text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
+            <span className="rounded-full bg-amber-50 px-2.5 py-1 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
               รวม {(analytics?.rangeTotals.cartItemsAdded ?? 0).toLocaleString()} ตัว
             </span>
           </div>
@@ -971,7 +971,7 @@ export function AdminAnalyticsPanel({
           {!analytics?.topCartProducts || analytics.topCartProducts.length === 0 ? (
             <div className="mt-4 flex flex-col items-center justify-center rounded-2xl border border-dashed border-[#DFD8CC] bg-[#FAF8F4] px-4 py-8 text-center dark:border-[#302D29] dark:bg-[#22201D]">
               <ShoppingBag className="h-7 w-7 text-stone-300 dark:text-stone-600" />
-              <p className="mt-2 text-xs font-bold text-stone-600 dark:text-stone-300">
+              <p className="mt-2 text-xs font-medium text-stone-600 dark:text-stone-300">
                 ยังไม่มีประวัติการหยิบสินค้าใส่ตะกร้าในช่วงนี้
               </p>
               <p className="mt-0.5 text-[11px] text-stone-400 dark:text-stone-500">
@@ -995,7 +995,7 @@ export function AdminAnalyticsPanel({
                       <div className="flex items-center justify-between gap-2 text-xs">
                         <div className="flex items-center gap-2">
                           <span
-                            className={`flex h-5 w-5 items-center justify-center rounded-full font-display text-[10px] font-extrabold ${
+                            className={`flex h-5 w-5 items-center justify-center rounded-full font-display text-[10px] font-semibold ${
                               idx === 0
                                 ? "bg-amber-500 text-white"
                                 : idx === 1
@@ -1005,11 +1005,11 @@ export function AdminAnalyticsPanel({
                           >
                             {idx + 1}
                           </span>
-                          <span className="font-display font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                          <span className="font-display font-semibold text-[#181715] dark:text-[#F5F2EB]">
                             {item.productCode}
                           </span>
                         </div>
-                        <div className="flex items-center gap-2 text-[11px] font-bold">
+                        <div className="flex items-center gap-2 text-[11px] font-medium">
                           <span className="text-amber-700 dark:text-amber-300">
                             หยิบ {item.addCount} ครั้ง
                           </span>
@@ -1039,7 +1039,7 @@ export function AdminAnalyticsPanel({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Calendar className="h-4 w-4 text-[#181715] dark:text-stone-200" />
-            <h3 className="text-sm font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+            <h3 className="text-sm font-bold text-[#181715] dark:text-[#F5F2EB]">
               สถิติย้อนหลังรายวัน ({queryDays} วันล่าสุด)
             </h3>
           </div>
@@ -1052,7 +1052,7 @@ export function AdminAnalyticsPanel({
         <div className="mt-3 overflow-x-auto">
           <table className="w-full min-w-[560px] border-collapse text-left text-xs">
             <thead>
-              <tr className="border-b border-[#ECE6DC] text-[11px] font-bold text-stone-500 dark:border-[#2C2A26] dark:text-stone-400">
+              <tr className="border-b border-[#ECE6DC] text-[11px] font-medium text-stone-500 dark:border-[#2C2A26] dark:text-stone-400">
                 <th className="py-2 pr-3">วันที่</th>
                 <th className="px-2 py-2 text-right">คนเข้าเว็บ</th>
                 <th className="px-2 py-2 text-right">เปิดหน้าเว็บ</th>
@@ -1074,19 +1074,19 @@ export function AdminAnalyticsPanel({
                     key={row.date}
                     className={
                       isToday
-                        ? "bg-emerald-50/60 font-bold dark:bg-emerald-950/25"
+                        ? "bg-emerald-50/60 font-medium dark:bg-emerald-950/25"
                         : "hover:bg-[#FAF8F4] dark:hover:bg-[#22201D]/60"
                     }
                   >
                     <td className="py-2 pr-3 whitespace-nowrap text-[#181715] dark:text-[#F5F2EB]">
                       {formatThaiShortDate(row.date)}
                       {isToday && (
-                        <span className="ml-1.5 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[9.5px] font-extrabold text-white">
+                        <span className="ml-1.5 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[9.5px] font-semibold text-white">
                           วันนี้
                         </span>
                       )}
                     </td>
-                    <td className="px-2 py-2 text-right font-display font-bold text-[#181715] dark:text-stone-100">
+                    <td className="px-2 py-2 text-right font-display font-medium text-[#181715] dark:text-stone-100">
                       {row.uniqueVisitors.toLocaleString()}
                     </td>
                     <td className="px-2 py-2 text-right font-display text-stone-600 dark:text-stone-300">
@@ -1097,14 +1097,14 @@ export function AdminAnalyticsPanel({
                       <span className="text-[10px] text-stone-400">({row.profileClicks})</span>
                     </td>
                     {igInsights?.insightsAvailable && (
-                      <td className="px-2 py-2 text-right font-display font-bold text-fuchsia-700 dark:text-fuchsia-300">
+                      <td className="px-2 py-2 text-right font-display font-medium text-fuchsia-700 dark:text-fuchsia-300">
                         {reachDay !== undefined ? reachDay.toLocaleString() : "-"}
                       </td>
                     )}
                     <td className="px-2 py-2 text-right font-display text-stone-600 dark:text-stone-300">
                       {row.productViews.toLocaleString()}
                     </td>
-                    <td className="px-2 py-2 text-right font-display font-bold text-amber-700 dark:text-amber-300">
+                    <td className="px-2 py-2 text-right font-display font-medium text-amber-700 dark:text-amber-300">
                       {row.cartItemsAdded.toLocaleString()} ตัว{" "}
                       <span className="font-normal text-stone-400">({row.cartUsers} คน)</span>
                     </td>

@@ -92,6 +92,8 @@ const CONFIRM_BUNDLE_CMD_RE =
 const CODE_EXTRACT_RE = /\b(L\d{1,4}\.\d{1,3}|HAT\s*#?\d+)\b/gi;
 const ADDRESS_PARTIAL_RE =
   /(?:ต\.|ตำบล|แขวง|อ\.|อำเภอ|เขต|จ\.|จังหวัด|กทม|กรุงเทพ|หมู่|ซอย|ซ\.|ถนน|ถ\.|บ้านเลขที่|เลขที่|คอนโด|หอพัก|\d+\/\d+)/;
+const SAME_ADDRESS_RE =
+  /ที่อยู่เดิม|ที่อยู่เก่า|ส่งที่เดิม|ส่งตามเดิม|ใช้ที่อยู่เดิม|เหมือนเดิม|อันเดิม|ส่งเดิม|ที่เดิมเลย|ส่งที่อยู่เดิม/i;
 
 const recentSoldReplyPosts = new Map<string, number>();
 const inFlightAutoSummaries = new Set<string>();
@@ -770,10 +772,13 @@ export async function cancelQueueAndAutoPromoteNext(params: {
       continue;
     }
 
-    // Live Queue 2 found -> Notify them publicly + via Private Reply DM (Style B!)
+    // Live Queue 2 found -> Notify via Private Reply DM (and public comment ONLY if explicitly enabled!)
     const fromQ = promotedRow.promotedFromQueue ?? 2;
-    const pubMsg = `🤖 คิว 1 ยกเลิก/ลบเม้นต์ — เลื่อนคุณขึ้นเป็น คิว 1 แล้วครับ 📩 ทักแชทแจ้งรายละเอียดไว้ให้แล้วครับ`;
-    const pubRes = await replyToIgComment(promotedRow.commentId, pubMsg);
+    let pubRes: { ok: boolean; replyId?: string; error?: string } = { ok: false };
+    if (settings.enablePublicCommentReply) {
+      const pubMsg = `คิว 1 ยกเลิก/ลบเม้นต์ — เลื่อนคุณขึ้นเป็นคิว 1 แล้วครับ 📩 ทักแชทแจ้งรายละเอียดไว้ให้แล้วครับ`;
+      pubRes = await replyToIgComment(promotedRow.commentId, pubMsg);
+    }
 
     const activeForPromoted = await listIgCommentQueues({
       commenterIgsid: promotedRow.commenterIgsid || undefined,
@@ -1017,11 +1022,13 @@ export async function handleIgCommentWebhookEvent(
 
   // Check if product is already SOLD
   if (product.status === "sold") {
-    const dedupKey = `${igPostId}:${fromId || fromUsername}`;
-    const last = recentSoldReplyPosts.get(dedupKey) || 0;
-    if (Date.now() - last > 300_000) {
-      recentSoldReplyPosts.set(dedupKey, Date.now());
-      await replyToIgComment(commentId, `🤖 รายการ [${product.code}] ขายแล้วครับ (SOLD) 🙏`);
+    if (settings.enablePublicCommentReply) {
+      const dedupKey = `${igPostId}:${fromId || fromUsername}`;
+      const last = recentSoldReplyPosts.get(dedupKey) || 0;
+      if (Date.now() - last > 300_000) {
+        recentSoldReplyPosts.set(dedupKey, Date.now());
+        await replyToIgComment(commentId, `รายการ [${product.code}] ขายแล้วครับ (SOLD) 🙏`);
+      }
     }
     recordWebhookLog({
       at: new Date().toISOString(),
@@ -1029,7 +1036,9 @@ export async function handleIgCommentWebhookEvent(
       ref: product.code,
       senderId: fromUsername || fromId,
       ok: true,
-      detail: `@${fromUsername || fromId} เม้นต์ "${commentText}" บน [${product.code}] แต่สินค้าขายแล้ว (แจ้ง SOLD แล้ว)`,
+      detail: `@${fromUsername || fromId} เม้นต์ "${commentText}" บน [${product.code}] แต่สินค้าขายแล้ว (${
+        settings.enablePublicCommentReply ? "แจ้ง SOLD ใต้เม้นต์แล้ว" : "โหมดไม่ตอบเม้นต์"
+      })`,
     });
     return { handled: true, action: "replied_sold" };
   }
@@ -1088,13 +1097,17 @@ export async function handleIgCommentWebhookEvent(
   const qRow = enq.row;
   const qNum = qRow.queueNumber;
 
-  // Human-Safe Mode: gentle random delay (3.5s - 7.5s) before posting public comment reply!
-  await humanSafeCommentDelay();
-
   if (qNum === 1) {
-    // 1. Publicly reply to customer's comment with natural varied copy including product code
-    const pubMsg = pickHumanSafeQueue1Reply(product.code);
-    const pubRes = await replyToIgComment(commentId, pubMsg);
+    // 1. Optional public comment reply (OFF by default to keep the IG account completely safe!)
+    let pubRes: { ok: boolean; replyId?: string; error?: string } = { ok: false };
+    if (settings.enablePublicCommentReply) {
+      await humanSafeCommentDelay();
+      const pubMsg = pickHumanSafeQueue1Reply(product.code);
+      pubRes = await replyToIgComment(commentId, pubMsg);
+    } else {
+      // Gentle calm pacing (2.0s - 3.5s) before Private Reply DM
+      await sleepMs(2000 + Math.floor(Math.random() * 1500));
+    }
 
     // 2. Collect ALL active Queue 1 items this customer holds so multi-F orders show together!
     const activeForCustomer = await listIgCommentQueues({
@@ -1117,7 +1130,7 @@ export async function handleIgCommentWebhookEvent(
 
     let dmRes: { ok: boolean; error?: string } = { ok: true };
     if (!withinRapidCooldown) {
-      await sleepMs(1500);
+      if (settings.enablePublicCommentReply) await sleepMs(1500);
       const holdDmText = buildQueue1HoldPrivateDmText({
         latestQueue: qRow,
         allCustomerQueuedItems: customerQ1Items,
@@ -1148,7 +1161,7 @@ export async function handleIgCommentWebhookEvent(
     // 5. Persist reply/DM results
     await updateIgCommentQueue({
       commentId,
-      publicReplyId: pubRes.replyId,
+      ...(pubRes.replyId ? { publicReplyId: pubRes.replyId } : {}),
       privateDmSent: !withinRapidCooldown && dmRes.ok,
       privateDmError: !withinRapidCooldown && !dmRes.ok ? dmRes.error || "Private Reply failed" : "",
     }).catch(() => {});
@@ -1172,6 +1185,7 @@ export async function handleIgCommentWebhookEvent(
       commenterName: resolvedCommenterName,
       commentText,
       igPermalink: product.igPermalink,
+      publicReplyPosted: settings.enablePublicCommentReply ? pubRes.ok : false,
       privateDmSent: dmRes.ok,
       privateDmError: dmRes.error,
       accumulatedCodes: allAccumCodes,
@@ -1184,25 +1198,30 @@ export async function handleIgCommentWebhookEvent(
       type: "comment",
       ref: product.code,
       senderId: fromUsername || fromId,
-      ok: pubRes.ok,
+      ok: dmRes.ok || pubRes.ok,
       detail: `คิว 1 [${product.code}] @${fromUsername || fromId}${
         resolvedCommenterName ? ` (${resolvedCommenterName})` : ""
       } (สะสม ${customerQ1Items.length} ชิ้น) — เม้นต์ตอบ: ${
-        pubRes.ok ? "สำเร็จ" : pubRes.error
+        settings.enablePublicCommentReply ? (pubRes.ok ? "สำเร็จ" : pubRes.error) : "ปิดไว้ (ปลอดภัย)"
       } · ทัก DM: ${withinRapidCooldown ? "เว้นจังหวะ (เพิ่งทักไป)" : dmRes.ok ? "แจ้งแล้ว" : dmRes.error}`,
     });
 
     return { handled: true, action: "queue_1_replied_and_hold_dmed" };
   }
 
-  // Queue 2, 3, ...: Public reply with natural varied copy + Telegram alert
-  const pubMsg = pickHumanSafeQueueNReply(qNum, product.code);
-  const pubRes = await replyToIgComment(commentId, pubMsg);
-
-  await updateIgCommentQueue({
-    commentId,
-    publicReplyId: pubRes.replyId,
-  }).catch(() => {});
+  // Queue 2, 3, ...: Optional public reply (OFF by default!) + Telegram alert
+  let pubRes: { ok: boolean; replyId?: string; error?: string } = { ok: false };
+  if (settings.enablePublicCommentReply) {
+    await humanSafeCommentDelay();
+    const pubMsg = pickHumanSafeQueueNReply(qNum, product.code);
+    pubRes = await replyToIgComment(commentId, pubMsg);
+    if (pubRes.replyId) {
+      await updateIgCommentQueue({
+        commentId,
+        publicReplyId: pubRes.replyId,
+      }).catch(() => {});
+    }
+  }
 
   await sendTelegramIgCommentQueueAlert({
     queueId: qRow.id,
@@ -1215,6 +1234,7 @@ export async function handleIgCommentWebhookEvent(
     commenterName: resolvedCommenterName,
     commentText,
     igPermalink: product.igPermalink,
+    publicReplyPosted: settings.enablePublicCommentReply ? pubRes.ok : false,
     privateDmSent: false,
     ccStrikes: commenterCcStrikes,
   }).catch(() => {});
@@ -1224,13 +1244,13 @@ export async function handleIgCommentWebhookEvent(
     type: "comment",
     ref: product.code,
     senderId: fromUsername || fromId,
-    ok: pubRes.ok,
+    ok: true,
     detail: `คิว ${qNum} [${product.code}] @${fromUsername || fromId} — เม้นต์ตอบ: ${
-      pubRes.ok ? "สำเร็จ" : pubRes.error
+      settings.enablePublicCommentReply ? (pubRes.ok ? "สำเร็จ" : pubRes.error) : "ปิดไว้ (ปลอดภัย)"
     }`,
   });
 
-  return { handled: true, action: `queue_${qNum}_replied` };
+  return { handled: true, action: `queue_${qNum}_queued` };
 }
 
 /**
@@ -1949,9 +1969,11 @@ export async function handleIgDmWebhookEvent(
     for (const c of resolvedFromUrls) discoveredCodes.add(c);
   }
 
-  // Parse shipping address (supports single-message AND split 2-bubble address -> phone!)
+  // Parse shipping address (supports single-message, split 2-bubble address->phone,
+  // AND returning customers who send ONLY a slip or type "ที่อยู่เดิม"!)
   let parsedShipping = text ? parseThaiShippingFromDmText(text) : null;
   let partialAddressOnly: string | undefined;
+  let usedSavedAddressFromDb = false;
 
   if (!parsedShipping && text) {
     const cleanDigitsPhone = normalizeThaiPhone(text.replace(/[^\d+]/g, ""));
@@ -2012,6 +2034,43 @@ export async function handleIgDmWebhookEvent(
       recipientName: aiInfo?.recipientName || undefined,
     };
     break;
+  }
+
+  // RETURNING CUSTOMER AUTO-ADDRESS:
+  // If customer sent a verified bank slip alone (without retyping address) OR explicitly said "ที่อยู่เดิม",
+  // automatically look up their saved shipping profile in Supabase by ig_scoped_id or ig_handle!
+  const saidSameAddress = Boolean(text && text.length <= 120 && SAME_ADDRESS_RE.test(text));
+  if (!parsedShipping && (slipMeta || saidSameAddress)) {
+    const existingAddrFresh =
+      Boolean(
+        existingSession?.shippingName &&
+          existingSession?.shippingPhone &&
+          existingSession?.shippingAddress &&
+          existingSession?.addressReceivedAt
+      ) &&
+      Date.now() - Date.parse(existingSession!.addressReceivedAt!) <= 18 * 60 * 60 * 1000 &&
+      (!existingSession?.lastSummarizedAt ||
+        Date.parse(existingSession!.addressReceivedAt!) >
+          Date.parse(existingSession.lastSummarizedAt));
+
+    if (!existingAddrFresh) {
+      const savedCustomer = await findCustomerByIgHandle(igHandle, senderId).catch(() => null);
+      if (
+        savedCustomer &&
+        savedCustomer.name?.trim() &&
+        savedCustomer.phone?.trim() &&
+        savedCustomer.address?.trim() &&
+        savedCustomer.address.trim().length >= 8
+      ) {
+        parsedShipping = {
+          name: savedCustomer.name.trim(),
+          phone: savedCustomer.phone.trim(),
+          address: savedCustomer.address.replace(/\s*\/\s*$/, "").trim(),
+          postalCode: savedCustomer.postalCode?.trim() || undefined,
+        };
+        usedSavedAddressFromDb = true;
+      }
+    }
   }
 
   // Only hit DB if we actually learned something relevant (code, address, or genuine slip)
@@ -2165,6 +2224,9 @@ export async function handleIgDmWebhookEvent(
     `${addrLine}  ${shipPhone}`,
     ``,
     codesDisplay,
+    ...(usedSavedAddressFromDb
+      ? [``, `📍 (ใช้ที่อยู่เดิมจากประวัติให้แล้ว — หากเปลี่ยนที่อยู่ พิมพ์แจ้งใหม่ได้เลยครับ)`]
+      : []),
     ``,
     `รับยอดเบื้องต้นเรียบร้อย ขอบคุณที่อุดหนุนกันครับ`,
     `รอแอดมินตรวจสอบยอดและจัดส่งแล้วจะแจ้งไปนะครับ 📩`,
@@ -2259,6 +2321,7 @@ export async function handleIgDmWebhookEvent(
     slipRecipientName: slipMeta?.recipientName,
     dmSentOk: dmSendRes.ok,
     dmError: dmSendRes.error,
+    usedSavedAddress: usedSavedAddressFromDb,
     slipImageBuffer: slipBufForTelegram,
   }).catch(() => {});
 

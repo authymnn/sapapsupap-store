@@ -111,16 +111,16 @@ export function OrderDetailSlipModal({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
               <Receipt className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-              <h3 className="font-display text-sm font-black text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+              <h3 className="font-display text-sm font-bold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
                 ออเดอร์ #{order.orderId}
               </h3>
               <span
-                className={`rounded-full border px-2 py-0.5 text-[10.5px] font-bold ${statusClassName}`}
+                className={`rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${statusClassName}`}
               >
                 {statusLabel}
               </span>
               {order.status === "pending_payment" && remainingSec > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 font-mono text-[10.5px] font-black text-sky-900 dark:bg-sky-950/60 dark:text-sky-200">
+                <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 font-mono text-[10.5px] font-semibold text-sky-900 dark:bg-sky-950/60 dark:text-sky-200">
                   <Clock className="h-3 w-3" />
                   {String(Math.floor(remainingSec / 60)).padStart(2, "0")}:
                   {String(remainingSec % 60).padStart(2, "0")}
@@ -150,13 +150,13 @@ export function OrderDetailSlipModal({
             {/* Left: Slip Image + Verification Breakdown */}
             <div className="space-y-3 md:col-span-5">
               <div className="overflow-hidden rounded-2xl border border-[#E6E0D5] bg-[#FAF8F4] dark:border-[#2C2A26] dark:bg-[#141311]">
-                <div className="flex items-center justify-between border-b border-[#ECE6DC] px-3 py-2 text-[11px] font-extrabold text-[#181715] dark:border-[#282623] dark:text-stone-200">
+                <div className="flex items-center justify-between border-b border-[#ECE6DC] px-3 py-2 text-[11px] font-semibold text-[#181715] dark:border-[#282623] dark:text-stone-200">
                   <span>รูปสลิปการโอนเงิน</span>
                   {imgState === "loaded" && (
                     <button
                       type="button"
                       onClick={() => setZoomed(true)}
-                      className="inline-flex items-center gap-1 rounded-lg bg-white px-2 py-0.5 text-[10.5px] font-bold text-stone-700 ring-1 ring-[#DFD8CC] hover:text-[#181715] dark:bg-[#22201D] dark:text-stone-200 dark:ring-[#34312D]"
+                      className="inline-flex items-center gap-1 rounded-lg bg-white px-2 py-0.5 text-[10.5px] font-medium text-stone-700 ring-1 ring-[#DFD8CC] hover:text-[#181715] dark:bg-[#22201D] dark:text-stone-200 dark:ring-[#34312D]"
                     >
                       <ZoomIn className="h-3 w-3" />
                       <span>ขยายเต็มจอ</span>
@@ -168,7 +168,7 @@ export function OrderDetailSlipModal({
                   {order.status === "pending_payment" && !order.slip ? (
                     <div className="py-8 text-center text-xs text-stone-500 dark:text-stone-400">
                       <Clock className="mx-auto mb-2 h-8 w-8 text-sky-500" />
-                      <p className="font-bold text-[#181715] dark:text-stone-200">
+                      <p className="font-medium text-[#181715] dark:text-stone-200">
                         ลูกค้ากำลังอยู่ในขั้นตอนรอโอน
                       </p>
                       <p className="mt-1 text-[11px]">
@@ -178,7 +178,7 @@ export function OrderDetailSlipModal({
                   ) : imgState === "missing" ? (
                     <div className="py-8 text-center text-xs text-stone-500 dark:text-stone-400">
                       <ImageOff className="mx-auto mb-2 h-7 w-7 opacity-60" />
-                      <p className="font-bold text-stone-700 dark:text-stone-300">
+                      <p className="font-medium text-stone-700 dark:text-stone-300">
                         ไม่พบรูปสลิปในฐานข้อมูล
                       </p>
                       <p className="mt-1 px-2 text-[11px]">
@@ -210,7 +210,7 @@ export function OrderDetailSlipModal({
               {/* Slip Metadata */}
               {order.slip && (
                 <div className="space-y-1.5 rounded-2xl border border-emerald-200/80 bg-emerald-50/60 p-3 text-[11.5px] dark:border-emerald-800/60 dark:bg-emerald-950/30">
-                  <p className="flex items-center gap-1.5 font-extrabold text-emerald-900 dark:text-emerald-200">
+                  <p className="flex items-center gap-1.5 font-semibold text-emerald-900 dark:text-emerald-200">
                     <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                     <span>ข้อมูลการตรวจสลิป</span>
                   </p>
@@ -258,13 +258,13 @@ export function OrderDetailSlipModal({
             <div className="space-y-3 md:col-span-7">
               {/* Customer Info */}
               <div className="rounded-2xl border border-[#E6E0D5] bg-[#FAF8F4] p-3.5 text-xs dark:border-[#2C2A26] dark:bg-[#22201D]">
-                <p className="text-[10.5px] font-extrabold tracking-wide text-stone-500 uppercase dark:text-stone-400">
+                <p className="text-[10.5px] font-semibold tracking-wide text-stone-500 uppercase dark:text-stone-400">
                   ข้อมูลผู้รับ / จัดส่ง
                 </p>
-                <p className="mt-1 text-sm font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                <p className="mt-1 text-sm font-semibold text-[#181715] dark:text-[#F5F2EB]">
                   {order.customer.name}
                 </p>
-                <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-xs font-bold text-emerald-700 dark:text-emerald-400">
+                <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-xs font-medium text-emerald-700 dark:text-emerald-400">
                   <span className="inline-flex items-center gap-1">
                     <Phone className="h-3 w-3" />
                     {order.customer.phone}
@@ -300,7 +300,7 @@ export function OrderDetailSlipModal({
 
               {/* Ordered Items */}
               <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 text-xs dark:border-[#2C2A26] dark:bg-[#22201D]">
-                <p className="font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                <p className="font-semibold text-[#181715] dark:text-[#F5F2EB]">
                   รายการสินค้า ({order.items.length} ชิ้น)
                 </p>
                 <ul className="mt-2 space-y-2">
@@ -317,7 +317,7 @@ export function OrderDetailSlipModal({
                         />
                       )}
                       <div className="min-w-0 flex-1">
-                        <p className="truncate font-bold text-[#181715] dark:text-stone-100">
+                        <p className="truncate font-medium text-[#181715] dark:text-stone-100">
                           <span className="text-[#233754] dark:text-[#D5C5B2]">[{it.code}]</span>{" "}
                           {it.title}
                         </p>
@@ -327,14 +327,14 @@ export function OrderDetailSlipModal({
                         </p>
                       </div>
                       <div className="flex shrink-0 flex-col items-end gap-1">
-                        <span className="font-display font-black text-[#181715] dark:text-[#F5F2EB]">
+                        <span className="font-display font-semibold text-[#181715] dark:text-[#F5F2EB]">
                           ฿{it.price.toLocaleString()}
                         </span>
                         <a
                           href={it.igPermalink}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="inline-flex items-center gap-0.5 text-[10.5px] font-bold text-pink-600 hover:underline dark:text-pink-400"
+                          className="inline-flex items-center gap-0.5 text-[10.5px] font-medium text-pink-600 hover:underline dark:text-pink-400"
                         >
                           <span>โพสต์ IG</span>
                           <ExternalLink className="h-2.5 w-2.5" />
@@ -347,13 +347,13 @@ export function OrderDetailSlipModal({
                 <div className="mt-3 space-y-1 border-t border-[#ECE6DC] pt-2.5 text-xs dark:border-[#2C2A26]">
                   <div className="flex justify-between text-stone-600 dark:text-stone-400">
                     <span>ค่าสินค้า</span>
-                    <span className="font-display font-bold">฿{order.subtotal.toLocaleString()}</span>
+                    <span className="font-display font-medium">฿{order.subtotal.toLocaleString()}</span>
                   </div>
                   <div className="flex justify-between text-stone-600 dark:text-stone-400">
                     <span>ค่าส่งเหมา</span>
-                    <span className="font-display font-bold">+฿{order.shippingFee.toLocaleString()}</span>
+                    <span className="font-display font-medium">+฿{order.shippingFee.toLocaleString()}</span>
                   </div>
-                  <div className="flex justify-between text-sm font-black text-[#181715] dark:text-[#F5F2EB]">
+                  <div className="flex justify-between text-sm font-semibold text-[#181715] dark:text-[#F5F2EB]">
                     <span>ยอดโอนสุทธิ</span>
                     <span className="font-display text-emerald-700 dark:text-emerald-400">
                       ฿{order.grandTotal.toLocaleString()}
@@ -365,12 +365,12 @@ export function OrderDetailSlipModal({
               {/* Packing Preview */}
               <div className="rounded-2xl border border-[#E6E0D5] bg-[#FAF8F4] p-3 text-[11px] dark:border-[#2C2A26] dark:bg-[#22201D]">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-bold text-stone-500 dark:text-stone-400">ป้ายจ่าหน้า</span>
+                  <span className="font-medium text-stone-500 dark:text-stone-400">ป้ายจ่าหน้า</span>
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={onCopyLabel}
-                      className="inline-flex items-center gap-1 rounded-lg bg-white px-2 py-1 text-[10.5px] font-bold text-[#181715] ring-1 ring-[#DFD8CC] dark:bg-[#191816] dark:text-stone-200 dark:ring-[#34312D]"
+                      className="inline-flex items-center gap-1 rounded-lg bg-white px-2 py-1 text-[10.5px] font-medium text-[#181715] ring-1 ring-[#DFD8CC] dark:bg-[#191816] dark:text-stone-200 dark:ring-[#34312D]"
                     >
                       {copiedLabel ? (
                         <>
@@ -388,7 +388,7 @@ export function OrderDetailSlipModal({
                       type="button"
                       disabled={isSendingTg}
                       onClick={onSendTg}
-                      className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2 py-1 text-[10.5px] font-bold text-white disabled:opacity-50"
+                      className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2 py-1 text-[10.5px] font-medium text-white disabled:opacity-50"
                     >
                       {isSendingTg ? (
                         <Loader2 className="h-3 w-3 animate-spin" />
@@ -414,7 +414,7 @@ export function OrderDetailSlipModal({
               type="button"
               disabled={isBusy}
               onClick={() => onAction("cancel_release")}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-bold text-rose-700 transition hover:bg-rose-600 hover:text-white disabled:opacity-50 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2 text-xs font-medium text-rose-700 transition hover:bg-rose-600 hover:text-white disabled:opacity-50 dark:border-rose-800/70 dark:bg-rose-950/40 dark:text-rose-300"
             >
               {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <XCircle className="h-3.5 w-3.5" />}
               <span>ยกเลิก & คืนสต็อก</span>
@@ -425,7 +425,7 @@ export function OrderDetailSlipModal({
                 type="button"
                 disabled={isBusy}
                 onClick={() => onAction("resend_ig_dm")}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3.5 py-2 text-xs font-bold text-white disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-3.5 py-2 text-xs font-medium text-white disabled:opacity-50"
               >
                 {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MessageCircle className="h-3.5 w-3.5" />}
                 <span>ส่งแชทยืนยัน IG</span>
@@ -437,7 +437,7 @@ export function OrderDetailSlipModal({
                 type="button"
                 disabled={isBusy}
                 onClick={() => onAction("confirm_sold")}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:opacity-50"
               >
                 {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
                 <span>ยืนยัน SOLD</span>

@@ -201,6 +201,7 @@ export async function PATCH(req: Request) {
   // Default: update settings
   const patch: {
     enableCommentFBot?: boolean;
+    enablePublicCommentReply?: boolean;
     enableDmAutoSummary?: boolean;
     enable1hReminder?: boolean;
     enableAdminEchoConfirm?: boolean;
@@ -210,6 +211,9 @@ export async function PATCH(req: Request) {
 
   if (typeof body.enableCommentFBot === "boolean") {
     patch.enableCommentFBot = body.enableCommentFBot;
+  }
+  if (typeof body.enablePublicCommentReply === "boolean") {
+    patch.enablePublicCommentReply = body.enablePublicCommentReply;
   }
   if (typeof body.enableDmAutoSummary === "boolean") {
     patch.enableDmAutoSummary = body.enableDmAutoSummary;

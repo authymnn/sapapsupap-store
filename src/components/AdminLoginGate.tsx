@@ -51,12 +51,12 @@ export function AdminLoginGate() {
             </span>
           </div>
 
-          <div className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-[#F4F1EB] px-3 py-1 text-[11px] font-bold text-[#233754] dark:bg-[#24221F] dark:text-[#D5C5B2]">
+          <div className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-[#F4F1EB] px-3 py-1 text-[11px] font-medium text-[#233754] dark:bg-[#24221F] dark:text-[#D5C5B2]">
             <ShieldCheck className="h-3.5 w-3.5" />
             <span>พื้นที่เฉพาะแอดมินร้าน</span>
           </div>
 
-          <h1 className="mt-2.5 text-xl font-extrabold text-[#181715] sm:text-2xl dark:text-[#F5F2EB]">
+          <h1 className="mt-2.5 text-xl font-bold text-[#181715] sm:text-2xl dark:text-[#F5F2EB]">
             เข้าสู่ระบบหลังบ้าน
           </h1>
           <p className="mt-1 text-xs text-stone-500 sm:text-sm dark:text-stone-400">
@@ -68,7 +68,7 @@ export function AdminLoginGate() {
           <div>
             <label
               htmlFor="admin-password"
-              className="mb-1.5 block text-xs font-bold text-stone-700 dark:text-stone-300"
+              className="mb-1.5 block text-xs font-medium text-stone-700 dark:text-stone-300"
             >
               รหัสผ่านแอดมิน
             </label>
@@ -104,7 +104,7 @@ export function AdminLoginGate() {
           <button
             type="submit"
             disabled={submitting || !password.trim()}
-            className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#181715] px-4 py-3 text-sm font-bold text-white shadow-sm transition hover:bg-stone-800 disabled:opacity-50 dark:bg-[#F3EFE8] dark:text-[#111110] dark:hover:bg-white"
+            className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#181715] px-4 py-3 text-sm font-medium text-white shadow-sm transition hover:bg-stone-800 disabled:opacity-50 dark:bg-[#F3EFE8] dark:text-[#111110] dark:hover:bg-white"
           >
             <Lock className="h-4 w-4" />
             <span>{submitting ? "กำลังตรวจสอบรหัสผ่าน..." : "เข้าสู่ระบบหลังบ้าน"}</span>

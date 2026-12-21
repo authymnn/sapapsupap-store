@@ -1,5 +1,6 @@
 import {
   bulkImportIgCustomers,
+  findCustomerByIgHandle,
   getCachedCatalogFromDb,
   listIgCommentQueues,
   normalizeThaiPhone,
@@ -917,6 +918,18 @@ export async function scanConfirmedIgDmOrdersForBatch(
       let shipping = extractShippingFromMessages(ownerMsgsInWindow)?.parsed ?? null;
       if (!shipping) {
         shipping = extractShippingFromMessages(msgs)?.parsed ?? null;
+      }
+      // Returning customer fallback: if they replied "ที่อยู่เดิม" (address not in last 25 messages), look up Supabase!
+      if (!shipping && (igHandle || igScopedId)) {
+        const saved = await findCustomerByIgHandle(igHandle, igScopedId).catch(() => null);
+        if (saved && saved.name && saved.phone && saved.address) {
+          shipping = {
+            name: saved.name.trim(),
+            phone: saved.phone.trim(),
+            address: saved.address.replace(/\s*\/\s*$/, "").trim(),
+            postalCode: saved.postalCode?.trim() || undefined,
+          };
+        }
       }
       if (!shipping) continue;
 

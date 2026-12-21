@@ -396,7 +396,7 @@ export function ProductModal({
                               onClick={() => setPlayingVideoIdx(idx)}
                               className="absolute inset-0 flex items-center justify-center bg-black/20 transition hover:bg-black/30"
                             >
-                              <span className="inline-flex items-center gap-2 rounded-full bg-[#181715]/85 px-4 py-2.5 text-xs font-bold text-white shadow-xl ring-1 ring-white/25 backdrop-blur-xs">
+                              <span className="inline-flex items-center gap-2 rounded-full bg-[#181715]/85 px-4 py-2.5 text-xs font-medium text-white shadow-xl ring-1 ring-white/25 backdrop-blur-xs">
                                 <Play className="h-4 w-4 fill-white" />
                                 <span>กดเล่นวีดีโอนายแบบ</span>
                               </span>
@@ -411,16 +411,16 @@ export function ProductModal({
 
               <div className="pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-1.5">
                 <span
-                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold shadow-xs ${statusMeta.badgeClass}`}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium shadow-xs ${statusMeta.badgeClass}`}
                 >
                   <span className={`h-1.5 w-1.5 rounded-full ${statusMeta.dotClass}`} />
                   {statusMeta.label}
                 </span>
-                <span className="rounded-full bg-white/95 px-2.5 py-1 font-display text-[11px] font-extrabold text-[#233754] shadow-xs">
+                <span className="rounded-full bg-white/95 px-2.5 py-1 font-display text-[11px] font-semibold text-[#233754] shadow-xs">
                   {product.code}
                 </span>
                 {hasMultiImages ? (
-                  <span className="rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-bold text-white">
+                  <span className="rounded-full bg-black/65 px-2 py-0.5 text-[10px] font-medium text-white">
                     {activeImageIdx + 1}/{slides.length}
                   </span>
                 ) : loadingGallery ? (
@@ -468,7 +468,7 @@ export function ProductModal({
               {effectiveStatus === "sold" && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/25">
                   <div className="rounded-2xl bg-[#181715]/90 px-5 py-2.5 text-center text-white shadow-xl">
-                    <p className="font-display text-base font-extrabold tracking-widest">
+                    <p className="font-display text-base font-semibold tracking-widest">
                       SOLD OUT
                     </p>
                     <p className="mt-0.5 text-[11px] text-stone-300">
@@ -481,7 +481,7 @@ export function ProductModal({
               {isReserved && (
                 <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-amber-950/15">
                   <div className="rounded-2xl bg-amber-500/95 px-4 py-2 text-center text-white shadow-xl">
-                    <p className="text-sm font-extrabold">ติดจอง (มีคิวรอโอน)</p>
+                    <p className="text-sm font-semibold">ติดจอง (มีคิวรอโอน)</p>
                     <p className="mt-0.5 text-[11px] text-amber-50">
                       ทักแอดมินเพื่อสอบถาม / ต่อคิว
                     </p>
@@ -575,7 +575,7 @@ export function ProductModal({
               </h2>
 
               <div className="mt-1.5 flex items-baseline gap-2.5">
-                <span className="font-display text-2xl font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                <span className="font-display text-2xl font-semibold text-[#181715] dark:text-[#F5F2EB]">
                   {effectiveStatus === "sold"
                     ? "SOLD OUT"
                     : product.price
@@ -592,7 +592,7 @@ export function ProductModal({
                 <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-200">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
                   <div>
-                    <span className="font-bold">ตำหนิ:</span> {product.defectNote}
+                    <span className="font-medium">ตำหนิ:</span> {product.defectNote}
                   </div>
                 </div>
               ) : (
@@ -609,7 +609,7 @@ export function ProductModal({
                 <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs text-amber-950 dark:border-amber-700/70 dark:bg-amber-950/45 dark:text-amber-200">
                   <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
                   <div>
-                    <p className="font-extrabold">สินค้านี้ติดจองอยู่ (มีคิวรับ/รอโอน)</p>
+                    <p className="font-semibold">สินค้านี้ติดจองอยู่ (มีคิวรับ/รอโอน)</p>
                     <p className="mt-0.5 text-[11px] leading-relaxed">
                       ล็อกไม่ให้กดใส่ตะกร้าชั่วคราว สามารถกดปุ่มด้านล่างเพื่อ{" "}
                       <strong>ทักแอดมินสอบถาม / ขอต่อคิว</strong> ได้ครับ
@@ -644,7 +644,7 @@ export function ProductModal({
                       className="h-3.5 w-3.5 rounded-full border border-stone-300 dark:border-stone-600"
                       style={{ backgroundColor: product.colorHex }}
                     />
-                    <span className="text-xs font-bold text-[#181715] sm:text-sm dark:text-stone-100">
+                    <span className="text-xs font-medium text-[#181715] sm:text-sm dark:text-stone-100">
                       สี{product.color}
                     </span>
                   </div>
@@ -660,7 +660,7 @@ export function ProductModal({
                       ? "ขนาดเอว / ยาว"
                       : "ขนาดอก / ยาว"}
                   </p>
-                  <p className="mt-1 text-xs font-bold text-[#181715] sm:text-sm dark:text-stone-100">
+                  <p className="mt-1 text-xs font-medium text-[#181715] sm:text-sm dark:text-stone-100">
                     {product.size}
                   </p>
                 </div>
@@ -685,7 +685,7 @@ export function ProductModal({
                       </span>
                     )}
                   </div>
-                  <p className="mt-1 text-xs font-bold text-[#181715] sm:text-sm dark:text-stone-100">
+                  <p className="mt-1 text-xs font-medium text-[#181715] sm:text-sm dark:text-stone-100">
                     {product.measurements}
                   </p>
                   <p className="mt-0.5 text-[11px] text-stone-600 dark:text-stone-400">
@@ -771,7 +771,7 @@ export function ProductModal({
                 <button
                   type="button"
                   onClick={() => onToggleCart(product)}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-2xl border px-3.5 py-3 text-xs font-bold transition ${
+                  className={`inline-flex items-center justify-center gap-1.5 rounded-2xl border px-3.5 py-3 text-xs font-medium transition ${
                     inCart
                       ? "border-emerald-600 bg-emerald-600 text-white shadow-xs hover:bg-emerald-700"
                       : "border-[#181715] bg-white text-[#181715] hover:bg-[#181715] hover:text-white dark:border-[#F3EFE8] dark:bg-[#1F1E1B] dark:text-[#F3EFE8] dark:hover:bg-[#F3EFE8] dark:hover:text-[#111110]"
@@ -786,7 +786,7 @@ export function ProductModal({
                 <button
                   type="button"
                   onClick={() => onQuickWebPay(product)}
-                  className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-emerald-600 px-4 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-emerald-700"
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700"
                 >
                   <QrCode className="h-4 w-4" />
                   <span>จ่ายเลย (QR)</span>
@@ -797,7 +797,7 @@ export function ProductModal({
                 type="button"
                 onClick={handleOrderViaIg}
                 disabled={effectiveStatus === "sold"}
-                className={`flex flex-1 items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-bold text-white shadow-sm transition ${
+                className={`flex flex-1 items-center justify-center gap-2 rounded-2xl px-4 py-3 text-sm font-medium text-white shadow-sm transition ${
                   effectiveStatus === "sold"
                     ? "cursor-not-allowed bg-stone-500"
                     : isReserved
@@ -846,7 +846,7 @@ export function ProductModal({
             <button
               type="button"
               onClick={() => onToggleCart(product)}
-              className={`inline-flex h-11 shrink-0 items-center justify-center gap-1 rounded-2xl border px-3 text-xs font-bold transition ${
+              className={`inline-flex h-11 shrink-0 items-center justify-center gap-1 rounded-2xl border px-3 text-xs font-medium transition ${
                 inCart
                   ? "border-emerald-600 bg-emerald-600 text-white shadow-xs"
                   : "border-[#181715] bg-white text-[#181715] dark:border-[#F3EFE8] dark:bg-[#22201D] dark:text-[#F3EFE8]"
@@ -861,7 +861,7 @@ export function ProductModal({
             <button
               type="button"
               onClick={() => onQuickWebPay(product)}
-              className="flex h-11 flex-1 items-center justify-center gap-1 rounded-2xl bg-emerald-600 px-3 text-xs font-extrabold text-white shadow-sm"
+              className="flex h-11 flex-1 items-center justify-center gap-1 rounded-2xl bg-emerald-600 px-3 text-xs font-semibold text-white shadow-sm"
             >
               <QrCode className="h-4 w-4 shrink-0" />
               <span className="truncate">จ่ายเลย QR</span>
@@ -872,7 +872,7 @@ export function ProductModal({
             type="button"
             onClick={handleOrderViaIg}
             disabled={effectiveStatus === "sold"}
-            className={`flex h-11 flex-1 items-center justify-center gap-1 rounded-2xl px-3 text-xs font-bold text-white shadow-sm ${
+            className={`flex h-11 flex-1 items-center justify-center gap-1 rounded-2xl px-3 text-xs font-medium text-white shadow-sm ${
               effectiveStatus === "sold"
                 ? "cursor-not-allowed bg-stone-500"
                 : isReserved

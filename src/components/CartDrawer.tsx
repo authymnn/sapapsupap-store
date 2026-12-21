@@ -856,7 +856,7 @@ export function CartDrawer({
               )}
             </span>
             <div>
-              <h2 className="text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+              <h2 className="text-sm font-bold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
                 {step === "cart" && `ตะกร้าสินค้า (${items.length} ชิ้น)`}
                 {step === "customer" && "กรอกข้อมูลจัดส่ง (1/2)"}
                 {step === "payment" && "สแกน QR จ่ายเงิน & แนบสลิป (2/2)"}
@@ -878,7 +878,7 @@ export function CartDrawer({
               <button
                 type="button"
                 onClick={onClearCart}
-                className="rounded-full px-2.5 py-1 text-[11px] font-bold text-rose-600 transition hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50"
+                className="rounded-full px-2.5 py-1 text-[11px] font-medium text-rose-600 transition hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/50"
               >
                 ล้างตะกร้า
               </button>
@@ -902,14 +902,14 @@ export function CartDrawer({
                 <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-600 text-white shadow-sm">
                   <CheckCircle2 className="h-7 w-7" />
                 </div>
-                <h3 className="mt-2.5 text-base font-extrabold text-emerald-950 dark:text-emerald-200">
+                <h3 className="mt-2.5 text-base font-bold text-emerald-950 dark:text-emerald-200">
                   ได้รับออเดอร์และสลิปแล้วครับ!
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-emerald-800 dark:text-emerald-300">
                   ส่งรายการสินค้า รูปสลิป และที่อยู่จัดส่งให้แอดมินเรียบร้อยแล้ว
                   พร้อมล็อกสินค้าบนหน้าเว็บไว้ให้คุณแล้วครับ
                 </p>
-                <div className="mt-3 inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-xs font-extrabold text-[#181715] shadow-2xs dark:bg-[#1F1E1B] dark:text-[#F5F2EB]">
+                <div className="mt-3 inline-flex items-center gap-2 rounded-full bg-white px-3.5 py-1.5 text-xs font-semibold text-[#181715] shadow-2xs dark:bg-[#1F1E1B] dark:text-[#F5F2EB]">
                   <span>ออเดอร์ #{completedOrder.orderId}</span>
                   <span className="text-stone-300">|</span>
                   <span className="text-emerald-700 dark:text-emerald-400">
@@ -933,7 +933,7 @@ export function CartDrawer({
               <div className="rounded-2xl border-2 border-pink-300 bg-gradient-to-br from-pink-50/80 via-white to-amber-50/70 p-3.5 text-xs shadow-xs dark:border-pink-800/70 dark:from-pink-950/35 dark:via-[#1F1E1B] dark:to-amber-950/25">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <p className="text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                    <p className="text-xs font-semibold text-[#181715] dark:text-[#F5F2EB]">
                       📌 ขั้นตอนสุดท้าย: โปรดทักยืนยันกับแอดมินใน IG อีกครั้ง
                     </p>
                     <p className="mt-1 text-[11px] leading-relaxed text-stone-700 dark:text-stone-300">
@@ -946,13 +946,13 @@ export function CartDrawer({
 
                 <div className="mt-2.5 rounded-xl border border-stone-200 bg-white/95 p-2.5 dark:border-[#34312D] dark:bg-[#171614]">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-bold text-stone-500 dark:text-stone-400">
+                    <span className="text-[10px] font-medium text-stone-500 dark:text-stone-400">
                       ข้อความยืนยันออเดอร์ (ก๊อปส่งในแชท IG)
                     </span>
                     <button
                       type="button"
                       onClick={handleCopyConfirmOnly}
-                      className="inline-flex items-center gap-1 text-[11px] font-extrabold text-pink-700 hover:underline dark:text-pink-400"
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-pink-700 hover:underline dark:text-pink-400"
                     >
                       {copiedConfirm ? (
                         <>
@@ -973,7 +973,7 @@ export function CartDrawer({
                 </div>
 
                 {completedOrder.igDmSent && (
-                  <p className="mt-2 rounded-xl bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
+                  <p className="mt-2 rounded-xl bg-emerald-50 px-2.5 py-1.5 text-[11px] font-medium text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300">
                     ✅ ระบบส่งสรุปยอดเข้าแชท IG @{igUsername} ให้อัตโนมัติด้วยแล้ว (หรือกดทักยืนยันซ้ำได้เลย)
                   </p>
                 )}
@@ -981,7 +981,7 @@ export function CartDrawer({
 
               {/* Verified Slip Details */}
               <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 text-xs dark:border-[#2B2926] dark:bg-[#1F1E1B]">
-                <p className="font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                <p className="font-semibold text-[#181715] dark:text-[#F5F2EB]">
                   ผลการตรวจสอบสลิป & สถานะจอง
                 </p>
                 <div className="mt-2 space-y-1 text-stone-600 dark:text-stone-300">
@@ -1015,7 +1015,7 @@ export function CartDrawer({
 
               {/* Customer Shipping Summary (Shop Packing Format) */}
               <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 text-xs dark:border-[#2B2926] dark:bg-[#1F1E1B]">
-                <p className="font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                <p className="font-semibold text-[#181715] dark:text-[#F5F2EB]">
                   ที่อยู่จัดส่ง (บันทึกไว้ใช้รอบหน้าแล้ว)
                 </p>
                 <div className="mt-1.5 space-y-1 text-stone-600 dark:text-stone-300">
@@ -1029,7 +1029,7 @@ export function CartDrawer({
                       : ""}{" "}
                     {completedOrder.customer.phone}
                   </p>
-                  <p className="font-display text-[11px] font-bold text-[#233754] dark:text-[#D5C5B2]">
+                  <p className="font-display text-[11px] font-medium text-[#233754] dark:text-[#D5C5B2]">
                     {completedOrder.items.map((i) => i.code).join(", ")}
                   </p>
                 </div>
@@ -1037,7 +1037,7 @@ export function CartDrawer({
 
               {/* Ordered Items */}
               <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 text-xs dark:border-[#2B2926] dark:bg-[#1F1E1B]">
-                <p className="font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                <p className="font-semibold text-[#181715] dark:text-[#F5F2EB]">
                   สินค้าที่สั่ง ({completedOrder.items.length} ชิ้น)
                 </p>
                 <ul className="mt-2 space-y-1.5">
@@ -1049,7 +1049,7 @@ export function CartDrawer({
                       <span className="truncate">
                         <strong>[{it.code}]</strong> {it.title}
                       </span>
-                      <span className="shrink-0 font-display font-bold text-[#181715] dark:text-stone-100">
+                      <span className="shrink-0 font-display font-medium text-[#181715] dark:text-stone-100">
                         ฿{it.price.toLocaleString()}
                       </span>
                     </li>
@@ -1062,14 +1062,14 @@ export function CartDrawer({
               <button
                 type="button"
                 onClick={onClose}
-                className="inline-flex items-center justify-center rounded-2xl border border-[#D8D0C3] bg-[#FAF8F4] px-3.5 py-3 text-xs font-bold text-[#181715] transition hover:border-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                className="inline-flex items-center justify-center rounded-2xl border border-[#D8D0C3] bg-[#FAF8F4] px-3.5 py-3 text-xs font-medium text-[#181715] transition hover:border-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
               >
                 ปิด
               </button>
               <button
                 type="button"
                 onClick={handleCopyAndOpenConfirmIg}
-                className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-4 py-3 text-xs font-extrabold text-white shadow-sm transition hover:brightness-105 sm:text-sm"
+                className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-4 py-3 text-xs font-semibold text-white shadow-sm transition hover:brightness-105 sm:text-sm"
               >
                 <MessageCircle className="h-4 w-4 shrink-0" />
                 <span>
@@ -1097,10 +1097,10 @@ export function CartDrawer({
                 <Clock className="mt-0.5 h-4 w-4 shrink-0" />
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-extrabold">
+                    <span className="font-semibold">
                       สถานะ: รอโอน · ล็อกสินค้าให้คุณแล้ว
                     </span>
-                    <span className="rounded-full bg-white/90 px-2.5 py-0.5 font-mono text-xs font-black text-[#181715] ring-1 ring-black/10 dark:bg-[#191816] dark:text-[#F5F2EB] dark:ring-white/15">
+                    <span className="rounded-full bg-white/90 px-2.5 py-0.5 font-mono text-xs font-semibold text-[#181715] ring-1 ring-black/10 dark:bg-[#191816] dark:text-[#F5F2EB] dark:ring-white/15">
                       {String(Math.floor(remainingSec / 60)).padStart(2, "0")}:
                       {String(remainingSec % 60).padStart(2, "0")}
                     </span>
@@ -1113,7 +1113,7 @@ export function CartDrawer({
 
               {/* Amount + Account Card */}
               <div className="rounded-2xl border border-emerald-200 bg-white p-4 text-center shadow-2xs dark:border-emerald-900/60 dark:bg-[#1F1E1B]">
-                <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                <div className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-medium text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
                   <ShieldCheck className="h-3.5 w-3.5" />
                   <span>
                     {useOriginalQr
@@ -1122,10 +1122,10 @@ export function CartDrawer({
                   </span>
                 </div>
 
-                <p className="mt-2 font-display text-3xl font-black tracking-tight text-[#181715] dark:text-[#F5F2EB]">
+                <p className="mt-2 font-display text-3xl font-semibold tracking-tight text-[#181715] dark:text-[#F5F2EB]">
                   ฿{createdOrder.grandTotal.toLocaleString()}.00
                 </p>
-                <p className="mt-0.5 text-xs font-bold text-stone-700 dark:text-stone-300">
+                <p className="mt-0.5 text-xs font-medium text-stone-700 dark:text-stone-300">
                   {createdOrder.payment.merchantName} ({createdOrder.payment.accountHolder})
                 </p>
 
@@ -1143,7 +1143,7 @@ export function CartDrawer({
                   <button
                     type="button"
                     onClick={handleDownloadQr}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#181715] px-3.5 py-2 text-xs font-bold text-white transition hover:bg-stone-800 dark:bg-[#F3EFE8] dark:text-[#111110]"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-[#181715] px-3.5 py-2 text-xs font-medium text-white transition hover:bg-stone-800 dark:bg-[#F3EFE8] dark:text-[#111110]"
                   >
                     <Download className="h-3.5 w-3.5" />
                     <span>บันทึกรูป QR</span>
@@ -1164,7 +1164,7 @@ export function CartDrawer({
               <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 dark:border-[#2B2926] dark:bg-[#1F1E1B]">
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <p className="text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                    <p className="text-xs font-semibold text-[#181715] dark:text-[#F5F2EB]">
                       แนบสลิปการโอนเงิน (ตรวจสอบยอดและเวลาอัตโนมัติ)
                     </p>
                     <p className="text-[11px] text-stone-500 dark:text-stone-400">
@@ -1192,7 +1192,7 @@ export function CartDrawer({
                     className="mt-2.5 flex w-full flex-col items-center justify-center gap-1.5 rounded-2xl border-2 border-dashed border-[#D8D0C3] bg-[#FAF8F4] px-4 py-6 text-center transition hover:border-emerald-500 hover:bg-emerald-50/40 dark:border-[#3A3732] dark:bg-[#252320] dark:hover:border-emerald-600"
                   >
                     <ImagePlus className="h-7 w-7 text-stone-400 dark:text-stone-500" />
-                    <span className="text-xs font-bold text-[#181715] dark:text-stone-100">
+                    <span className="text-xs font-medium text-[#181715] dark:text-stone-100">
                       กดเพื่อเลือกรูปสลิปโอนเงิน
                     </span>
                     <span className="text-[11px] text-stone-500 dark:text-stone-400">
@@ -1218,7 +1218,7 @@ export function CartDrawer({
                       <div className="min-w-0 flex-1">
                         {inspectingSlip ? (
                           <>
-                            <p className="flex items-center gap-1.5 text-xs font-extrabold text-sky-900 dark:text-sky-200">
+                            <p className="flex items-center gap-1.5 text-xs font-semibold text-sky-900 dark:text-sky-200">
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
                               <span>กำลังตรวจสอบสลิป...</span>
                             </p>
@@ -1228,7 +1228,7 @@ export function CartDrawer({
                           </>
                         ) : slipPassed ? (
                           <>
-                            <p className="flex items-center gap-1 text-xs font-extrabold text-emerald-800 dark:text-emerald-200">
+                            <p className="flex items-center gap-1 text-xs font-semibold text-emerald-800 dark:text-emerald-200">
                               <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
                               <span>ตรวจสอบสลิปผ่านครบทุกข้อ!</span>
                             </p>
@@ -1256,7 +1256,7 @@ export function CartDrawer({
                           </>
                         ) : (
                           <>
-                            <p className="flex items-center gap-1 text-xs font-extrabold text-rose-800 dark:text-rose-200">
+                            <p className="flex items-center gap-1 text-xs font-semibold text-rose-800 dark:text-rose-200">
                               <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
                               <span>ตรวจสอบสลิปไม่ผ่าน</span>
                             </p>
@@ -1292,7 +1292,7 @@ export function CartDrawer({
                           <button
                             type="button"
                             onClick={() => slipInputRef.current?.click()}
-                            className="mt-1.5 inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-[#181715] ring-1 ring-stone-300 transition hover:bg-stone-100 dark:bg-[#22201D] dark:text-stone-100 dark:ring-stone-600"
+                            className="mt-1.5 inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-[#181715] ring-1 ring-stone-300 transition hover:bg-stone-100 dark:bg-[#22201D] dark:text-stone-100 dark:ring-stone-600"
                           >
                             <span>{slipPassed ? "เปลี่ยนรูปสลิป" : "แนบสลิปใหม่"}</span>
                           </button>
@@ -1312,7 +1312,7 @@ export function CartDrawer({
 
               {/* Mini Order Recap */}
               <div className="rounded-2xl border border-[#E6E0D5] bg-white px-3.5 py-2.5 text-[11px] text-stone-600 dark:border-[#2B2926] dark:bg-[#1F1E1B] dark:text-stone-300">
-                <p className="font-bold text-[#181715] dark:text-stone-100">
+                <p className="font-medium text-[#181715] dark:text-stone-100">
                   ส่งถึง: {createdOrder.customer.name} ({createdOrder.customer.phone})
                 </p>
                 <p className="mt-0.5 line-clamp-2">{createdOrder.customer.address}</p>
@@ -1324,7 +1324,7 @@ export function CartDrawer({
                 type="button"
                 disabled={submittingSlip || inspectingSlip || !slipFile || !slipPassed}
                 onClick={handleSubmitSlip}
-                className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {inspectingSlip ? (
                   <>
@@ -1362,21 +1362,21 @@ export function CartDrawer({
               {/* Compact Order Total Banner */}
               <div className="flex items-center justify-between rounded-2xl border border-[#E6E0D5] bg-white px-3.5 py-2.5 text-xs dark:border-[#2B2926] dark:bg-[#1F1E1B]">
                 <div>
-                  <span className="font-bold text-[#181715] dark:text-[#F5F2EB]">
+                  <span className="font-medium text-[#181715] dark:text-[#F5F2EB]">
                     สินค้า {items.length} ชิ้น + ส่งเหมา {FLAT_SHIPPING_FEE}฿
                   </span>
                   <p className="mt-0.5 text-[11px] text-stone-500 dark:text-stone-400">
                     {items.map((i) => i.code).join(", ")}
                   </p>
                 </div>
-                <span className="font-display text-base font-black text-emerald-700 dark:text-emerald-400">
+                <span className="font-display text-base font-semibold text-emerald-700 dark:text-emerald-400">
                   ฿{summary.grandTotal.toLocaleString()}
                 </span>
               </div>
 
               {/* Phone with Returning Customer Auto-Lookup */}
               <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 dark:border-[#2B2926] dark:bg-[#1F1E1B]">
-                <label className="flex items-center gap-1.5 text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                <label className="flex items-center gap-1.5 text-xs font-semibold text-[#181715] dark:text-[#F5F2EB]">
                   <Phone className="h-3.5 w-3.5 text-emerald-600" />
                   <span>เบอร์โทรศัพท์ (ลูกค้าเดิมกรอกเบอร์ขึ้นข้อมูลเลย) *</span>
                 </label>
@@ -1389,13 +1389,13 @@ export function CartDrawer({
                     onChange={(e) => setPhone(cleanThaiPhoneDigits(e.target.value))}
                     placeholder="0812345678"
                     maxLength={10}
-                    className="w-full rounded-xl border border-[#D8D0C3] bg-[#FAF8F4] px-3 py-2.5 font-display text-sm font-bold tracking-wider text-[#181715] focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-[#34312D] dark:bg-[#252320] dark:text-stone-100"
+                    className="w-full rounded-xl border border-[#D8D0C3] bg-[#FAF8F4] px-3 py-2.5 font-display text-sm font-medium tracking-wider text-[#181715] focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-[#34312D] dark:bg-[#252320] dark:text-stone-100"
                   />
                   <button
                     type="button"
                     disabled={lookingUpPhone || cleanThaiPhoneDigits(phone).length < 10}
                     onClick={() => void lookupCustomerByPhone(phone, false)}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#D8D0C3] bg-[#FAF8F4] px-3 py-2.5 text-xs font-bold text-[#181715] transition hover:border-[#181715] disabled:opacity-50 dark:border-[#34312D] dark:bg-[#252320] dark:text-stone-100"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#D8D0C3] bg-[#FAF8F4] px-3 py-2.5 text-xs font-medium text-[#181715] transition hover:border-[#181715] disabled:opacity-50 dark:border-[#34312D] dark:bg-[#252320] dark:text-stone-100"
                   >
                     {lookingUpPhone ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1407,7 +1407,7 @@ export function CartDrawer({
                 </div>
 
                 {foundCustomerInfo && (
-                  <div className="mt-2 flex items-center gap-1.5 rounded-xl bg-emerald-50 px-2.5 py-1.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                  <div className="mt-2 flex items-center gap-1.5 rounded-xl bg-emerald-50 px-2.5 py-1.5 text-[11px] font-medium text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
                     <Sparkles className="h-3.5 w-3.5 shrink-0" />
                     <span>
                       พบข้อมูลลูกค้าเดิม
@@ -1429,7 +1429,7 @@ export function CartDrawer({
               {/* Name & Address */}
               <div className="space-y-3 rounded-2xl border border-[#E6E0D5] bg-white p-3.5 dark:border-[#2B2926] dark:bg-[#1F1E1B]">
                 <div>
-                  <label className="flex items-center gap-1.5 text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                  <label className="flex items-center gap-1.5 text-xs font-semibold text-[#181715] dark:text-[#F5F2EB]">
                     <User className="h-3.5 w-3.5 text-stone-500" />
                     <span>ชื่อ-นามสกุล ผู้รับ *</span>
                   </label>
@@ -1444,7 +1444,7 @@ export function CartDrawer({
                 </div>
 
                 <div>
-                  <label className="flex items-center gap-1.5 text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                  <label className="flex items-center gap-1.5 text-xs font-semibold text-[#181715] dark:text-[#F5F2EB]">
                     <MapPin className="h-3.5 w-3.5 text-stone-500" />
                     <span>ที่อยู่จัดส่งแบบละเอียด *</span>
                   </label>
@@ -1459,7 +1459,7 @@ export function CartDrawer({
                 </div>
 
                 <div>
-                  <label className="flex items-center justify-between text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                  <label className="flex items-center justify-between text-xs font-semibold text-[#181715] dark:text-[#F5F2EB]">
                     <span>รหัสไปรษณีย์ (5 หลัก) *</span>
                     <span className="text-[10.5px] font-semibold text-rose-600 dark:text-rose-400">
                       บังคับกรอก
@@ -1473,13 +1473,13 @@ export function CartDrawer({
                     value={postalCode}
                     onChange={(e) => setPostalCode(e.target.value.replace(/\D/g, "").slice(0, 5))}
                     placeholder="เช่น 10310, 45130"
-                    className="mt-1 w-full rounded-xl border border-[#D8D0C3] bg-[#FAF8F4] px-3 py-2 font-display text-sm font-bold tracking-widest text-[#181715] focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-[#34312D] dark:bg-[#252320] dark:text-stone-100"
+                    className="mt-1 w-full rounded-xl border border-[#D8D0C3] bg-[#FAF8F4] px-3 py-2 font-display text-sm font-medium tracking-widest text-[#181715] focus:border-emerald-600 focus:bg-white focus:outline-none dark:border-[#34312D] dark:bg-[#252320] dark:text-stone-100"
                   />
                 </div>
 
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   <div>
-                    <label className="block text-[11px] font-bold text-stone-600 dark:text-stone-400">
+                    <label className="block text-[11px] font-medium text-stone-600 dark:text-stone-400">
                       ชื่อ IG ของคุณ (ไม่บังคับ)
                     </label>
                     <input
@@ -1491,7 +1491,7 @@ export function CartDrawer({
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-bold text-stone-600 dark:text-stone-400">
+                    <label className="block text-[11px] font-medium text-stone-600 dark:text-stone-400">
                       หมายเหตุ (ไม่บังคับ)
                     </label>
                     <input
@@ -1517,7 +1517,7 @@ export function CartDrawer({
               <button
                 type="submit"
                 disabled={creatingOrder || !summary.canWebPay}
-                className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-55"
+                className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-55"
               >
                 {creatingOrder ? (
                   <>
@@ -1556,7 +1556,7 @@ export function CartDrawer({
               )}
               {items.length === 0 ? (
                 <div className="py-12 text-center">
-                  <p className="text-sm font-bold text-stone-700 dark:text-stone-300">
+                  <p className="text-sm font-medium text-stone-700 dark:text-stone-300">
                     ยังไม่มีสินค้าในตะกร้า
                   </p>
                   <p className="mt-1 text-xs text-stone-500 dark:text-stone-400">
@@ -1593,14 +1593,14 @@ export function CartDrawer({
                             }}
                             className="h-full w-full object-cover"
                           />
-                          <span className="absolute top-0.5 left-0.5 rounded bg-black/70 px-1 text-[9px] font-bold text-white">
+                          <span className="absolute top-0.5 left-0.5 rounded bg-black/70 px-1 text-[9px] font-medium text-white">
                             {idx + 1}
                           </span>
                         </button>
 
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-1.5">
-                            <span className="rounded bg-[#F4F1EB] px-1.5 py-0.5 font-display text-[10px] font-extrabold text-[#233754] dark:bg-[#2B2926] dark:text-[#D5C5B2]">
+                            <span className="rounded bg-[#F4F1EB] px-1.5 py-0.5 font-display text-[10px] font-semibold text-[#233754] dark:bg-[#2B2926] dark:text-[#D5C5B2]">
                               {item.code}
                             </span>
                             <span className="inline-flex items-center gap-1 text-[10px] text-stone-500 dark:text-stone-400">
@@ -1618,7 +1618,7 @@ export function CartDrawer({
                               onClose();
                               onOpenProduct(item);
                             }}
-                            className="mt-0.5 block w-full truncate text-left text-xs font-bold text-[#181715] hover:underline dark:text-[#F5F2EB]"
+                            className="mt-0.5 block w-full truncate text-left text-xs font-medium text-[#181715] hover:underline dark:text-[#F5F2EB]"
                           >
                             {item.title}
                           </button>
@@ -1627,7 +1627,7 @@ export function CartDrawer({
                             <span className="truncate text-[11px] text-stone-500 dark:text-stone-400">
                               {item.size}
                             </span>
-                            <span className="shrink-0 font-display text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                            <span className="shrink-0 font-display text-xs font-semibold text-[#181715] dark:text-[#F5F2EB]">
                               {item.price ? `฿${item.price.toLocaleString()}` : "DM"}
                             </span>
                           </div>
@@ -1661,7 +1661,7 @@ export function CartDrawer({
                   <div className="rounded-2xl border border-[#E6E0D5] bg-white p-3.5 text-xs dark:border-[#2B2926] dark:bg-[#1F1E1B]">
                     <div className="flex items-center justify-between text-stone-600 dark:text-stone-400">
                       <span>ราคาสินค้า ({items.length} ชิ้น)</span>
-                      <span className="font-bold text-[#181715] dark:text-stone-100">
+                      <span className="font-medium text-[#181715] dark:text-stone-100">
                         {summary.subtotal > 0
                           ? `฿${summary.subtotal.toLocaleString()}`
                           : "สอบถามทาง DM"}
@@ -1674,7 +1674,7 @@ export function CartDrawer({
                       </span>
                     </div>
                     {summary.grandTotal > 0 && (
-                      <div className="mt-2 flex items-center justify-between border-t border-[#EFECE5] pt-2 text-sm font-extrabold text-[#181715] dark:border-[#2E2C28] dark:text-[#F5F2EB]">
+                      <div className="mt-2 flex items-center justify-between border-t border-[#EFECE5] pt-2 text-sm font-semibold text-[#181715] dark:border-[#2E2C28] dark:text-[#F5F2EB]">
                         <span>ยอดรวมสุทธิ</span>
                         <span className="font-display text-base">
                           ฿{summary.grandTotal.toLocaleString()}
@@ -1685,7 +1685,7 @@ export function CartDrawer({
 
                   {/* 2-Option Payment Selector */}
                   <div>
-                    <p className="mb-1.5 text-[11px] font-extrabold text-stone-600 dark:text-stone-400">
+                    <p className="mb-1.5 text-[11px] font-semibold text-stone-600 dark:text-stone-400">
                       เลือกวิธีสั่งซื้อ / ชำระเงิน
                     </p>
                     <div className="grid grid-cols-2 gap-2">
@@ -1698,7 +1698,7 @@ export function CartDrawer({
                             : "border-[#E6E0D5] bg-white hover:border-stone-400 dark:border-[#2E2C28] dark:bg-[#1F1E1B]"
                         }`}
                       >
-                        <span className="absolute top-2 right-2 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                        <span className="absolute top-2 right-2 rounded-full bg-emerald-600 px-1.5 py-0.5 text-[9px] font-semibold text-white">
                           เร็วสุด
                         </span>
                         <span
@@ -1710,7 +1710,7 @@ export function CartDrawer({
                         >
                           <QrCode className="h-4 w-4" />
                         </span>
-                        <p className="mt-2 text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                        <p className="mt-2 text-xs font-semibold text-[#181715] dark:text-[#F5F2EB]">
                           จ่ายเลยผ่านเว็บ
                         </p>
                         <p className="mt-0.5 text-[10.5px] leading-snug text-stone-500 dark:text-stone-400">
@@ -1736,7 +1736,7 @@ export function CartDrawer({
                         >
                           <MessageCircle className="h-4 w-4" />
                         </span>
-                        <p className="mt-2 text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                        <p className="mt-2 text-xs font-semibold text-[#181715] dark:text-[#F5F2EB]">
                           จ่ายผ่านแอดมิน IG
                         </p>
                         <p className="mt-0.5 text-[10.5px] leading-snug text-stone-500 dark:text-stone-400">
@@ -1760,7 +1760,7 @@ export function CartDrawer({
                         </div>
                       ) : (
                         <div className="space-y-1 text-[11px] text-stone-600 dark:text-stone-300">
-                          <p className="font-bold text-emerald-800 dark:text-emerald-300">
+                          <p className="font-medium text-emerald-800 dark:text-emerald-300">
                             ขั้นตอนจ่ายผ่านเว็บ (ไม่เกิน 1 นาที):
                           </p>
                           <p>1. กรอกเบอร์โทร + ชื่อ + ที่อยู่ (รอบหน้ากรอกแค่เบอร์จะขึ้นอัตโนมัติ)</p>
@@ -1772,7 +1772,7 @@ export function CartDrawer({
                   ) : (
                     <div className="rounded-2xl border border-stone-200/80 bg-white p-3 dark:border-[#2E2C28] dark:bg-[#1F1E1B]">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="text-[10px] font-bold text-stone-500 dark:text-stone-400">
+                        <span className="text-[10px] font-medium text-stone-500 dark:text-stone-400">
                           {readyRef
                             ? `พร้อมส่งเข้าแชท IG อัตโนมัติ (${readyRef}) + คัดลอกสำรอง`
                             : "ข้อความพร้อมลิงก์ทุกชิ้น (คัดลอกอัตโนมัติเมื่อกดไปแชท IG)"}
@@ -1780,7 +1780,7 @@ export function CartDrawer({
                         <button
                           type="button"
                           onClick={handleCopyOnly}
-                          className="inline-flex items-center gap-1 text-[11px] font-bold text-[#181715] hover:underline dark:text-stone-200"
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[#181715] hover:underline dark:text-stone-200"
                         >
                           {copied ? (
                             <>
@@ -1817,7 +1817,7 @@ export function CartDrawer({
                       setFormError(null);
                       setStep("customer");
                     }}
-                    className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 py-3 text-sm font-extrabold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-55"
+                    className="flex flex-1 items-center justify-center gap-2 rounded-2xl bg-emerald-600 px-4 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-55"
                   >
                     <QrCode className="h-4 w-4" />
                     <span>
@@ -1830,7 +1830,7 @@ export function CartDrawer({
                     <button
                       type="button"
                       onClick={handleCopyOnly}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-[#D8D0C3] bg-[#FAF8F4] px-3.5 py-3 text-xs font-bold text-[#181715] transition hover:border-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
+                      className="inline-flex items-center justify-center gap-1.5 rounded-2xl border border-[#D8D0C3] bg-[#FAF8F4] px-3.5 py-3 text-xs font-medium text-[#181715] transition hover:border-[#181715] dark:border-[#34312D] dark:bg-[#22201D] dark:text-stone-100"
                     >
                       {copied ? (
                         <Check className="h-4 w-4 text-emerald-500" />
@@ -1843,7 +1843,7 @@ export function CartDrawer({
                     <button
                       type="button"
                       onClick={handleOrderAllOnIg}
-                      className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-4 py-3 text-xs font-extrabold text-white shadow-sm transition hover:brightness-105 sm:text-sm"
+                      className="flex flex-1 items-center justify-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#833AB4] via-[#E1306C] to-[#F77737] px-4 py-3 text-xs font-semibold text-white shadow-sm transition hover:brightness-105 sm:text-sm"
                     >
                       <MessageCircle className="h-4 w-4" />
                       <span>ส่งรายการเข้าแชท IG ({items.length} ชิ้น)</span>

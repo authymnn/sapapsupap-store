@@ -242,19 +242,19 @@ export function CustomerDetailModal({
         <div className="flex items-start justify-between gap-2 border-b border-[#ECE6DC] px-4 py-3.5 dark:border-[#2C2A26]">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
-              <h3 className="truncate text-sm font-extrabold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
+              <h3 className="truncate text-sm font-bold text-[#181715] sm:text-base dark:text-[#F5F2EB]">
                 {name}
               </h3>
-              <span className="rounded-full bg-[#FAF8F4] px-2 py-0.5 text-[10.5px] font-extrabold text-[#181715] ring-1 ring-[#E6E0D5] dark:bg-[#24221F] dark:text-stone-200 dark:ring-[#34312D]">
+              <span className="rounded-full bg-[#FAF8F4] px-2 py-0.5 text-[10.5px] font-semibold text-[#181715] ring-1 ring-[#E6E0D5] dark:bg-[#24221F] dark:text-stone-200 dark:ring-[#34312D]">
                 {customer.orderCount} ครั้ง · {customer.itemCount ?? customer.orderCount} ตัว
               </span>
               {grandTotalSpent > 0 && (
-                <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-display text-[10.5px] font-black text-emerald-800 ring-1 ring-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-800/70">
+                <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-display text-[10.5px] font-semibold text-emerald-800 ring-1 ring-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-800/70">
                   รวม ฿{grandTotalSpent.toLocaleString()}
                 </span>
               )}
             </div>
-            <p className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-xs font-bold text-emerald-700 dark:text-emerald-400">
+            <p className="mt-0.5 flex flex-wrap items-center gap-1.5 font-mono text-xs font-medium text-emerald-700 dark:text-emerald-400">
               <Phone className="h-3 w-3" />
               <span>{customer.phone}</span>
               {igHandle && (
@@ -285,7 +285,7 @@ export function CustomerDetailModal({
           <button
             type="button"
             onClick={() => setTab("history")}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition ${
+            className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-medium transition ${
               tab === "history"
                 ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                 : "bg-white text-stone-600 ring-1 ring-[#E2DCD1] dark:bg-[#22201D] dark:text-stone-300 dark:ring-[#34312D]"
@@ -297,7 +297,7 @@ export function CustomerDetailModal({
           <button
             type="button"
             onClick={() => setTab("edit")}
-            className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold transition ${
+            className={`inline-flex items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-medium transition ${
               tab === "edit"
                 ? "bg-[#181715] text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                 : "bg-white text-stone-600 ring-1 ring-[#E2DCD1] dark:bg-[#22201D] dark:text-stone-300 dark:ring-[#34312D]"
@@ -328,14 +328,14 @@ export function CustomerDetailModal({
               <div className="rounded-2xl border border-emerald-200/80 bg-emerald-50/70 p-3 text-xs dark:border-emerald-800/60 dark:bg-emerald-950/30">
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <p className="text-[10.5px] font-bold text-emerald-800 dark:text-emerald-300">
+                    <p className="text-[10.5px] font-medium text-emerald-800 dark:text-emerald-300">
                       ยอดซื้อและจ่ายเงินสะสมทั้งหมด
                     </p>
-                    <p className="mt-0.5 font-display text-xl font-black text-emerald-900 dark:text-emerald-200">
+                    <p className="mt-0.5 font-display text-xl font-semibold text-emerald-900 dark:text-emerald-200">
                       ฿{grandTotalSpent.toLocaleString()}
                     </p>
                   </div>
-                  <div className="flex flex-col items-end gap-1 text-[10.5px] font-bold">
+                  <div className="flex flex-col items-end gap-1 text-[10.5px] font-medium">
                     <span className="rounded-full bg-white/90 px-2.5 py-0.5 text-emerald-800 ring-1 ring-emerald-200 dark:bg-[#191816] dark:text-emerald-300 dark:ring-emerald-800/70">
                       หน้าเว็บ ฿{webSpentTotal.toLocaleString()} ({paidWebOrders.length})
                     </span>
@@ -353,7 +353,7 @@ export function CustomerDetailModal({
 
               {/* Current Address Quick Box */}
               <div className="rounded-2xl border border-[#E6E0D5] bg-[#FAF8F4] p-3 text-xs dark:border-[#2C2A26] dark:bg-[#22201D]">
-                <p className="text-[10.5px] font-bold text-stone-500 dark:text-stone-400">
+                <p className="text-[10.5px] font-medium text-stone-500 dark:text-stone-400">
                   ที่อยู่จัดส่งล่าสุด
                 </p>
                 <p className="mt-1 whitespace-pre-line leading-relaxed text-[#181715] dark:text-stone-200">
@@ -363,7 +363,7 @@ export function CustomerDetailModal({
                   <button
                     type="button"
                     onClick={handleCopyAddress}
-                    className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 ring-1 ring-[#DFD8CC] dark:bg-[#191816] dark:text-stone-200 dark:ring-[#34312D]"
+                    className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-medium text-stone-700 ring-1 ring-[#DFD8CC] dark:bg-[#191816] dark:text-stone-200 dark:ring-[#34312D]"
                   >
                     {copied ? (
                       <>
@@ -381,7 +381,7 @@ export function CustomerDetailModal({
                     type="button"
                     onClick={handleSendAddressToTg}
                     disabled={sendingTg}
-                    className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1 text-[11px] font-bold text-white disabled:opacity-50"
+                    className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-50"
                   >
                     {sendingTg ? (
                       <Loader2 className="h-3 w-3 animate-spin" />
@@ -393,7 +393,7 @@ export function CustomerDetailModal({
                   <button
                     type="button"
                     onClick={() => setTab("edit")}
-                    className="inline-flex items-center gap-1 rounded-lg bg-[#181715] px-2.5 py-1 text-[11px] font-bold text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
+                    className="inline-flex items-center gap-1 rounded-lg bg-[#181715] px-2.5 py-1 text-[11px] font-medium text-white dark:bg-[#F3EFE8] dark:text-[#111110]"
                   >
                     <Pencil className="h-3 w-3" />
                     <span>แก้ที่อยู่</span>
@@ -410,7 +410,7 @@ export function CustomerDetailModal({
                 <>
                   {/* Web Orders History */}
                   <div>
-                    <p className="mb-1.5 flex items-center gap-1.5 text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                    <p className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold text-[#181715] dark:text-[#F5F2EB]">
                       <ShoppingBag className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
                       <span>ออเดอร์ผ่านเว็บ ({webOrders.length})</span>
                     </p>
@@ -426,7 +426,7 @@ export function CustomerDetailModal({
                             className="rounded-xl border border-[#E6E0D5] bg-white p-3 text-xs dark:border-[#2C2A26] dark:bg-[#22201D]"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="font-display font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                              <span className="font-display font-semibold text-[#181715] dark:text-[#F5F2EB]">
                                 #{o.orderId} · ฿{o.grandTotal.toLocaleString()}
                               </span>
                               <span className="text-[10.5px] text-stone-500 dark:text-stone-400">
@@ -462,7 +462,7 @@ export function CustomerDetailModal({
                   {/* IG DM Order History (Instant from Supabase!) */}
                   <div>
                     <div className="mb-1.5 flex items-center justify-between gap-2">
-                      <p className="flex items-center gap-1.5 text-xs font-extrabold text-[#181715] dark:text-[#F5F2EB]">
+                      <p className="flex items-center gap-1.5 text-xs font-semibold text-[#181715] dark:text-[#F5F2EB]">
                         <Instagram className="h-3.5 w-3.5 text-pink-600 dark:text-pink-400" />
                         <span>ประวัติรหัสสินค้าจากแชท IG ({igHistory.itemCodes.length} รหัส)</span>
                       </p>
@@ -471,7 +471,7 @@ export function CustomerDetailModal({
                           type="button"
                           onClick={handleSyncLiveIgHistory}
                           disabled={syncingLiveIg}
-                          className="inline-flex items-center gap-1 rounded-lg bg-[#FAF8F4] px-2 py-0.5 text-[10.5px] font-bold text-stone-600 ring-1 ring-[#E2DCD1] hover:text-[#181715] disabled:opacity-50 dark:bg-[#24221F] dark:text-stone-300 dark:ring-[#34312D]"
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#FAF8F4] px-2 py-0.5 text-[10.5px] font-medium text-stone-600 ring-1 ring-[#E2DCD1] hover:text-[#181715] disabled:opacity-50 dark:bg-[#24221F] dark:text-stone-300 dark:ring-[#34312D]"
                         >
                           <RefreshCw className={`h-2.5 w-2.5 ${syncingLiveIg ? "animate-spin" : ""}`} />
                           <span>{syncingLiveIg ? "กำลังดึง..." : "อัปเดตจาก IG"}</span>
@@ -488,7 +488,7 @@ export function CustomerDetailModal({
                           {igHistory.itemCodes.map((code) => (
                             <span
                               key={code}
-                              className="rounded-lg bg-pink-50 px-2 py-0.5 font-display text-[11px] font-bold text-pink-800 ring-1 ring-pink-200 dark:bg-pink-950/40 dark:text-pink-300 dark:ring-pink-800/70"
+                              className="rounded-lg bg-pink-50 px-2 py-0.5 font-display text-[11px] font-medium text-pink-800 ring-1 ring-pink-200 dark:bg-pink-950/40 dark:text-pink-300 dark:ring-pink-800/70"
                             >
                               {code}
                             </span>
@@ -507,7 +507,7 @@ export function CustomerDetailModal({
                                       {s.codes.join(", ")}
                                     </strong>
                                     {typeof s.amount === "number" && s.amount > 0 && (
-                                      <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 font-display text-[10px] font-black text-emerald-800 ring-1 ring-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-800/70">
+                                      <span className="rounded-md bg-emerald-50 px-1.5 py-0.5 font-display text-[10px] font-semibold text-emerald-800 ring-1 ring-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:ring-emerald-800/70">
                                         ฿{s.amount.toLocaleString()}
                                       </span>
                                     )}
@@ -532,19 +532,19 @@ export function CustomerDetailModal({
           ) : (
             <form onSubmit={handleSave} className="space-y-3 text-xs">
               <div>
-                <label className="mb-1 block font-bold text-stone-700 dark:text-stone-300">
+                <label className="mb-1 block font-medium text-stone-700 dark:text-stone-300">
                   เบอร์โทรศัพท์ (รหัสอ้างอิงลูกค้า)
                 </label>
                 <input
                   type="text"
                   value={customer.phone}
                   disabled
-                  className="w-full rounded-xl border border-[#DFD8CC] bg-stone-100 px-3 py-2 font-mono font-bold text-stone-500 dark:border-[#34312D] dark:bg-[#141311] dark:text-stone-400"
+                  className="w-full rounded-xl border border-[#DFD8CC] bg-stone-100 px-3 py-2 font-mono font-medium text-stone-500 dark:border-[#34312D] dark:bg-[#141311] dark:text-stone-400"
                 />
               </div>
 
               <div>
-                <label className="mb-1 block font-bold text-stone-700 dark:text-stone-300">
+                <label className="mb-1 block font-medium text-stone-700 dark:text-stone-300">
                   ชื่อ-นามสกุล
                 </label>
                 <input
@@ -557,7 +557,7 @@ export function CustomerDetailModal({
               </div>
 
               <div>
-                <label className="mb-1 block font-bold text-stone-700 dark:text-stone-300">
+                <label className="mb-1 block font-medium text-stone-700 dark:text-stone-300">
                   ที่อยู่จัดส่ง (ไม่ต้องใส่รหัสไปรษณีย์ซ้ำ)
                 </label>
                 <textarea
@@ -571,7 +571,7 @@ export function CustomerDetailModal({
 
               <div className="grid grid-cols-2 gap-2.5">
                 <div>
-                  <label className="mb-1 block font-bold text-stone-700 dark:text-stone-300">
+                  <label className="mb-1 block font-medium text-stone-700 dark:text-stone-300">
                     รหัสไปรษณีย์ (5 หลัก)
                   </label>
                   <input
@@ -585,7 +585,7 @@ export function CustomerDetailModal({
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block font-bold text-stone-700 dark:text-stone-300">
+                  <label className="mb-1 block font-medium text-stone-700 dark:text-stone-300">
                     ชื่อ IG ลูกค้า (ไม่ต้องใส่ @)
                   </label>
                   <input
@@ -599,7 +599,7 @@ export function CustomerDetailModal({
               </div>
 
               <div>
-                <label className="mb-1 block font-bold text-stone-700 dark:text-stone-300">
+                <label className="mb-1 block font-medium text-stone-700 dark:text-stone-300">
                   ยอดซื้อสะสมจากแชท IG (บาท)
                 </label>
                 <input
@@ -627,7 +627,7 @@ export function CustomerDetailModal({
                 <button
                   type="submit"
                   disabled={saving}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 font-bold text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 font-medium text-white transition hover:bg-emerald-700 disabled:opacity-50"
                 >
                   {saving ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
