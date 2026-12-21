@@ -16,6 +16,7 @@ import {
   sendTelegramIgCommentQueueAlert,
   sendTelegramIgDeletedAndPromotedAlert,
   sendTelegramIgDmAutoOrderAlert,
+  sendTelegramIgQueueBlockedAlert,
 } from "./telegram";
 import {
   cancelAndPromoteIgQueue,
@@ -27,7 +28,7 @@ import {
   getIgCommenterCcStrikes,
   getIgDmSession,
   listIgCommentQueues,
-  listIgPostActiveQueues,
+  listIgPostAllQueues,
   listIgQueuesNeedingReminder,
   markDispatchDeliveryStatus,
   markIgCommentQueuesPaid,
@@ -84,10 +85,17 @@ interface ResolvedIgProduct {
 }
 
 const QUESTION_OR_INQUIRY_RE =
-  /[?？]|ไหม|มั้ย|ม้าย|เท่าไหร่|เท่าไร|กี่บาท|ราคา|ตำหนิ|รอบอก|อกเท่า|เอวเท่า|ยาวเท่า|ส่งฟรี|ขอดู|ขอรูป|สภาพ|ยังมี|ว่างอยู่|หลุด|สอบถาม|สอบถามเพิ่มเติม|ลดได้|ลดอีก/i;
+  /[?？]|ไหม|มั้ย|ม้าย|เท่าไหร่|เท่าไร|กี่บาท|ราคา|ตำหนิ|รอบอก|อกเท่า|เอวเท่า|ยาวเท่า|ส่งฟรี|ขอดู|ขอรูป|สภาพ|ยังมี|ว่างอยู่|หลุด|สอบถาม|สอบถามเพิ่มเติม|ลดได้|ลดอีก|ตัวไหน|สีอะไร|ไซส์อะไร|ส่งวันไหน/i;
+
+const PURE_TAG_ONLY_RE = /^(?:@[a-zA-Z0-9._]+[\s,]*)+$/i;
 
 const CLAIM_F_COMMENT_RE =
-  /^(?:f+|cf+|เอฟ|เอฟครับ|เอฟค่ะ|เอฟคับ|เอฟค่า|รับ|รับครับ|รับค่ะ|รับคับ|รับค่า|รับตัวนี้|รับใบนี้|รับครับผม|จอง|จองครับ|จองค่ะ|จองคับ|จองค่า|เอาตัวนี้|เอาใบนี้)(?:[\s!.,🙏🤎🔥❤️🤍🖤👍✨]*(?:ครับ|ค่ะ|คับ|ค่า|ค้าบ|คร้าบ|จ้า|นะ|นะครับ|นะคะ|ตัวนี้|ใบนี้|ด้วย|เลย|1|q1|คิว\s*1)?)*[\s!.,🙏🤎🔥❤️🤍🖤👍✨]*$/i;
+  /^(?:f+1?|cf+1?|เอฟ1?|ขอรับ|รับ|รับตัวนี้|รับใบนี้|รับเลย|รับ1|จอง|จองตัวนี้|จองใบนี้|จอง1|เอา|เอาตัวนี้|เอาใบนี้|เอาเลย|เอา1|จัด|จัดเลย|ตัวนี้|ใบนี้)(?:[\s!.,🙏🤎🔥❤️🤍🖤👍✨]*(?:ครับ+|ค่ะ+|คับ+|ค่า+|ค้าบ+|คร้าบ+|ครับผม|คับผม|จ้า+|นะ+|นะครับ+|นะคะ+|นะคับ+|ตัวนี้|ใบนี้|ด้วย|เลย|1|q1|คิว\s*1)?)*[\s!.,🙏🤎🔥❤️🤍🖤👍✨]*$/i;
+
+const LIVE_CAPTION_SOLD_RE = /(?:❌\s*sold|sold\s*❌|\bsold\b|ขายแล้ว|ปิดการขาย)/i;
+const SHOP_CLAIMED_REPLY_RE =
+  /รับ\s*f|รับเอฟ|รับคับ|รับครับ|รับค่ะ|คิว\s*1|q\s*1|sold|ขายแล้ว|ติดจอง|ติดคิว|ทักแชทแล้ว/i;
+const SHOP_LOWER_QUEUE_REPLY_RE = /(?:คิว|q)\s*[2-9]/i;
 
 const CONFIRM_BUNDLE_REJECT_RE =
   /[?？]|ไหม|มั้ย|ม้าย|ดูเพิ่ม|ดูอีก|รอแป๊บ|รอแปป|ยังก่อน|ขอเลือก|ยังดูอยู่|เดี๋ยวดู|เพิ่มเติม/i;
@@ -238,11 +246,469 @@ export function isClaimFComment(rawText: string): boolean {
   const text = String(rawText || "").trim();
   if (!text || text.length > 42) return false;
   if (QUESTION_OR_INQUIRY_RE.test(text)) return false;
+  if (PURE_TAG_ONLY_RE.test(text)) return false;
 
   // Allow explicit "F L240.48" or "รับ L240.48" style
   const withoutCode = text.replace(CODE_EXTRACT_RE, "").trim();
   if (!withoutCode) return false;
   return CLAIM_F_COMMENT_RE.test(withoutCode);
+}
+
+/**
+ * Per shop caption rule ("ให้สิทธิ์คนคอมเมนท์ก่อนคอมเมนท์อะไรก็ได้ใต้โพสต์ เช่น F , CF"),
+ * returns true ONLY for pure questions/inquiries or pure @friend tags.
+ * Every other earlier live customer comment (e.g. "F", "เอาครับ", ".", "1", "🔥") is treated
+ * as a potential earlier claimant so Queue 2 can NEVER jump ahead of Commenter #1!
+ */
+export function isNonClaimQuestionOrTagOnly(rawText: string): boolean {
+  const text = String(rawText || "").trim();
+  if (!text) return true;
+  if (QUESTION_OR_INQUIRY_RE.test(text)) return true;
+  if (PURE_TAG_ONLY_RE.test(text)) return true;
+  return false;
+}
+
+export interface LiveIgCommentReplyItem {
+  id: string;
+  text: string;
+  timestamp: string;
+  username: string;
+  igsid: string;
+}
+
+export interface LiveIgCommentItem {
+  id: string;
+  text: string;
+  timestamp: string;
+  timestampMs: number;
+  username: string;
+  igsid: string;
+  replies: LiveIgCommentReplyItem[];
+}
+
+export interface LiveIgEarlierClaimant {
+  commentId: string;
+  username: string;
+  igsid: string;
+  text: string;
+  timestamp: string;
+  timestampMs: number;
+}
+
+export interface LiveIgPostQueueEvaluation {
+  liveCaptionSold: boolean;
+  targetFoundById: boolean;
+  targetConfirmedDeleted: boolean;
+  hasMoreComments: boolean;
+  earlierClaimants: LiveIgEarlierClaimant[];
+  shopClaimedOther: {
+    commentId: string;
+    username: string;
+    igsid: string;
+    text: string;
+    replyText: string;
+    timestamp: string;
+  } | null;
+  shopMarkedTargetNotQueue1: { replyText: string } | null;
+  alreadyPaidByOther: { username: string; igsid: string } | null;
+  liveComments: LiveIgCommentItem[];
+}
+
+export type LiveIgPostQueueInspection =
+  | ({ fetched: true } & LiveIgPostQueueEvaluation)
+  | { fetched: false };
+
+function normalizeIgIsoTimestamp(ts?: string): string {
+  const raw = String(ts || "").trim();
+  if (!raw) return "";
+  return raw.replace(/([+-]\d{2})(\d{2})$/, "$1:$2");
+}
+
+function parseIgTimestampMs(ts?: string): number {
+  const normalized = normalizeIgIsoTimestamp(ts);
+  if (!normalized) return 0;
+  const ms = Date.parse(normalized);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+function compareIgCommentIds(a: string, b: string): number {
+  if (a === b) return 0;
+  if (/^\d+$/.test(a) && /^\d+$/.test(b)) {
+    const ba = BigInt(a);
+    const bb = BigInt(b);
+    return ba < bb ? -1 : ba > bb ? 1 : 0;
+  }
+  return a < b ? -1 : 1;
+}
+
+function isSameIgUser(
+  a: { igsid?: string; username?: string },
+  b: { igsid?: string; username?: string }
+): boolean {
+  const idA = String(a.igsid || "").trim();
+  const idB = String(b.igsid || "").trim();
+  if (idA && idB && idA === idB) return true;
+  const uA = String(a.username || "").trim().replace(/^@/, "").toLowerCase();
+  const uB = String(b.username || "").trim().replace(/^@/, "").toLowerCase();
+  return Boolean(uA && uB && uA === uB);
+}
+
+/**
+ * Pure deterministic evaluator that compares a target customer comment against the
+ * authoritative live Instagram comment timeline + @sapapsupap.store replies + DB cancellations.
+ */
+export function evaluateLiveIgPostQueueState(params: {
+  caption: string;
+  liveComments: LiveIgCommentItem[];
+  hasMoreComments: boolean;
+  ownerHandle?: string;
+  ownerIgUserId?: string;
+  targetCommentId: string;
+  targetUsername: string;
+  targetIgsid: string;
+  allDbQueuesForPost: IgCommentQueueRecord[];
+}): LiveIgPostQueueEvaluation {
+  const ownerHandle = (params.ownerHandle || "sapapsupap.store").replace(/^@/, "").toLowerCase();
+  const ownerIgUserId = String(params.ownerIgUserId || "17841464540746251").trim();
+
+  const isOwner = (u: { igsid?: string; username?: string }) =>
+    (Boolean(ownerIgUserId) && String(u.igsid || "").trim() === ownerIgUserId) ||
+    (Boolean(ownerHandle) &&
+      String(u.username || "").trim().replace(/^@/, "").toLowerCase() === ownerHandle);
+
+  const liveCaptionSold = LIVE_CAPTION_SOLD_RE.test(params.caption || "");
+
+  const cancelledRows = params.allDbQueuesForPost.filter((q) => q.status === "cancelled");
+  const cancelledCommentIds = new Set(cancelledRows.map((q) => q.commentId).filter(Boolean));
+  const isCancelledLiveComment = (c: LiveIgCommentItem): boolean => {
+    if (cancelledCommentIds.has(c.id)) return true;
+    return cancelledRows.some((cr) => {
+      if (!isSameIgUser(c, { igsid: cr.commenterIgsid, username: cr.commenterUsername })) {
+        return false;
+      }
+      const cancelledAtMs = Date.parse(cr.updatedAt || cr.createdAt);
+      if (!Number.isFinite(cancelledAtMs) || c.timestampMs <= 0) return true;
+      return c.timestampMs <= cancelledAtMs + 60_000;
+    });
+  };
+
+  const targetUser = {
+    igsid: params.targetIgsid.trim(),
+    username: params.targetUsername.trim().replace(/^@/, ""),
+  };
+
+  // Already marked paid by ANOTHER user in Supabase for this exact post
+  const otherPaidRow = params.allDbQueuesForPost.find(
+    (q) =>
+      q.status === "paid" &&
+      !isSameIgUser(
+        { igsid: q.commenterIgsid, username: q.commenterUsername },
+        targetUser
+      )
+  );
+  const alreadyPaidByOther = otherPaidRow
+    ? { username: otherPaidRow.commenterUsername, igsid: otherPaidRow.commenterIgsid }
+    : null;
+
+  // Keep only customer comments and sort strictly oldest -> newest (authoritative IG timeline!)
+  const customerComments = params.liveComments
+    .filter((c) => !isOwner(c))
+    .sort((a, b) => {
+      if (a.timestampMs !== b.timestampMs) return a.timestampMs - b.timestampMs;
+      return compareIgCommentIds(a.id, b.id);
+    });
+
+  const targetById = customerComments.find((c) => c.id === params.targetCommentId) || null;
+  const targetComment =
+    targetById ||
+    customerComments.find((c) => !isCancelledLiveComment(c) && isSameIgUser(c, targetUser)) ||
+    null;
+
+  const targetFoundById = Boolean(targetById);
+  const targetConfirmedDeleted = !params.hasMoreComments && !targetFoundById;
+
+  let shopClaimedOther: LiveIgPostQueueEvaluation["shopClaimedOther"] = null;
+  let shopMarkedTargetNotQueue1: LiveIgPostQueueEvaluation["shopMarkedTargetNotQueue1"] = null;
+
+  for (const c of customerComments) {
+    if (isCancelledLiveComment(c)) continue;
+    const ownerReplies = (c.replies || []).filter((r) => isOwner(r));
+    if (ownerReplies.length === 0) continue;
+
+    if (isSameIgUser(c, targetUser)) {
+      const lowerReply = ownerReplies.find(
+        (r) => SHOP_LOWER_QUEUE_REPLY_RE.test(r.text) && !/คิว\s*1|q\s*1/i.test(r.text)
+      );
+      if (lowerReply && !shopMarkedTargetNotQueue1) {
+        shopMarkedTargetNotQueue1 = { replyText: lowerReply.text };
+      }
+    } else if (!shopClaimedOther) {
+      const claimReply = ownerReplies.find(
+        (r) => SHOP_CLAIMED_REPLY_RE.test(r.text) && !SHOP_LOWER_QUEUE_REPLY_RE.test(r.text)
+      );
+      if (claimReply) {
+        shopClaimedOther = {
+          commentId: c.id,
+          username: c.username,
+          igsid: c.igsid,
+          text: c.text,
+          replyText: claimReply.text,
+          timestamp: c.timestamp,
+        };
+      }
+    }
+  }
+
+  const earlierClaimants: LiveIgEarlierClaimant[] = [];
+  const seenEarlierUsers = new Set<string>();
+
+  for (const c of customerComments) {
+    if (isCancelledLiveComment(c)) continue;
+    if (isSameIgUser(c, targetUser)) continue;
+
+    if (targetComment) {
+      const isStrictlyEarlier =
+        c.timestampMs < targetComment.timestampMs ||
+        (c.timestampMs === targetComment.timestampMs &&
+          compareIgCommentIds(c.id, targetComment.id) < 0);
+      if (!isStrictlyEarlier) continue;
+    }
+
+    const shopRepliedClaimToThis = (c.replies || []).some(
+      (r) =>
+        isOwner(r) &&
+        SHOP_CLAIMED_REPLY_RE.test(r.text) &&
+        !SHOP_LOWER_QUEUE_REPLY_RE.test(r.text)
+    );
+    if (!shopRepliedClaimToThis && isNonClaimQuestionOrTagOnly(c.text)) {
+      continue;
+    }
+
+    const userKey = c.igsid || c.username.toLowerCase() || c.id;
+    if (seenEarlierUsers.has(userKey)) continue;
+    seenEarlierUsers.add(userKey);
+
+    earlierClaimants.push({
+      commentId: c.id,
+      username: c.username,
+      igsid: c.igsid,
+      text: c.text,
+      timestamp: c.timestamp,
+      timestampMs: c.timestampMs,
+    });
+  }
+
+  return {
+    liveCaptionSold,
+    targetFoundById,
+    targetConfirmedDeleted,
+    hasMoreComments: params.hasMoreComments,
+    earlierClaimants,
+    shopClaimedOther,
+    shopMarkedTargetNotQueue1,
+    alreadyPaidByOther,
+    liveComments: customerComments,
+  };
+}
+
+interface RawGraphCommentNode {
+  id?: string;
+  text?: string;
+  timestamp?: string;
+  username?: string;
+  from?: { id?: string; username?: string };
+  replies?: {
+    data?: Array<{
+      id?: string;
+      text?: string;
+      timestamp?: string;
+      username?: string;
+      from?: { id?: string; username?: string };
+    }>;
+  };
+}
+
+function mapRawGraphComment(raw: RawGraphCommentNode): LiveIgCommentItem | null {
+  const id = String(raw.id || "").trim();
+  if (!id) return null;
+  const ts = String(raw.timestamp || "").trim();
+  const username = String(raw.from?.username || raw.username || "")
+    .trim()
+    .replace(/^@/, "");
+  const igsid = String(raw.from?.id || "").trim();
+  const replies: LiveIgCommentReplyItem[] = (raw.replies?.data ?? [])
+    .filter((r) => Boolean(r?.id))
+    .map((r) => ({
+      id: String(r.id || ""),
+      text: String(r.text || "").trim(),
+      timestamp: String(r.timestamp || "").trim(),
+      username: String(r.from?.username || r.username || "")
+        .trim()
+        .replace(/^@/, ""),
+      igsid: String(r.from?.id || "").trim(),
+    }));
+  return {
+    id,
+    text: String(raw.text || "").trim(),
+    timestamp: ts,
+    timestampMs: parseIgTimestampMs(ts),
+    username,
+    igsid,
+    replies,
+  };
+}
+
+interface LiveIgPostSnapshot {
+  caption: string;
+  comments: LiveIgCommentItem[];
+  hasMoreComments: boolean;
+}
+
+async function fetchLiveIgPostSnapshot(
+  igPostId: string,
+  entryAccountId?: string
+): Promise<LiveIgPostSnapshot | null> {
+  if (!igPostId?.trim()) return null;
+  const cfg = getIgGraphCfg(entryAccountId);
+  if (!cfg) return null;
+
+  try {
+    const fields =
+      "id,caption,comments.limit(100){id,text,timestamp,username,from{id,username},replies.limit(15){id,text,timestamp,username,from{id,username}}}";
+    const url = `${cfg.baseHost}/${encodeURIComponent(
+      igPostId.trim()
+    )}?fields=${encodeURIComponent(fields)}&access_token=${encodeURIComponent(cfg.token)}`;
+
+    const res = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(7000) });
+    if (!res.ok) return null;
+
+    const json = (await res.json().catch(() => null)) as {
+      caption?: string;
+      comments?: {
+        data?: RawGraphCommentNode[];
+        paging?: { next?: string };
+      };
+    } | null;
+    if (!json) return null;
+
+    const collected: LiveIgCommentItem[] = [];
+    for (const raw of json.comments?.data ?? []) {
+      const mapped = mapRawGraphComment(raw);
+      if (mapped) collected.push(mapped);
+    }
+
+    // Follow up to 2 extra pages (up to 300 comments) so we ALWAYS reach Comment #1 even on viral posts
+    let nextUrl = json.comments?.paging?.next;
+    let extraPages = 0;
+    while (nextUrl && extraPages < 2) {
+      extraPages++;
+      const pageRes = await fetch(nextUrl, {
+        cache: "no-store",
+        signal: AbortSignal.timeout(5500),
+      }).catch(() => null);
+      if (!pageRes || !pageRes.ok) break;
+      const pageJson = (await pageRes.json().catch(() => null)) as {
+        data?: RawGraphCommentNode[];
+        paging?: { next?: string };
+      } | null;
+      for (const raw of pageJson?.data ?? []) {
+        const mapped = mapRawGraphComment(raw);
+        if (mapped) collected.push(mapped);
+      }
+      nextUrl = pageJson?.paging?.next;
+    }
+
+    return {
+      caption: String(json.caption || ""),
+      comments: collected,
+      hasMoreComments: Boolean(nextUrl),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function inspectLiveIgPostQueueState(params: {
+  igPostId: string;
+  targetCommentId: string;
+  targetUsername: string;
+  targetIgsid: string;
+  allDbQueuesForPost: IgCommentQueueRecord[];
+  entryAccountId?: string;
+  preFetchedSnapshot?: LiveIgPostSnapshot | null;
+}): Promise<LiveIgPostQueueInspection> {
+  const cfg = getIgGraphCfg(params.entryAccountId);
+  if (!cfg) return { fetched: false };
+
+  const snapshot =
+    params.preFetchedSnapshot !== undefined
+      ? params.preFetchedSnapshot
+      : await fetchLiveIgPostSnapshot(params.igPostId, params.entryAccountId);
+  if (!snapshot) return { fetched: false };
+
+  const evaluation = evaluateLiveIgPostQueueState({
+    caption: snapshot.caption,
+    liveComments: snapshot.comments,
+    hasMoreComments: snapshot.hasMoreComments,
+    ownerHandle: cfg.ownerHandle,
+    ownerIgUserId: cfg.igUserId,
+    targetCommentId: params.targetCommentId,
+    targetUsername: params.targetUsername,
+    targetIgsid: params.targetIgsid,
+    allDbQueuesForPost: params.allDbQueuesForPost,
+  });
+
+  return { fetched: true, ...evaluation };
+}
+
+/**
+ * Silently records an earlier live IG commenter (whose webhook was missed or used non-F wording)
+ * into Supabase `ig_comment_queues` as Queue 1 so /admin & future checks accurately lock slot 1.
+ */
+async function backfillEarlierIgClaimantIfMissing(params: {
+  igPostId: string;
+  productCode: string;
+  productTitle: string;
+  productPrice: number | null;
+  claimant: {
+    commentId: string;
+    username: string;
+    igsid: string;
+    text: string;
+    timestamp?: string;
+  };
+  allDbQueuesForPost: IgCommentQueueRecord[];
+}): Promise<void> {
+  const alreadyActive = params.allDbQueuesForPost.some(
+    (q) =>
+      q.status !== "cancelled" &&
+      (q.commentId === params.claimant.commentId ||
+        isSameIgUser(
+          { igsid: q.commenterIgsid, username: q.commenterUsername },
+          { igsid: params.claimant.igsid, username: params.claimant.username }
+        ))
+  );
+  if (alreadyActive) return;
+
+  const prof = await resolveCustomerDisplayProfile(
+    params.claimant.igsid || undefined,
+    params.claimant.username || undefined
+  ).catch(() => ({ username: params.claimant.username, name: undefined }));
+
+  const normalizedCreatedAt = normalizeIgIsoTimestamp(params.claimant.timestamp);
+  await enqueueIgCommentF({
+    commentId: params.claimant.commentId,
+    igPostId: params.igPostId,
+    productCode: params.productCode,
+    productTitle: params.productTitle,
+    productPrice: params.productPrice,
+    commenterIgsid: params.claimant.igsid,
+    commenterUsername: params.claimant.username || prof.username || "",
+    commenterName: prof.name,
+    commentText: params.claimant.text || "F",
+    forceQueueNumber: 1,
+    ...(normalizedCreatedAt ? { createdAt: normalizedCreatedAt } : {}),
+  }).catch(() => {});
 }
 
 /**
@@ -1043,23 +1509,111 @@ export async function handleIgCommentWebhookEvent(
     return { handled: true, action: "replied_sold" };
   }
 
-  // TRIGGER 1: Before assigning a queue number, check live IG if any existing queued commenter on this post deleted their comment!
-  const existingPostQueues = await listIgPostActiveQueues(igPostId).catch(() => []);
-  if (existingPostQueues.length > 0) {
-    const liveChecks = await Promise.all(
-      existingPostQueues.map(async (row) => ({
-        row,
-        res: await checkIgCommentExists(row.commentId),
-      }))
+  // Wait briefly (1.2s) so simultaneous near-second comments are indexed by Instagram before checking live order!
+  await sleepMs(1200);
+
+  // TRIGGER 1 (AUTHORITATIVE LIVE IG CHECK): Fetch ALL DB queues (incl. cancelled) + LIVE Instagram post comments!
+  const allPostQueues = await listIgPostAllQueues(igPostId).catch(() => []);
+  const liveInspection = await inspectLiveIgPostQueueState({
+    igPostId,
+    targetCommentId: commentId,
+    targetUsername: fromUsername,
+    targetIgsid: fromId,
+    allDbQueuesForPost: allPostQueues,
+    entryAccountId,
+  });
+
+  // If live IG caption was JUST edited to SOLD (even before catalog cache refreshes), never assign Queue 1!
+  if (liveInspection.fetched && liveInspection.liveCaptionSold) {
+    recordWebhookLog({
+      at: new Date().toISOString(),
+      type: "comment",
+      ref: product.code,
+      senderId: fromUsername || fromId,
+      ok: true,
+      detail: `@${fromUsername || fromId} เม้นต์ "${commentText}" บน [${product.code}] แต่แคปชั่น IG จริงระบุ SOLD แล้ว — ข้ามการให้คิว`,
+    });
+    return { handled: true, action: "replied_sold" };
+  }
+
+  // Auto-cancel any active DB queued commenter whose comment was deleted on IG!
+  const existingActiveQueues = allPostQueues.filter(
+    (q) => q.status === "queued" || q.status === "confirmed"
+  );
+  if (existingActiveQueues.length > 0) {
+    const liveIdSet = liveInspection.fetched
+      ? new Set(liveInspection.liveComments.map((c) => c.id))
+      : null;
+
+    const toVerifyDeleted = existingActiveQueues.filter((row) =>
+      liveInspection.fetched && liveIdSet && !liveInspection.hasMoreComments
+        ? !liveIdSet.has(row.commentId)
+        : true
     );
-    for (const { row, res: checkRes } of liveChecks) {
-      if (checkRes.confirmedDeleted) {
-        await cancelQueueAndAutoPromoteNext({
-          targetRow: row,
-          cancelReason: "deleted_comment",
-          replacedByNewCommenter: fromUsername || fromId,
-          entryAccountId,
+    if (toVerifyDeleted.length > 0) {
+      const liveChecks = await Promise.all(
+        toVerifyDeleted.map(async (row) => ({
+          row,
+          res: await checkIgCommentExists(row.commentId),
+        }))
+      );
+      for (const { row, res: checkRes } of liveChecks) {
+        if (checkRes.confirmedDeleted) {
+          await cancelQueueAndAutoPromoteNext({
+            targetRow: row,
+            cancelReason: "deleted_comment",
+            replacedByNewCommenter: fromUsername || fromId,
+            entryAccountId,
+          });
+        }
+      }
+    }
+  }
+
+  // Enforce authoritative live IG chronological ordering BEFORE assigning Queue 1!
+  let minQueueNumber = 1;
+  let earlierIgCommenter: { username: string; text: string; note?: string } | undefined;
+
+  if (liveInspection.fetched) {
+    const firstEarlier = liveInspection.earlierClaimants[0] || liveInspection.shopClaimedOther;
+    const isOutrankedLive =
+      liveInspection.earlierClaimants.length > 0 ||
+      Boolean(liveInspection.shopClaimedOther) ||
+      Boolean(liveInspection.shopMarkedTargetNotQueue1) ||
+      Boolean(liveInspection.alreadyPaidByOther);
+
+    if (isOutrankedLive) {
+      minQueueNumber = Math.max(2, liveInspection.earlierClaimants.length + 1);
+      if (firstEarlier) {
+        await backfillEarlierIgClaimantIfMissing({
+          igPostId,
+          productCode: product.code,
+          productTitle: product.title,
+          productPrice: product.price,
+          claimant: firstEarlier,
+          allDbQueuesForPost: allPostQueues,
         });
+        earlierIgCommenter = {
+          username: firstEarlier.username || firstEarlier.igsid || "ลูกค้าคิว 1",
+          text: firstEarlier.text || "F",
+          note: liveInspection.shopClaimedOther
+            ? `ร้านตอบ "${liveInspection.shopClaimedOther.replyText.slice(0, 35)}" แล้ว`
+            : "เม้นต์ก่อนหน้าบนโพสต์ IG",
+        };
+      } else if (liveInspection.shopMarkedTargetNotQueue1) {
+        earlierIgCommenter = {
+          username: "คิว 1 บนโพสต์ IG",
+          text: liveInspection.shopMarkedTargetNotQueue1.replyText,
+          note: "ร้านระบุคิวไว้ใต้โพสต์แล้ว",
+        };
+      } else if (liveInspection.alreadyPaidByOther) {
+        earlierIgCommenter = {
+          username:
+            liveInspection.alreadyPaidByOther.username ||
+            liveInspection.alreadyPaidByOther.igsid ||
+            "ลูกค้าคิว 1",
+          text: "โอนชำระแล้ว",
+        };
       }
     }
   }
@@ -1088,9 +1642,22 @@ export async function handleIgCommentWebhookEvent(
     commenterUsername: fromUsername,
     commenterName: resolvedCommenterName,
     commentText,
+    ...(minQueueNumber > 1 ? { minQueueNumber } : {}),
   });
 
-  if (enq.duplicate || !enq.row) {
+  // Race recovery: if Commenter #2's webhook finished first and silently backfilled Commenter #1 as Queue 1
+  // (privateDmSent = false) within the last 2 minutes, let Commenter #1's own webhook send their Queue 1 DM!
+  const isSilentBackfillRecovery =
+    enq.duplicate &&
+    enq.reason === "comment_id" &&
+    Boolean(enq.row) &&
+    enq.row!.queueNumber === 1 &&
+    enq.row!.status === "queued" &&
+    !enq.row!.privateDmSent &&
+    !enq.row!.privateDmError &&
+    Date.now() - Date.parse(enq.row!.createdAt) <= 120_000;
+
+  if ((enq.duplicate && !isSilentBackfillRecovery) || !enq.row) {
     return { handled: false, action: enq.duplicate ? `duplicate_${enq.reason}` : "enqueue_failed" };
   }
 
@@ -1237,6 +1804,7 @@ export async function handleIgCommentWebhookEvent(
     publicReplyPosted: settings.enablePublicCommentReply ? pubRes.ok : false,
     privateDmSent: false,
     ccStrikes: commenterCcStrikes,
+    earlierIgCommenter,
   }).catch(() => {});
 
   recordWebhookLog({
@@ -1245,7 +1813,9 @@ export async function handleIgCommentWebhookEvent(
     ref: product.code,
     senderId: fromUsername || fromId,
     ok: true,
-    detail: `คิว ${qNum} [${product.code}] @${fromUsername || fromId} — เม้นต์ตอบ: ${
+    detail: `คิว ${qNum} [${product.code}] @${fromUsername || fromId}${
+      earlierIgCommenter ? ` (พบคิว 1 ก่อนหน้าบน IG: @${earlierIgCommenter.username})` : ""
+    } — เม้นต์ตอบ: ${
       settings.enablePublicCommentReply ? (pubRes.ok ? "สำเร็จ" : pubRes.error) : "ปิดไว้ (ปลอดภัย)"
     }`,
   });
@@ -1347,7 +1917,9 @@ export async function confirmAndSendCustomerQueueBundle(params: {
 }): Promise<{
   ok: boolean;
   allDeleted?: boolean;
+  blockedByEarlierQueue?: boolean;
   deletedCodes?: string[];
+  outrankedItems?: Array<{ productCode: string; reasonText: string; firstHandle?: string }>;
   dmSent: boolean;
   qrSent: boolean;
   needsManualCopy?: boolean;
@@ -1363,14 +1935,13 @@ export async function confirmAndSendCustomerQueueBundle(params: {
   const settings = await getIgBotSettings();
   const initialValid = params.items.filter((it) => it.status !== "cancelled");
 
-  // TRIGGER 2: Revalidate live IG comments before totaling & generating QR!
+  // TRIGGER 2A: Revalidate live IG comments before totaling & generating QR!
   // Any item whose comment was deleted is automatically excluded from the bill + triggers Queue 2 promotion!
   const reval = await revalidateQueueItemsAndAutoPromote(
     initialValid,
     params.overrideIgAccountId
   );
   const deletedCodes = reval.deletedItems.map((d) => d.productCode).filter(Boolean);
-  const validItems = reval.aliveItems;
 
   const igHandle =
     initialValid.find((it) => it.commenterUsername)?.commenterUsername?.replace(/^@/, "") || "";
@@ -1381,7 +1952,171 @@ export async function confirmAndSendCustomerQueueBundle(params: {
     initialValid.find((it) => it.commenterIgsid)?.commenterIgsid?.trim() ||
     "";
 
+  // TRIGGER 2B (DOUBLE-LOCK LIVE IG ORDER GUARD):
+  // Before generating ANY QR payment card, verify against LIVE Instagram comments on each post that
+  // NO other non-cancelled customer commented earlier, @sapapsupap.store didn't already give Queue 1 to
+  // someone else, and (for customer self-confirm) the post isn't already marked SOLD!
+  const validItems: IgCommentQueueRecord[] = [];
+  const outrankedItems: Array<{ productCode: string; reasonText: string; firstHandle?: string }> = [];
+  const postSnapshotCache = new Map<string, LiveIgPostSnapshot | null>();
+  const postDbQueuesCache = new Map<string, IgCommentQueueRecord[]>();
+
+  for (const item of reval.aliveItems) {
+    if (!item.igPostId) {
+      validItems.push(item);
+      continue;
+    }
+
+    if (!postDbQueuesCache.has(item.igPostId)) {
+      postDbQueuesCache.set(
+        item.igPostId,
+        await listIgPostAllQueues(item.igPostId).catch(() => [])
+      );
+    }
+    if (!postSnapshotCache.has(item.igPostId)) {
+      postSnapshotCache.set(
+        item.igPostId,
+        await fetchLiveIgPostSnapshot(item.igPostId, params.overrideIgAccountId)
+      );
+    }
+
+    const allPostQueues = postDbQueuesCache.get(item.igPostId) ?? [];
+    const liveInspection = await inspectLiveIgPostQueueState({
+      igPostId: item.igPostId,
+      targetCommentId: item.commentId,
+      targetUsername: item.commenterUsername || igHandle,
+      targetIgsid: item.commenterIgsid || igsid,
+      allDbQueuesForPost: allPostQueues,
+      entryAccountId: params.overrideIgAccountId,
+      preFetchedSnapshot: postSnapshotCache.get(item.igPostId) ?? null,
+    });
+
+    if (!liveInspection.fetched) {
+      validItems.push(item);
+      continue;
+    }
+
+    const firstEarlier = liveInspection.earlierClaimants[0] || liveInspection.shopClaimedOther;
+    const isSoldBlocked = params.triggeredBy === "customer" && liveInspection.liveCaptionSold;
+    const isBlocked =
+      liveInspection.earlierClaimants.length > 0 ||
+      Boolean(liveInspection.shopClaimedOther) ||
+      Boolean(liveInspection.shopMarkedTargetNotQueue1) ||
+      Boolean(liveInspection.alreadyPaidByOther) ||
+      isSoldBlocked;
+
+    if (!isBlocked) {
+      validItems.push(item);
+      continue;
+    }
+
+    let reasonText = "มีลูกค้าท่านอื่นคอมเมนต์ก่อนหน้าบนโพสต์ IG แล้ว";
+    let firstHandle: string | undefined;
+
+    if (liveInspection.shopClaimedOther) {
+      firstHandle = liveInspection.shopClaimedOther.username || liveInspection.shopClaimedOther.igsid;
+      reasonText = `ร้านตอบรับสิทธิ์ให้ @${firstHandle} ("${liveInspection.shopClaimedOther.replyText.slice(
+        0,
+        35
+      )}") บนโพสต์ IG แล้ว`;
+    } else if (liveInspection.earlierClaimants.length > 0) {
+      const e = liveInspection.earlierClaimants[0];
+      firstHandle = e.username || e.igsid;
+      reasonText = `พบ @${firstHandle} เม้นต์ก่อนหน้าบนโพสต์ IG ("${(e.text || "F").slice(0, 35)}")`;
+    } else if (liveInspection.shopMarkedTargetNotQueue1) {
+      reasonText = `ร้านตอบใต้โพสต์ระบุว่าเป็นคิวถัดไปแล้ว ("${liveInspection.shopMarkedTargetNotQueue1.replyText.slice(
+        0,
+        35
+      )}")`;
+    } else if (liveInspection.alreadyPaidByOther) {
+      firstHandle =
+        liveInspection.alreadyPaidByOther.username || liveInspection.alreadyPaidByOther.igsid;
+      reasonText = `@${firstHandle} ชำระเงินรายการนี้ไปแล้ว`;
+    } else if (isSoldBlocked) {
+      reasonText = `โพสต์บน IG ระบุสถานะ SOLD แล้ว`;
+    }
+
+    // Demote this outranked row in Supabase so it NEVER triggers Queue 1 again + backfill true Commenter #1!
+    const demotedQueueNum = Math.max(2, liveInspection.earlierClaimants.length + 1);
+    await updateIgCommentQueue({
+      id: item.id,
+      queueNumber: demotedQueueNum,
+      status: "queued",
+      privateDmSent: false,
+      privateDmError: `ระงับรวมยอด: ${reasonText}`,
+    }).catch(() => {});
+
+    if (firstEarlier) {
+      await backfillEarlierIgClaimantIfMissing({
+        igPostId: item.igPostId,
+        productCode: item.productCode,
+        productTitle: item.productTitle,
+        productPrice: item.productPrice,
+        claimant: firstEarlier,
+        allDbQueuesForPost: allPostQueues,
+      });
+    }
+
+    outrankedItems.push({
+      productCode: item.productCode || "IG",
+      reasonText,
+      firstHandle,
+    });
+  }
+
   if (validItems.length === 0) {
+    if (outrankedItems.length > 0) {
+      const outrankedCodes = outrankedItems.map((o) => o.productCode).filter(Boolean);
+      if (params.triggeredBy === "customer" && igsid) {
+        await sendIgDmTextToIgsid(
+          igsid,
+          `ขออภัยครับ รายการ [${outrankedCodes.join(
+            ", "
+          )}] มีลูกค้าท่านอื่นคอมเมนต์ก่อนหน้าบนโพสต์ IG แล้ว (คุณอยู่คิวถัดไป) จึงยังไม่ได้ส่งยอดโอนให้นะครับ หากคิว 1 หลุดระบบจะแจ้งให้ทราบทันทีครับ 🙏`,
+          params.overrideIgAccountId
+        ).catch(() => {});
+      }
+      if (!params.skipTelegramAlert) {
+        await sendTelegramIgQueueBlockedAlert({
+          triggeredBy: params.triggeredBy,
+          blockedHandle: igHandle || igsid,
+          blockedName: customerName,
+          blockedItems: outrankedItems.map((o) => ({
+            productCode: o.productCode,
+            reasonText: o.reasonText,
+          })),
+        }).catch(() => {});
+      }
+      recordWebhookLog({
+        at: new Date().toISOString(),
+        type: "dm_order",
+        ref: outrankedCodes.join(",") || "BLOCKED",
+        senderId: igHandle || igsid,
+        ok: true,
+        detail: `🛡️ ระงับการส่ง QR ให้ @${igHandle || igsid} — ${outrankedItems
+          .map((o) => `[${o.productCode}] ${o.reasonText}`)
+          .join(" ; ")}`,
+      });
+      return {
+        ok: false,
+        blockedByEarlierQueue: true,
+        deletedCodes,
+        outrankedItems,
+        dmSent: false,
+        qrSent: false,
+        summaryText: "",
+        qrImageUrl: "",
+        igHandle,
+        customerName,
+        subtotal: null,
+        grandTotal: null,
+        itemCodes: [],
+        error: `🛡️ ระงับการส่ง QR อัตโนมัติ เพราะตรวจพบคิวก่อนหน้าบนโพสต์ IG: ${outrankedItems
+          .map((o) => `[${o.productCode}] ${o.reasonText}`)
+          .join(" · ")}`,
+      };
+    }
+
     if (params.triggeredBy === "customer" && igsid) {
       await sendIgDmTextToIgsid(
         igsid,
@@ -1393,11 +2128,13 @@ export async function confirmAndSendCustomerQueueBundle(params: {
       ok: false,
       allDeleted: true,
       deletedCodes,
+      outrankedItems,
       dmSent: false,
       qrSent: false,
       summaryText: "",
       qrImageUrl: "",
       igHandle,
+      customerName,
       subtotal: null,
       grandTotal: null,
       itemCodes: [],
@@ -1417,11 +2154,21 @@ export async function confirmAndSendCustomerQueueBundle(params: {
     shippingFee: settings.shippingFee,
   });
 
-  const deletedNote =
-    deletedCodes.length > 0
-      ? `\n\n(หมายเหตุ: ตัดรายการ ${deletedCodes.join(", ")} ออกเนื่องจากไม่พบคอมเมนต์ F บนโพสต์แล้ว)`
-      : "";
-  const finalSummaryText = `${summaryBase.text}${deletedNote}`.slice(0, 950);
+  const extraNotes: string[] = [];
+  if (deletedCodes.length > 0) {
+    extraNotes.push(
+      `(หมายเหตุ: ตัดรายการ ${deletedCodes.join(", ")} ออกเนื่องจากไม่พบคอมเมนต์ F บนโพสต์แล้ว)`
+    );
+  }
+  if (outrankedItems.length > 0) {
+    extraNotes.push(
+      `(หมายเหตุ: ไม่รวมรายการ ${outrankedItems
+        .map((o) => o.productCode)
+        .join(", ")} เนื่องจากมีลูกค้าท่านอื่นคอมเมนต์ก่อนหน้าบนโพสต์ IG แล้ว)`
+    );
+  }
+  const combinedNote = extraNotes.length > 0 ? `\n\n${extraNotes.join("\n")}` : "";
+  const finalSummaryText = `${summaryBase.text}${combinedNote}`.slice(0, 950);
 
   const qrImageUrl = buildSignedIgQrCardUrl({
     code: summaryBase.codes.join(", ") || "ITEM",
@@ -1438,7 +2185,7 @@ export async function confirmAndSendCustomerQueueBundle(params: {
     qrImageUrl,
     includeQrLink: true,
   });
-  const finalFallbackSummaryText = `${summaryWithFallbackLink.text}${deletedNote}`.slice(0, 950);
+  const finalFallbackSummaryText = `${summaryWithFallbackLink.text}${combinedNote}`.slice(0, 950);
 
   let dmSent = false;
   let qrSent = false;
@@ -1513,7 +2260,7 @@ export async function confirmAndSendCustomerQueueBundle(params: {
       igHandle: igHandle || undefined,
       itemCodes: summaryBase.codes,
       activePostIds: sortedItems.map((it) => it.igPostId).filter(Boolean),
-      resetCodes: deletedCodes.length > 0,
+      resetCodes: deletedCodes.length > 0 || outrankedItems.length > 0,
     }).catch(() => {});
   }
 
@@ -1530,6 +2277,7 @@ export async function confirmAndSendCustomerQueueBundle(params: {
       dmSent,
       qrSent,
       dmError,
+      outrankedNotes: outrankedItems.map((o) => `[${o.productCode}] ${o.reasonText}`),
     }).catch(() => {});
   }
 
@@ -1543,6 +2291,10 @@ export async function confirmAndSendCustomerQueueBundle(params: {
       params.triggeredBy === "customer" ? 'ลูกค้าพิมพ์ "ยืนยัน"' : "แอดมินกดยืนยันรวมยอด"
     } ${sortedItems.length} ชิ้น (${summaryBase.codes.join(", ")})${
       deletedCodes.length > 0 ? ` [ตัดตัวลบเม้นต์: ${deletedCodes.join(", ")}]` : ""
+    }${
+      outrankedItems.length > 0
+        ? ` [ตัดคิวชนบน IG: ${outrankedItems.map((o) => o.productCode).join(", ")}]`
+        : ""
     } — ส่งแชท+QR: ${
       dmSent ? (qrSent ? "สำเร็จครบ" : "ส่งข้อความแล้ว") : dmError || "ไม่สำเร็จ"
     }`,
@@ -1551,6 +2303,7 @@ export async function confirmAndSendCustomerQueueBundle(params: {
   return {
     ok: true,
     deletedCodes,
+    outrankedItems,
     dmSent,
     qrSent,
     needsManualCopy: !dmSent,
@@ -1607,7 +2360,7 @@ export async function handleAdminEchoDmWebhookEvent(
   }).catch(() => []);
 
   const targetItems = activeQueues.filter(
-    (q) => q.status === "queued" && (q.queueNumber === 1 || q.privateDmSent)
+    (q) => q.status === "queued" && q.queueNumber === 1
   );
   if (targetItems.length === 0) {
     return { handled: false, action: "no_pending_q1_for_echo" };
@@ -1915,7 +2668,7 @@ export async function handleIgDmWebhookEvent(
     }).catch(() => []);
 
     const eligibleQueued = activeQueues.filter(
-      (q) => q.status === "queued" && (q.queueNumber === 1 || q.privateDmSent)
+      (q) => q.status === "queued" && q.queueNumber === 1
     );
     // Also allow re-fetching QR if recently confirmed (< 24h) and not yet paid
     const fallbackConfirmed =
@@ -2241,7 +2994,7 @@ export async function handleIgDmWebhookEvent(
   for (const q of activeQueues) {
     if (
       q.productCode &&
-      q.status !== "cancelled" &&
+      (q.status === "confirmed" || (q.status === "queued" && q.queueNumber === 1)) &&
       new Date(q.createdAt).getTime() >= qCutoff
     ) {
       codeSet.add(q.productCode.toUpperCase());

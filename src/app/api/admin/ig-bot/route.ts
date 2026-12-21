@@ -136,7 +136,9 @@ export async function PATCH(req: Request) {
     return NextResponse.json({
       ok: res.ok,
       allDeleted: res.allDeleted,
+      blockedByEarlierQueue: res.blockedByEarlierQueue,
       deletedCodes: res.deletedCodes,
+      outrankedItems: res.outrankedItems,
       dmSent: res.dmSent,
       qrSent: res.qrSent,
       needsManualCopy: res.needsManualCopy,

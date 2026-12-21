@@ -423,6 +423,14 @@ async function sendConfirmOutcomeReply(params: {
         )}</i>`
       : "";
 
+  const outrankedNote =
+    outcome.outrankedItems && outcome.outrankedItems.length > 0
+      ? `\n🛡️ <i>ตัดรายการที่มีคนเม้นต์ก่อนหน้าบน IG ออกอัตโนมัติ: ${escapeHtml(
+          outcome.outrankedItems.map((o) => `[${o.productCode}] ${o.reasonText}`).join(" · ")
+        )}</i>`
+      : "";
+  const extraNotes = `${deletedNote}${outrankedNote}`;
+
   const totalLine =
     outcome.grandTotal !== null
       ? `• ยอดโอนสุทธิ: <b>฿${outcome.grandTotal.toLocaleString()}</b> (สินค้า ฿${(
@@ -442,7 +450,7 @@ async function sendConfirmOutcomeReply(params: {
         outcome.qrSent
           ? `• แชท IG: 📲 <b>ส่งข้อความสรุปยอด + รูป QR ถุงเงินเข้าแชทลูกค้าเรียบร้อยแล้ว!</b> (รอลูกค้าโอนส่งสลิป + ที่อยู่ครับ)`
           : `• แชท IG: 📲 ส่งข้อความสรุปยอดพร้อมลิงก์รูป QR เข้าแชทลูกค้าแล้วครับ`,
-      ].join("\n") + deletedNote,
+      ].join("\n") + extraNotes,
     });
     return;
   }
@@ -492,7 +500,7 @@ async function sendConfirmOutcomeReply(params: {
       [
         `📋 <b>ข้อความสรุปยอดให้ ${escapeHtml(customerDisplay)} (แตะเพื่อก๊อป):</b>`,
         `<pre>${escapeHtml(outcome.summaryText)}</pre>`,
-      ].join("\n") + deletedNote,
+      ].join("\n") + extraNotes,
   });
 }
 
@@ -533,9 +541,9 @@ async function resolveBundleItemsForConfirm(params: {
     (targetIgsid !== "" && q.commenterIgsid === targetIgsid) ||
     (targetHandle !== "" && q.commenterUsername.replace(/^@/, "").toLowerCase() === targetHandle);
 
-  // Gather ALL pending Queue 1 (or promoted) items for this customer so multi-F orders bundle together!
+  // Gather ALL pending Queue 1 items for this customer so multi-F orders bundle together!
   let bundle = allQueues.filter(
-    (q) => matchesCustomer(q) && q.status === "queued" && (q.queueNumber === 1 || q.privateDmSent)
+    (q) => matchesCustomer(q) && q.status === "queued" && q.queueNumber === 1
   );
 
   // Fallback: if Admin explicitly replied to a Queue 2 alert for this customer + code, include that row!

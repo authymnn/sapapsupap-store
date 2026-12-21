@@ -2570,16 +2570,15 @@ export async function enqueueIgCommentF(params: {
   commenterUsername: string;
   commenterName?: string;
   commentText: string;
+  minQueueNumber?: number;
+  forceQueueNumber?: number;
+  createdAt?: string;
 }): Promise<{ duplicate: boolean; reason?: string; row: IgCommentQueueRecord | null }> {
   const supa = getSupabaseConfig();
   if (supa?.mode !== "rpc_bridge") {
     return { duplicate: false, row: null };
   }
-  const rpc = await supaRpcCall<{
-    duplicate?: boolean;
-    reason?: string;
-    row?: RawIgCommentQueueRow | null;
-  }>("enqueue_ig_comment_f", {
+  const payload: Record<string, unknown> = {
     comment_id: params.commentId,
     ig_post_id: params.igPostId,
     product_code: params.productCode,
@@ -2589,7 +2588,29 @@ export async function enqueueIgCommentF(params: {
     commenter_username: params.commenterUsername,
     commenter_name: params.commenterName || "",
     comment_text: params.commentText,
-  });
+  };
+  if (
+    typeof params.minQueueNumber === "number" &&
+    Number.isInteger(params.minQueueNumber) &&
+    params.minQueueNumber >= 1
+  ) {
+    payload.min_queue_number = params.minQueueNumber;
+  }
+  if (
+    typeof params.forceQueueNumber === "number" &&
+    Number.isInteger(params.forceQueueNumber) &&
+    params.forceQueueNumber >= 1
+  ) {
+    payload.force_queue_number = params.forceQueueNumber;
+  }
+  if (params.createdAt) {
+    payload.created_at = params.createdAt;
+  }
+  const rpc = await supaRpcCall<{
+    duplicate?: boolean;
+    reason?: string;
+    row?: RawIgCommentQueueRow | null;
+  }>("enqueue_ig_comment_f", payload);
   if (!rpc.ok || !rpc.data) {
     return { duplicate: false, row: null };
   }
@@ -2607,6 +2628,7 @@ export async function updateIgCommentQueue(params: {
   privateDmSent?: boolean;
   privateDmError?: string;
   status?: IgCommentQueueRecord["status"];
+  queueNumber?: number;
 }): Promise<IgCommentQueueRecord | null> {
   const supa = getSupabaseConfig();
   if (supa?.mode !== "rpc_bridge") return null;
@@ -2617,6 +2639,13 @@ export async function updateIgCommentQueue(params: {
   if (params.privateDmSent !== undefined) payload.private_dm_sent = params.privateDmSent;
   if (params.privateDmError !== undefined) payload.private_dm_error = params.privateDmError;
   if (params.status !== undefined) payload.status = params.status;
+  if (
+    typeof params.queueNumber === "number" &&
+    Number.isInteger(params.queueNumber) &&
+    params.queueNumber >= 1
+  ) {
+    payload.queue_number = params.queueNumber;
+  }
   const rpc = await supaRpcCall<RawIgCommentQueueRow | null>("update_ig_comment_queue", payload);
   return rpc.ok && rpc.data ? mapIgCommentQueueRow(rpc.data) : null;
 }
@@ -2657,6 +2686,17 @@ export async function listIgPostActiveQueues(igPostId: string): Promise<IgCommen
   const supa = getSupabaseConfig();
   if (supa?.mode !== "rpc_bridge") return [];
   const rpc = await supaRpcCall<RawIgCommentQueueRow[]>("list_ig_post_active_queues", {
+    ig_post_id: igPostId,
+  });
+  if (!rpc.ok || !Array.isArray(rpc.data)) return [];
+  return rpc.data.map(mapIgCommentQueueRow);
+}
+
+export async function listIgPostAllQueues(igPostId: string): Promise<IgCommentQueueRecord[]> {
+  if (!igPostId) return [];
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return [];
+  const rpc = await supaRpcCall<RawIgCommentQueueRow[]>("list_ig_post_all_queues", {
     ig_post_id: igPostId,
   });
   if (!rpc.ok || !Array.isArray(rpc.data)) return [];

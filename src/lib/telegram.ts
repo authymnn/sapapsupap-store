@@ -683,6 +683,11 @@ export async function sendTelegramIgCommentQueueAlert(params: {
   accumulatedCodes?: string[];
   accumulatedSubtotal?: number | null;
   ccStrikes?: number;
+  earlierIgCommenter?: {
+    username: string;
+    text: string;
+    note?: string;
+  };
 }): Promise<{ ok: boolean; error?: string }> {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
@@ -710,6 +715,15 @@ export async function sendTelegramIgCommentQueueAlert(params: {
     `• ลูกค้า: <b>${escapeHtml(customerDisplay)}</b> (เม้นต์: "${escapeHtml(
       params.commentText.slice(0, 60)
     )}")`,
+    !isFirst && params.earlierIgCommenter
+      ? `• 🛡️ <b>ตรวจพบคนเม้นต์ก่อนหน้าบน IG:</b> <b>@${escapeHtml(
+          params.earlierIgCommenter.username.replace(/^@/, "")
+        )}</b> (เม้นต์: "${escapeHtml(params.earlierIgCommenter.text.slice(0, 45))}")${
+          params.earlierIgCommenter.note
+            ? ` — ${escapeHtml(params.earlierIgCommenter.note)}`
+            : ""
+        }`
+      : "",
     params.ccStrikes && params.ccStrikes > 0
       ? `⚠️ <b>เตือน CF NO CC:</b> ลูกค้าคนนี้เคยลบเม้นต์ F มาแล้ว <b>${params.ccStrikes} ครั้ง</b>`
       : "",
@@ -947,6 +961,7 @@ export async function sendTelegramIgBundleConfirmedAlert(params: {
   dmSent: boolean;
   qrSent: boolean;
   dmError?: string;
+  outrankedNotes?: string[];
 }): Promise<{ ok: boolean; error?: string }> {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
@@ -978,6 +993,13 @@ export async function sendTelegramIgBundleConfirmedAlert(params: {
       : `• แชท IG: ⚠️ ยังส่งอัตโนมัติไม่ได้ (${escapeHtml(
           params.dmError || "ลูกค้ายังไม่เคยตอบกลับในแชท"
         )}) — แอดมินก๊อปข้อความ+รูป QR ส่งในหน้า /admin ได้เลย`,
+    ...(params.outrankedNotes && params.outrankedNotes.length > 0
+      ? [
+          ``,
+          `🛡️ <b>ตัดรายการที่มีคนเม้นต์ก่อนหน้าบน IG ออกอัตโนมัติ:</b>`,
+          ...params.outrankedNotes.map((n) => `• ${escapeHtml(n)}`),
+        ]
+      : []),
   ];
 
   try {
@@ -1136,5 +1158,41 @@ export async function sendTelegramIg1HourReminderAlert(params: {
     chatId,
     text: lines.join("\n"),
     replyMarkup: { inline_keyboard: inlineKeyboard },
+  });
+}
+
+export async function sendTelegramIgQueueBlockedAlert(params: {
+  triggeredBy: "customer" | "admin";
+  blockedHandle: string;
+  blockedName?: string;
+  blockedItems: Array<{
+    productCode: string;
+    reasonText: string;
+  }>;
+}): Promise<{ ok: boolean; error?: string }> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  if (!token || !chatId || params.blockedItems.length === 0) {
+    return { ok: false, error: "Skipped" };
+  }
+
+  const blockedDisplay = formatHandleWithName(params.blockedHandle, params.blockedName);
+  const itemLines = params.blockedItems.map(
+    (it) => `• <code>[${escapeHtml(it.productCode || "IG")}]</code> — ${escapeHtml(it.reasonText)}`
+  );
+
+  const lines = [
+    `🛡️ <b>ระบบป้องกันคิวชน — ระงับการส่ง QR อัตโนมัติ!</b>`,
+    `• ผู้พยายามรวมยอด (${
+      params.triggeredBy === "customer" ? 'ลูกค้าพิมพ์ "ยืนยัน"' : "แอดมินกดยืนยัน"
+    }): <b>${escapeHtml(blockedDisplay)}</b>`,
+    ...itemLines,
+    ``,
+    `✅ <b>ไม่ได้ส่งรูป QR โอนเงินให้คิวหลัง</b> และปรับลำดับคิวในหน้า /admin ให้ตรงกับคอมเมนต์จริงบน IG แล้วครับ`,
+  ];
+
+  return replyTelegramHtmlMessage({
+    chatId,
+    text: lines.join("\n"),
   });
 }
