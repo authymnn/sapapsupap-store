@@ -9,6 +9,7 @@ export interface IgQrCardParams {
   q: number;
   count?: number; // Number of items in bundle (defaults to 1)
   title?: string;
+  savedAddr?: string; // Returning customer's saved shipping preview (optional)
 }
 
 function getQrSigningSecret(): string {
@@ -27,8 +28,11 @@ function normalizeQrSignPayload(p: {
   q: string;
   count: string;
   title: string;
+  addr?: string;
 }): string {
-  return `${p.code}|${p.price}|${p.ship}|${p.q}|${p.count}|${p.title}`;
+  return p.addr
+    ? `${p.code}|${p.price}|${p.ship}|${p.q}|${p.count}|${p.title}|${p.addr}`
+    : `${p.code}|${p.price}|${p.ship}|${p.q}|${p.count}|${p.title}`;
 }
 
 export function signIgQrCardParams(p: {
@@ -38,6 +42,7 @@ export function signIgQrCardParams(p: {
   q: string;
   count: string;
   title: string;
+  addr?: string;
 }): string {
   return crypto
     .createHmac("sha256", getQrSigningSecret())
@@ -47,7 +52,15 @@ export function signIgQrCardParams(p: {
 }
 
 export function verifyIgQrCardSignature(
-  p: { code: string; price: string; ship: string; q: string; count: string; title: string },
+  p: {
+    code: string;
+    price: string;
+    ship: string;
+    q: string;
+    count: string;
+    title: string;
+    addr?: string;
+  },
   sig: string | null
 ): boolean {
   if (!sig || sig.length !== 24) return false;
@@ -77,6 +90,7 @@ export function buildSignedIgQrCardUrl(
   const cleanQ = String(Math.max(1, Math.min(99, Math.round(params.q || 1))));
   const cleanCount = String(Math.max(1, Math.min(50, Math.round(params.count || 1))));
   const cleanTitle = (params.title || "").trim().replace(/\s+/g, " ").slice(0, 52);
+  const cleanAddr = (params.savedAddr || "").trim().replace(/\s+/g, " ").slice(0, 120);
 
   const sig = signIgQrCardParams({
     code: cleanCode,
@@ -85,6 +99,7 @@ export function buildSignedIgQrCardUrl(
     q: cleanQ,
     count: cleanCount,
     title: cleanTitle,
+    ...(cleanAddr ? { addr: cleanAddr } : {}),
   });
 
   const sp = new URLSearchParams({
@@ -94,6 +109,7 @@ export function buildSignedIgQrCardUrl(
     q: cleanQ,
     count: cleanCount,
     ...(cleanTitle ? { title: cleanTitle } : {}),
+    ...(cleanAddr ? { addr: cleanAddr } : {}),
     sig,
   });
 

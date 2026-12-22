@@ -60,12 +60,13 @@ export async function GET(req: Request) {
   const qStr = (searchParams.get("q") || "1").trim();
   const countStr = (searchParams.get("count") || "1").trim();
   const title = (searchParams.get("title") || "").trim().slice(0, 52);
+  const addr = (searchParams.get("addr") || "").trim().slice(0, 120);
   const sig = searchParams.get("sig");
 
   if (
     !code ||
     !verifyIgQrCardSignature(
-      { code, price: priceStr, ship: shipStr, q: qStr, count: countStr, title },
+      { code, price: priceStr, ship: shipStr, q: qStr, count: countStr, title, ...(addr ? { addr } : {}) },
       sig
     )
   ) {
@@ -380,7 +381,7 @@ export async function GET(req: Request) {
           </div>
         </div>
 
-        {/* Bottom Steps Instruction Box — Big Numbers & Concise Copy */}
+        {/* Bottom Steps Instruction Box — 2 Modes: Returning Customer (Saved Address) vs New Customer */}
         <div
           style={{
             display: "flex",
@@ -388,9 +389,9 @@ export async function GET(req: Request) {
             backgroundColor: "#F3EFE8",
             border: "2px solid #DFD8CC",
             borderRadius: "20px",
-            padding: "18px 24px",
+            padding: addr ? "14px 24px" : "18px 24px",
             marginTop: "14px",
-            gap: "12px",
+            gap: addr ? "8px" : "12px",
           }}
         >
           <div style={{ display: "flex", fontSize: "19px", fontWeight: 700, color: "#181715" }}>
@@ -401,12 +402,12 @@ export async function GET(req: Request) {
             <div
               style={{
                 display: "flex",
-                width: "40px",
-                height: "40px",
+                width: "38px",
+                height: "38px",
                 borderRadius: "999px",
                 backgroundColor: "#181715",
                 color: "#FFFFFF",
-                fontSize: "23px",
+                fontSize: "22px",
                 fontWeight: 700,
                 alignItems: "center",
                 justifyContent: "center",
@@ -415,37 +416,64 @@ export async function GET(req: Request) {
             >
               1
             </div>
-            <div style={{ display: "flex", fontSize: "21px", fontWeight: 700, color: "#181715" }}>
+            <div style={{ display: "flex", fontSize: "20px", fontWeight: 700, color: "#181715" }}>
               แนบสลิปโอนเงิน
             </div>
           </div>
 
-          <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "14px" }}>
-            <div
-              style={{
-                display: "flex",
-                width: "40px",
-                height: "40px",
-                borderRadius: "999px",
-                backgroundColor: "#181715",
-                color: "#FFFFFF",
-                fontSize: "23px",
-                fontWeight: 700,
-                alignItems: "center",
-                justifyContent: "center",
-                flexShrink: 0,
-              }}
-            >
-              2
+          {addr ? (
+            <div style={{ display: "flex", flexDirection: "row", alignItems: "flex-start", gap: "14px" }}>
+              <div
+                style={{
+                  display: "flex",
+                  width: "38px",
+                  height: "38px",
+                  borderRadius: "999px",
+                  backgroundColor: "#065F46",
+                  color: "#FFFFFF",
+                  fontSize: "22px",
+                  fontWeight: 700,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                  marginTop: "2px",
+                }}
+              >
+                2
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", maxWidth: "590px" }}>
+                <div style={{ display: "flex", fontSize: "17px", fontWeight: 700, color: "#181715", lineHeight: "1.35" }}>
+                  {`ที่อยู่จัดส่ง: ${addr}`}
+                </div>
+                <div style={{ display: "flex", fontSize: "14px", color: "#57534E", marginTop: "2px" }}>
+                  (เปลี่ยนที่อยู่จัดส่ง ทิ้งที่อยู่ใหม่หรือแจ้งแอดมินได้เลยครับ)
+                </div>
+              </div>
             </div>
-            <div style={{ display: "flex", fontSize: "21px", fontWeight: 700, color: "#181715" }}>
-              พิมพ์ ชื่อ · ที่อยู่ · รหัสไปรษณีย์ · เบอร์โทร
+          ) : (
+            <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "14px" }}>
+              <div
+                style={{
+                  display: "flex",
+                  width: "38px",
+                  height: "38px",
+                  borderRadius: "999px",
+                  backgroundColor: "#181715",
+                  color: "#FFFFFF",
+                  fontSize: "22px",
+                  fontWeight: 700,
+                  alignItems: "center",
+                  justifyContent: "center",
+                  flexShrink: 0,
+                }}
+              >
+                2
+              </div>
+              <div style={{ display: "flex", fontSize: "20px", fontWeight: 700, color: "#181715" }}>
+                พิมพ์ ชื่อ · ที่อยู่ · รหัสไปรษณีย์ · เบอร์โทร
+              </div>
             </div>
-          </div>
-
-          <div style={{ display: "flex", fontSize: "16px", color: "#57534E", marginTop: "2px" }}>
-            * ลูกค้าเก่าที่อยู่เดิม ส่งแค่สลิปได้เลยครับ
-          </div>
+          )}
         </div>
       </div>
     ),

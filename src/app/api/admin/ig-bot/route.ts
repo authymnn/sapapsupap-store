@@ -70,11 +70,25 @@ export async function GET() {
     { relative: true }
   );
 
+  const returningQrPreviewUrl = buildSignedIgQrCardUrl(
+    {
+      code: "L241.37",
+      price: 260,
+      ship: settings.shippingFee ?? 40,
+      q: 1,
+      count: 1,
+      title: "NONG NONG cotton 70% nylon 30% กางเกงทรงกระบอกผ้าร่ม",
+      savedAddr: "อิสริศา · หมู่บ้านลินแกรนด์อเวนิว 131/104 ถนนกาญจนาภิเษก สะพานสูง กทม 10250 · 0991938396",
+    },
+    { relative: true }
+  );
+
   return NextResponse.json({
     ok: true,
     settings,
     queues,
     qrPreviewUrl,
+    returningQrPreviewUrl,
     hasTungNgernQr: Boolean(process.env.TUNGNGERN_QR_PAYLOAD?.trim()),
     webhookLogs: getRecentWebhookLogs(),
   });

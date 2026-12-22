@@ -1158,11 +1158,33 @@ export function buildQueue1HoldPrivateDmText(params: {
   return lines.join("\n").slice(0, 950);
 }
 
+export function formatSavedAddressPreviewForCard(
+  customer: {
+    name?: string;
+    phone?: string;
+    address?: string;
+    postalCode?: string;
+  } | null
+): string | undefined {
+  if (!customer || !customer.address?.trim() || customer.address.trim().length < 8) {
+    return undefined;
+  }
+  const name = (customer.name || "").trim();
+  const phone = (customer.phone || "").trim();
+  const addrClean = customer.address.replace(/\s*\/\s*$/, "").replace(/\s+/g, " ").trim();
+  const postal = (customer.postalCode || "").trim();
+  const addrWithPostal =
+    postal && !addrClean.includes(postal) ? `${addrClean} ${postal}` : addrClean;
+  const full = [name, addrWithPostal, phone].filter(Boolean).join(" · ");
+  return full.length > 118 ? `${full.slice(0, 117).trim()}…` : full;
+}
+
 export function buildCustomerBundleSummaryText(params: {
   items: IgCommentQueueRecord[];
   shippingFee: number;
   qrImageUrl?: string;
   includeQrLink?: boolean;
+  savedAddressPreview?: string;
 }): {
   text: string;
   subtotal: number | null;
@@ -1206,8 +1228,12 @@ export function buildCustomerBundleSummaryText(params: {
     ``,
     `📌 โอนแล้วส่งในแชทนี้:`,
     `1. รูปสลิปโอนเงิน`,
-    `2. ชื่อ · ที่อยู่ · รหัสไปรษณีย์ · เบอร์โทร`,
-    `(ลูกค้าเก่าที่อยู่เดิม ส่งแค่สลิปได้เลยครับ 🙏)`,
+    params.savedAddressPreview
+      ? `2. ที่อยู่จัดส่งเดิม: ${params.savedAddressPreview}`
+      : `2. ชื่อ · ที่อยู่ · รหัสไปรษณีย์ · เบอร์โทร`,
+    params.savedAddressPreview
+      ? `(ถ้าต้องการเปลี่ยนที่อยู่ ทิ้งที่อยู่ใหม่หรือแจ้งแอดมินได้เลยครับ 🙏)`
+      : null,
   ];
 
   return {
@@ -1225,6 +1251,7 @@ export function buildQueue1PrivateDmText(params: {
   settings: IgBotSettings;
   queueNumber?: number;
   qrImageUrl?: string;
+  savedAddressPreview?: string;
 }): string {
   const qNum = params.queueNumber ?? 1;
   const ship = params.settings.shippingFee ?? 40;
@@ -1248,8 +1275,12 @@ export function buildQueue1PrivateDmText(params: {
     ``,
     `📌 โอนแล้วส่งในแชทนี้:`,
     `1. รูปสลิปโอนเงิน`,
-    `2. ชื่อ · ที่อยู่ · รหัสไปรษณีย์ · เบอร์โทร`,
-    `(ลูกค้าเก่าที่อยู่เดิม ส่งแค่สลิปได้เลยครับ 🙏)`,
+    params.savedAddressPreview
+      ? `2. ที่อยู่จัดส่งเดิม: ${params.savedAddressPreview}`
+      : `2. ชื่อ · ที่อยู่ · รหัสไปรษณีย์ · เบอร์โทร`,
+    params.savedAddressPreview
+      ? `(ถ้าต้องการเปลี่ยนที่อยู่ ทิ้งที่อยู่ใหม่หรือแจ้งแอดมินได้เลยครับ 🙏)`
+      : null,
   ];
 
   return lines.filter((l): l is string => l !== null).join("\n").slice(0, 950);
@@ -2008,13 +2039,21 @@ export async function handleIgCommentWebhookEvent(
 export async function sendPaymentDmToQueuedCommenter(
   queueRow: IgCommentQueueRecord
 ): Promise<{ ok: boolean; method: "private_reply" | "direct_dm" | "none"; error?: string }> {
-  const settings = await getIgBotSettings();
+  const [settings, savedCust] = await Promise.all([
+    getIgBotSettings(),
+    findCustomerByIgHandle(
+      queueRow.commenterUsername || undefined,
+      queueRow.commenterIgsid || undefined
+    ).catch(() => null),
+  ]);
+  const savedAddressPreview = formatSavedAddressPreviewForCard(savedCust);
   const qrImageUrl = buildSignedIgQrCardUrl({
     code: queueRow.productCode || "ITEM",
     price: queueRow.productPrice,
     ship: settings.shippingFee,
     q: queueRow.queueNumber,
     title: queueRow.productTitle || queueRow.productCode || "",
+    savedAddr: savedAddressPreview,
   });
   const totalAmt =
     queueRow.productPrice && queueRow.productPrice > 0
@@ -2028,6 +2067,7 @@ export async function sendPaymentDmToQueuedCommenter(
     settings,
     queueNumber: queueRow.queueNumber,
     qrImageUrl,
+    savedAddressPreview,
   });
 
   let dmRes: { ok: boolean; error?: string } = await sendIgPrivateReplyQrCardFromComment({
@@ -2129,6 +2169,13 @@ export async function confirmAndSendCustomerQueueBundle(params: {
     params.overrideSenderIgsid?.trim() ||
     initialValid.find((it) => it.commenterIgsid)?.commenterIgsid?.trim() ||
     "";
+
+  // Instant (~20ms) indexed Supabase lookup for returning customer's saved address
+  const savedCustomerProfile =
+    igHandle || igsid
+      ? await findCustomerByIgHandle(igHandle || undefined, igsid || undefined).catch(() => null)
+      : null;
+  const savedAddressPreview = formatSavedAddressPreviewForCard(savedCustomerProfile);
 
   // TRIGGER 2B (DOUBLE-LOCK LIVE IG ORDER GUARD):
   // Before generating ANY QR payment card, verify against LIVE Instagram comments on each post that
@@ -2330,6 +2377,7 @@ export async function confirmAndSendCustomerQueueBundle(params: {
   const summaryBase = buildCustomerBundleSummaryText({
     items: sortedItems,
     shippingFee: settings.shippingFee,
+    savedAddressPreview,
   });
 
   const extraNotes: string[] = [];
@@ -2355,6 +2403,7 @@ export async function confirmAndSendCustomerQueueBundle(params: {
     q: sortedItems[0]?.queueNumber ?? 1,
     count: sortedItems.length,
     title: sortedItems.length === 1 ? sortedItems[0]?.productTitle : undefined,
+    savedAddr: savedAddressPreview,
   });
 
   const summaryWithFallbackLink = buildCustomerBundleSummaryText({
@@ -2362,6 +2411,7 @@ export async function confirmAndSendCustomerQueueBundle(params: {
     shippingFee: settings.shippingFee,
     qrImageUrl,
     includeQrLink: true,
+    savedAddressPreview,
   });
   const finalFallbackSummaryText = `${summaryWithFallbackLink.text}${combinedNote}`.slice(0, 950);
 
