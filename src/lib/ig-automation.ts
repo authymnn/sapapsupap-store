@@ -13,6 +13,7 @@ import { extractSlipInfoWithAiVision } from "./slip-ai";
 import { detectThaiBankSlipMiniQr } from "./slip-verifier";
 import {
   sendTelegramIg1HourReminderAlert,
+  sendTelegramIg24hFinalWarningAlert,
   sendTelegramIgAddressUpdatedAlert,
   sendTelegramIgBundleConfirmedAlert,
   sendTelegramIgCommentQueueAlert,
@@ -32,9 +33,12 @@ import {
   listIgCommentQueues,
   listIgPostAllQueues,
   listIgPulledOrders,
+  listIgQueuesNeedingFinalWarning,
   listIgQueuesNeedingReminder,
+  listIgQueuesOverdueAfterFinalWarning,
   markDispatchDeliveryStatus,
   markIgCommentQueuesPaid,
+  markIgQueuesFinalWarned,
   markIgQueuesReminded,
   nextDailyIgOrderSeq,
   normalizeThaiPhone,
@@ -2596,6 +2600,17 @@ export async function runIdleQueue1HourReminders(): Promise<{
     const alive = reval.aliveItems;
     if (alive.length === 0) continue;
 
+    // 1.5 Double-check live IG DM & pulled orders BEFORE nudging — never nudge a customer who already paid!
+    const payCheck = await recheckCustomerQueuePaymentLive(alive).catch(() => null);
+    if (
+      payCheck &&
+      (payCheck.status === "paid_and_moved" ||
+        payCheck.status === "already_in_shipping" ||
+        payCheck.status === "slip_found_no_address")
+    ) {
+      continue;
+    }
+
     // 2. Mark reminded immediately so concurrent calls never double-nudge
     await markIgQueuesReminded(alive.map((x) => x.id)).catch(() => {});
 
@@ -2647,8 +2662,168 @@ export async function runIdleQueue1HourReminders(): Promise<{
 }
 
 /**
+ * 24-Hour Final Warning & 1-Hour Auto-Cancel Engine:
+ * - Step A: Auto-cancels any Queue 1 (`queued`) or unpaid (`confirmed`) item whose
+ *   `final_warning_sent_at` is >= 60 minutes ago (deletes IG comment / replies cancel,
+ *   promotes Queue 2 -> Queue 1, sends polite notice to cancelled user & Telegram alert).
+ * - Step B: Sends ONE polite final warning DM to any customer who is >= 24 hours idle
+ *   without confirming or without sending slip, warning that if there is no reply/slip
+ *   within 1 hour the queue will be automatically cancelled.
+ */
+export async function run24hFinalWarningAndAutoCancel(): Promise<{
+  ok: boolean;
+  warnedCustomers: number;
+  warnedDmSent: number;
+  autoCancelledItems: number;
+  promotedCount: number;
+  deletedCount: number;
+}> {
+  let warnedCustomers = 0;
+  let warnedDmSent = 0;
+  let autoCancelledItems = 0;
+  let promotedCount = 0;
+  let deletedCount = 0;
+
+  // Step A: Auto-cancel overdue items (>= 1 hour after final warning)
+  const overdueRows = await listIgQueuesOverdueAfterFinalWarning().catch(() => []);
+  if (overdueRows.length > 0) {
+    const overdueByCustomer = new Map<string, IgCommentQueueRecord[]>();
+    for (const r of overdueRows) {
+      const k = r.commenterIgsid || r.commenterUsername.toLowerCase() || `q_${r.id}`;
+      const arr = overdueByCustomer.get(k) ?? [];
+      arr.push(r);
+      overdueByCustomer.set(k, arr);
+    }
+
+    for (const [, rows] of overdueByCustomer.entries()) {
+      // Double-check live IG DM & pulled orders BEFORE auto-cancelling — never cancel someone who already sent a slip!
+      const payCheck = await recheckCustomerQueuePaymentLive(rows).catch(() => null);
+      if (
+        payCheck &&
+        (payCheck.status === "paid_and_moved" ||
+          payCheck.status === "already_in_shipping" ||
+          payCheck.status === "slip_found_no_address")
+      ) {
+        continue;
+      }
+
+      const cancelledCodes: string[] = [];
+      for (const row of rows) {
+        const outcome = await cancelQueueAndAutoPromoteNext({
+          targetRow: row,
+          cancelReason: "admin_cancelled",
+          deleteOrReplyCancelOnIg: true,
+        });
+        if (outcome.ok) {
+          autoCancelledItems++;
+          cancelledCodes.push(row.productCode || "IG");
+          if (outcome.promotedRow) promotedCount++;
+        }
+      }
+
+      const igsid = rows.find((x) => x.commenterIgsid)?.commenterIgsid || "";
+      if (igsid && cancelledCodes.length > 0) {
+        await sleepMs(1200);
+        await sendIgDmTextToIgsid(
+          igsid,
+          [
+            `ขออนุญาตแจ้งยกเลิกคิวรายการ [${cancelledCodes.join(", ")}] แล้วนะครับ เนื่องจากครบกำหนด 1 ชั่วโมงหลังแจ้งเตือนครั้งสุดท้ายแล้วยังไม่ได้รับการยืนยัน/สลิปโอนเงิน`,
+            `หากยังสนใจสามารถไปเม้นต์ F ใหม่ใต้โพสต์ที่ยังว่างได้เลยครับ ขอบคุณครับ 🙏`,
+            `SAPAPSUPAP.STORE`,
+          ].join("\n")
+        ).catch(() => {});
+      }
+    }
+  }
+
+  // Step B: Send 24-hour final warning DM
+  const dueWarnRows = await listIgQueuesNeedingFinalWarning().catch(() => []);
+  if (dueWarnRows.length > 0) {
+    const byCustomer = new Map<string, IgCommentQueueRecord[]>();
+    for (const r of dueWarnRows) {
+      const k = r.commenterIgsid || r.commenterUsername.toLowerCase() || `q_${r.id}`;
+      const arr = byCustomer.get(k) ?? [];
+      arr.push(r);
+      byCustomer.set(k, arr);
+    }
+
+    for (const [, custRows] of byCustomer.entries()) {
+      const reval = await revalidateQueueItemsAndAutoPromote(custRows);
+      deletedCount += reval.deletedItems.length;
+      const alive = reval.aliveItems;
+      if (alive.length === 0) continue;
+
+      // Double-check live IG DM & pulled orders BEFORE sending 24h final warning!
+      const payCheck = await recheckCustomerQueuePaymentLive(alive).catch(() => null);
+      if (
+        payCheck &&
+        (payCheck.status === "paid_and_moved" ||
+          payCheck.status === "already_in_shipping" ||
+          payCheck.status === "slip_found_no_address")
+      ) {
+        continue;
+      }
+
+      await markIgQueuesFinalWarned(alive.map((x) => x.id)).catch(() => {});
+
+      const igsid = alive.find((x) => x.commenterIgsid)?.commenterIgsid || "";
+      const handle =
+        alive.find((x) => x.commenterUsername)?.commenterUsername?.replace(/^@/, "") || "";
+      const displayName = alive.find((x) => x.commenterName)?.commenterName || undefined;
+      const codes = Array.from(new Set(alive.map((x) => x.productCode).filter(Boolean)));
+      const hasConfirmed = alive.some((x) => x.status === "confirmed");
+
+      const finalWarningMsg = hasConfirmed
+        ? [
+            `⚠️ แจ้งเตือนครั้งสุดท้ายครับ — รายการ [${codes.join(", ")}] (ครบ 24 ชม. แล้วยังไม่พบสลิปโอนเงิน)`,
+            `ไม่ทราบว่ายังรับรายการนี้อยู่ไหมครับ 🙏`,
+            `รบกวนโอนส่งสลิปหรือตอบกลับยืนยันภายใน 1 ชั่วโมงนะครับ หากเกิน 1 ชั่วโมงขออนุญาตยกเลิกคิวและให้สิทธิ์คิวถัดไปครับ`,
+            `SAPAPSUPAP.STORE`,
+          ].join("\n")
+        : [
+            `⚠️ แจ้งเตือนครั้งสุดท้ายครับ — รายการ [${codes.join(", ")}] (ครบ 24 ชม. แล้วยังไม่ได้กดยืนยัน)`,
+            `ไม่ทราบว่ายังรับรายการนี้อยู่ไหมครับ 🙏`,
+            `หากต้องการรับ พิมพ์ "ยืนยัน" หรือส่งสลิปภายใน 1 ชั่วโมงนะครับ หากเกิน 1 ชั่วโมงขออนุญาตยกเลิกคิวและให้สิทธิ์คิวถัดไปครับ`,
+            `SAPAPSUPAP.STORE`,
+          ].join("\n");
+
+      let dmSent = false;
+      let dmError: string | undefined;
+      if (igsid) {
+        await sleepMs(1500);
+        const dmRes = await sendIgDmTextToIgsid(igsid, finalWarningMsg);
+        dmSent = dmRes.ok;
+        dmError = dmRes.ok ? undefined : dmRes.error;
+        if (dmSent) warnedDmSent++;
+      }
+
+      await sendTelegramIg24hFinalWarningAlert({
+        queueId: alive[0].id,
+        igHandle: handle || igsid,
+        customerName: displayName,
+        itemCodes: codes,
+        stage: hasConfirmed ? "awaiting_pay" : "f_pending",
+        dmSent,
+        dmError,
+      }).catch(() => {});
+
+      warnedCustomers++;
+    }
+  }
+
+  return {
+    ok: true,
+    warnedCustomers,
+    warnedDmSent,
+    autoCancelledItems,
+    promotedCount,
+    deletedCount,
+  };
+}
+
+/**
  * Throttled opportunistic runner (at most once every 10 minutes per warm instance)
- * so 1-hour idle Queue 1 reminders fire reliably even on Vercel Hobby!
+ * so 1-hour idle Queue 1 reminders AND 24-hour final warnings / auto-cancels fire reliably!
  */
 export async function maybeRunOpportunistic1hReminders(): Promise<void> {
   const now = Date.now();
@@ -2656,6 +2831,9 @@ export async function maybeRunOpportunistic1hReminders(): Promise<void> {
   lastOpportunisticReminderRunMs = now;
   await runIdleQueue1HourReminders().catch((err) => {
     console.warn("[IG 1h Reminder] Opportunistic check warning:", err);
+  });
+  await run24hFinalWarningAndAutoCancel().catch((err) => {
+    console.warn("[IG 24h Warning] Opportunistic check warning:", err);
   });
 }
 

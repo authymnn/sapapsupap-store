@@ -2347,6 +2347,7 @@ export interface IgCommentQueueRecord {
   promotedFromQueue?: number | null;
   ccStrikes?: number;
   reminderSentAt?: string;
+  finalWarningSentAt?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -2405,6 +2406,7 @@ interface RawIgCommentQueueRow {
   promoted_from_queue?: number | null;
   cc_strikes?: number | null;
   reminder_sent_at?: string | null;
+  final_warning_sent_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -2489,6 +2491,7 @@ function mapIgCommentQueueRow(r: RawIgCommentQueueRow): IgCommentQueueRecord {
     ccStrikes:
       typeof r.cc_strikes === "number" && Number.isFinite(r.cc_strikes) ? r.cc_strikes : 0,
     reminderSentAt: r.reminder_sent_at || undefined,
+    finalWarningSentAt: r.final_warning_sent_at || undefined,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
   };
@@ -2778,6 +2781,36 @@ export async function markIgQueuesReminded(ids: number[]): Promise<boolean> {
   if (supa?.mode !== "rpc_bridge") return false;
   const rpc = await supaRpcCall<{ ok?: boolean }>("mark_ig_queues_reminded", { ids });
   return Boolean(rpc.ok);
+}
+
+export async function listIgQueuesNeedingFinalWarning(): Promise<IgCommentQueueRecord[]> {
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return [];
+  const rpc = await supaRpcCall<RawIgCommentQueueRow[]>(
+    "list_ig_queues_needing_final_warning",
+    {}
+  );
+  if (!rpc.ok || !Array.isArray(rpc.data)) return [];
+  return rpc.data.map(mapIgCommentQueueRow);
+}
+
+export async function markIgQueuesFinalWarned(ids: number[]): Promise<boolean> {
+  if (ids.length === 0) return true;
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return false;
+  const rpc = await supaRpcCall<{ ok?: boolean }>("mark_ig_queues_final_warned", { ids });
+  return Boolean(rpc.ok);
+}
+
+export async function listIgQueuesOverdueAfterFinalWarning(): Promise<IgCommentQueueRecord[]> {
+  const supa = getSupabaseConfig();
+  if (supa?.mode !== "rpc_bridge") return [];
+  const rpc = await supaRpcCall<RawIgCommentQueueRow[]>(
+    "list_ig_queues_overdue_after_final_warning",
+    {}
+  );
+  if (!rpc.ok || !Array.isArray(rpc.data)) return [];
+  return rpc.data.map(mapIgCommentQueueRow);
 }
 
 export async function getIgDmSession(senderIgsid: string): Promise<IgDmOrderSessionRecord | null> {

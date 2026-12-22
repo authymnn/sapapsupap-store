@@ -4,14 +4,19 @@ import {
   cancelQueueAndAutoPromoteNext,
   confirmAndSendCustomerQueueBundle,
   revalidateAllActiveCommentQueues,
+  run24hFinalWarningAndAutoCancel,
   runIdleQueue1HourReminders,
   sendPaymentDmToQueuedCommenter,
 } from "@/lib/ig-automation";
-import { batchResolveIgDisplayNames } from "@/lib/ig-customer-dm";
+import {
+  batchResolveIgDisplayNames,
+  sendShippedNotificationToCustomerIgDm,
+} from "@/lib/ig-customer-dm";
 import { scanConfirmedIgDmOrdersForBatch } from "@/lib/ig-dm-importer";
 import { generatePackingPhotoSheets, type PackingPhotoOrderInput } from "@/lib/packing-sheet";
 import {
   answerTelegramCallbackQuery,
+  downloadTelegramFileBuffer,
   editTelegramMessageReplyMarkup,
   formatHandleWithName,
   getTelegramWebhookSecret,
@@ -19,6 +24,7 @@ import {
   replyTelegramPhotoBuffer,
   sendTelegramPackingPhotoSheets,
 } from "@/lib/telegram";
+import { extractWaybillsFromImageBuffer } from "@/lib/tracking-waybill-ai";
 import {
   formatShopPackingLabel,
   getCachedCatalogFromDb,
@@ -27,7 +33,9 @@ import {
   listIgPulledOrders,
   listShippingDispatches,
   listWebOrders,
+  normalizeThaiPhone,
   upsertIgPulledOrders,
+  upsertShippingDispatch,
   type IgCommentQueueRecord,
   type ShippingDispatchRecord,
 } from "@/lib/web-orders";
@@ -39,6 +47,8 @@ interface TgMessage {
   message_id: number;
   text?: string;
   caption?: string;
+  photo?: Array<{ file_id: string; width: number; height: number; file_size?: number }>;
+  document?: { file_id: string; mime_type?: string; file_name?: string };
   chat?: { id?: number | string; type?: string };
   from?: { id?: number; is_bot?: boolean; username?: string; first_name?: string };
   reply_to_message?: {
@@ -809,12 +819,233 @@ async function processTelegramUpdate(update: TgUpdate): Promise<void> {
     return;
   }
 
-  // ==================== 2. TEXT MESSAGE / REPLY COMMAND ====================
+  // ==================== 2. PHOTO WAYBILL / TRACKING AUTO-MATCHER ====================
   const msg = update.message;
   if (!msg || msg.from?.is_bot) return;
   const chatId = msg.chat?.id;
   if (!chatId || String(chatId) !== allowedChatId) return;
 
+  const photoFileId =
+    msg.photo && msg.photo.length > 0
+      ? msg.photo[msg.photo.length - 1].file_id
+      : msg.document?.mime_type?.startsWith("image/")
+      ? msg.document.file_id
+      : null;
+
+  if (photoFileId) {
+    const captionText = (msg.caption || "").trim();
+    const imgBuf = await downloadTelegramFileBuffer(photoFileId);
+    if (!imgBuf) {
+      if (/track|พัสดุ|เลข|ส่งของ|waybill/i.test(captionText)) {
+        await replyTelegramHtmlMessage({
+          chatId,
+          replyToMessageId: msg.message_id,
+          text: `⚠️ ดาวน์โหลดรูปจาก Telegram ไม่สำเร็จครับ กรุณาลองส่งใหม่อีกครั้ง`,
+        });
+      }
+      return;
+    }
+
+    const extracted = await extractWaybillsFromImageBuffer(imgBuf);
+    if (!extracted.ok) {
+      if (/track|พัสดุ|เลข|ส่งของ|waybill/i.test(captionText)) {
+        await replyTelegramHtmlMessage({
+          chatId,
+          replyToMessageId: msg.message_id,
+          text: `⚠️ อ่านรูปใบ Tracking ไม่สำเร็จ: ${escapeHtml(extracted.error || "ไม่ทราบสาเหตุ")}`,
+        });
+      }
+      return;
+    }
+
+    if (!extracted.isWaybillImage || extracted.entries.length === 0) {
+      if (/track|พัสดุ|เลข|ส่งของ|waybill/i.test(captionText)) {
+        await replyTelegramHtmlMessage({
+          chatId,
+          replyToMessageId: msg.message_id,
+          text: `ℹ️ ไม่พบรายการเลข Tracking ในรูปนี้ครับ (กรุณาเช็กว่ารูปชัดเจนและเห็นเลข Waybill + เบอร์โทรผู้รับ)`,
+        });
+      }
+      return;
+    }
+
+    // Match against pending ready-to-ship orders AND recent dispatches missing tracking numbers!
+    const [pendingOrders, recentDispatches] = await Promise.all([
+      loadPendingPaidOrders(),
+      listShippingDispatches(120).catch(() => [] as ShippingDispatchRecord[]),
+    ]);
+
+    const cleanThaiName = (raw: string) =>
+      String(raw || "")
+        .replace(/^(?:คุณ|นาย|นางสาว|นาง|น\.ส\.|ด\.ช\.|ด\.ญ\.)\s*/g, "")
+        .replace(/\(.*?\)/g, "")
+        .replace(/\s+/g, "")
+        .toLowerCase();
+
+    interface CandidateTarget {
+      kind: "pending" | "dispatch";
+      entryId: string;
+      source: "web" | "ig_dm";
+      orderRef: string;
+      customerName: string;
+      phone: string;
+      igHandle?: string;
+      igDisplayName?: string;
+      igScopedId?: string;
+      itemCodes: string[];
+    }
+
+    const candidates: CandidateTarget[] = [
+      ...pendingOrders.map((p) => ({
+        kind: "pending" as const,
+        entryId: p.id,
+        source: p.source,
+        orderRef: p.orderRef,
+        customerName: p.customerName,
+        phone: normalizeThaiPhone(p.phone) || p.phone.replace(/\D/g, ""),
+        igHandle: p.igHandle,
+        igDisplayName: p.igDisplayName,
+        igScopedId: p.igScopedId,
+        itemCodes: p.itemCodes,
+      })),
+      ...recentDispatches
+        .filter((d) => !d.trackingNumber && Date.now() - Date.parse(d.shippedAt) <= 14 * 24 * 60 * 60 * 1000)
+        .map((d) => ({
+          kind: "dispatch" as const,
+          entryId: d.entryId,
+          source: d.source,
+          orderRef: d.orderRef,
+          customerName: d.customerName,
+          phone: normalizeThaiPhone(d.phone) || d.phone.replace(/\D/g, ""),
+          igHandle: d.igHandle,
+          igDisplayName: d.igDisplayName,
+          igScopedId: d.igScopedId,
+          itemCodes: d.itemCodes,
+        })),
+    ];
+
+    const usedEntryIds = new Set<string>();
+    const sentRows: string[] = [];
+    const failedDmRows: Array<{ label: string; tracking: string; igHandle?: string; reason: string; text: string }> = [];
+    const unmatchedRows: string[] = [];
+
+    for (const entry of extracted.entries) {
+      const targetPhone = normalizeThaiPhone(entry.phone) || entry.phone.replace(/\D/g, "");
+      const targetNameClean = cleanThaiName(entry.recipientName);
+
+      // 1. Primary match: exact normalized Thai phone (prefer undispatched pending orders first!)
+      let match = targetPhone
+        ? candidates.find((c) => !usedEntryIds.has(c.entryId) && c.phone && c.phone === targetPhone)
+        : undefined;
+
+      // 2. Fallback match: exact cleaned recipient name
+      if (!match && targetNameClean.length >= 3) {
+        match = candidates.find((c) => {
+          if (usedEntryIds.has(c.entryId)) return false;
+          const cn = cleanThaiName(c.customerName);
+          return cn.length >= 3 && (cn === targetNameClean || cn.includes(targetNameClean) || targetNameClean.includes(cn));
+        });
+      }
+
+      if (!match) {
+        unmatchedRows.push(
+          `• <code>${escapeHtml(entry.waybillNumber)}</code> · ${escapeHtml(
+            entry.recipientName || "-"
+          )} · ${escapeHtml(entry.phone || "-")}`
+        );
+        continue;
+      }
+
+      usedEntryIds.add(match.entryId);
+
+      const dmRes = await sendShippedNotificationToCustomerIgDm({
+        phone: match.phone,
+        igHandle: match.igHandle,
+        igScopedId: match.igScopedId,
+        orderRef: match.orderRef,
+        itemCodes: match.itemCodes,
+        trackingNumber: entry.waybillNumber,
+        carrier: entry.carrier || undefined,
+      });
+
+      const resolvedHandle = dmRes.resolvedIgHandle || match.igHandle;
+      await upsertShippingDispatch({
+        entryId: match.entryId,
+        source: match.source,
+        orderRef: match.orderRef,
+        customerName: match.customerName,
+        phone: match.phone,
+        igHandle: resolvedHandle,
+        igDisplayName: match.igDisplayName,
+        igScopedId: dmRes.resolvedIgsid || match.igScopedId,
+        itemCodes: match.itemCodes,
+        trackingNumber: entry.waybillNumber,
+        carrier: entry.carrier || undefined,
+        igDmSent: dmRes.sent,
+        igDmStatus: dmRes.reason,
+        igDmError: dmRes.error,
+        messageText: dmRes.messageText,
+      }).catch(() => {});
+
+      const dispLabel = formatHandleWithName(resolvedHandle, match.igDisplayName || match.customerName);
+      if (dmRes.sent) {
+        sentRows.push(
+          `✅ <b>${escapeHtml(dispLabel)}</b> · <code>${escapeHtml(entry.waybillNumber)}</code>${
+            match.itemCodes.length > 0 ? ` (${escapeHtml(match.itemCodes.join(", "))})` : ""
+          }`
+        );
+      } else {
+        failedDmRows.push({
+          label: dispLabel,
+          tracking: entry.waybillNumber,
+          igHandle: resolvedHandle,
+          reason:
+            dmRes.reason === "outside_24h"
+              ? "ติดกรอบ 24 ชม. Meta"
+              : dmRes.reason === "no_igsid"
+              ? "ยังไม่ผูก IGSID"
+              : dmRes.error || "ส่ง DM ไม่สำเร็จ",
+          text: dmRes.messageText,
+        });
+      }
+    }
+
+    const summaryLines = [
+      `📦 <b>อ่านใบ Tracking สำเร็จ ${extracted.entries.length} รายการ</b>${
+        extracted.entries[0]?.carrier ? ` (${escapeHtml(extracted.entries[0].carrier)})` : ""
+      }`,
+      ``,
+      ...(sentRows.length > 0
+        ? [`<b>ส่งเลข Tracking เข้าแชท IG สำเร็จ (${sentRows.length}):</b>`, ...sentRows, ``]
+        : []),
+      ...(failedDmRows.length > 0
+        ? [
+            `<b>บันทึกเลขแล้ว แต่ส่ง DM ไม่ได้ (${failedDmRows.length}):</b>`,
+            ...failedDmRows.map(
+              (f) =>
+                `⚠️ <b>${escapeHtml(f.label)}</b> · <code>${escapeHtml(
+                  f.tracking
+                )}</code> (${escapeHtml(f.reason)})${
+                  f.igHandle ? ` — https://ig.me/m/${encodeURIComponent(f.igHandle)}` : ""
+                }`
+            ),
+            ``,
+          ]
+        : []),
+      ...(unmatchedRows.length > 0
+        ? [`<b>ยังไม่พบออเดอร์รอส่งที่ตรงเบอร์ (${unmatchedRows.length}):</b>`, ...unmatchedRows]
+        : []),
+    ].filter((l, idx, arr) => !(l === "" && arr[idx - 1] === ""));
+
+    await replyTelegramHtmlMessage({
+      chatId,
+      replyToMessageId: msg.message_id,
+      text: summaryLines.join("\n").slice(0, 3950),
+    });
+    return;
+  }
+
+  // ==================== 3. TEXT MESSAGE / REPLY COMMAND ====================
   const text = (msg.text || msg.caption || "").trim();
   if (!text) return;
 
@@ -886,20 +1117,30 @@ async function processTelegramUpdate(update: TgUpdate): Promise<void> {
 
   // Command: /remind or /จี้คิว
   if (parsed.cmd === "remind_idle") {
-    const res = await runIdleQueue1HourReminders();
+    const [res, res24] = await Promise.all([
+      runIdleQueue1HourReminders(),
+      run24hFinalWarningAndAutoCancel(),
+    ]);
     await replyTelegramHtmlMessage({
       chatId,
       replyToMessageId: msg.message_id,
       text:
-        res.telegramNotifiedCount > 0 || res.dmRemindedCount > 0
-          ? `⏰ <b>ตรวจคิว F ค้างเกิน 1 ชม. แล้ว ${res.customersChecked} คน</b>\n• ทักถามซ้ำในแชท IG แล้ว: <b>${res.dmRemindedCount}</b> คน\n• แจ้งเตือนพร้อมปุ่มกดในกลุ่มนี้: <b>${res.telegramNotifiedCount}</b> รายการ${
-              res.deletedCount > 0
-                ? `\n• พบคนลบเม้นต์และตัดคิวอัตโนมัติ: <b>${res.deletedCount}</b> รายการ`
-                : ""
-            }`
-          : res.deletedCount > 0
-          ? `🛡️ พบคนลบเม้นต์ ${res.deletedCount} รายการ (ตัดคิว/เลื่อนคิว 2 อัตโนมัติแล้ว) · ยังไม่มีคิวค้างเกิน 1 ชม. ที่ต้องทักถามเพิ่มครับ`
-          : `✅ ยังไม่มีลูกค้าที่ F เกิน 1 ชม. แล้วยังไม่ยืนยันครับ`,
+        res.telegramNotifiedCount > 0 ||
+        res.dmRemindedCount > 0 ||
+        res24.warnedCustomers > 0 ||
+        res24.autoCancelledItems > 0
+          ? [
+              `⏰ <b>ตรวจคิวค้างเรียบร้อยแล้ว</b>`,
+              `• จี้ถามรอบ 1 ชม.: ทักแชท ${res.dmRemindedCount} คน / แจ้งกลุ่ม ${res.telegramNotifiedCount} รายการ`,
+              `• เตือนครั้งสุดท้าย 24 ชม.: ทักแชท ${res24.warnedDmSent}/${res24.warnedCustomers} คน`,
+              ...(res24.autoCancelledItems > 0
+                ? [`• ยกเลิกอัตโนมัติ (ครบ 1 ชม. หลังเตือน): ${res24.autoCancelledItems} รายการ (เลื่อนคิว 2: ${res24.promotedCount} คน)`]
+                : []),
+              ...(res.deletedCount + res24.deletedCount > 0
+                ? [`• พบคนลบเม้นต์ตัดคิวอัตโนมัติ: ${res.deletedCount + res24.deletedCount} รายการ`]
+                : []),
+            ].join("\n")
+          : `✅ ยังไม่มีลูกค้าค้างที่ต้องจี้ถาม (1 ชม. / 24 ชม.) หรือยกเลิกอัตโนมัติในตอนนี้ครับ`,
     });
     return;
   }

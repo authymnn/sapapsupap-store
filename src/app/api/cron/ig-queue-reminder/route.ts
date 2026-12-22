@@ -1,12 +1,15 @@
 import { NextResponse } from "next/server";
 import { isAdminAuthenticated } from "@/lib/admin-auth";
-import { runIdleQueue1HourReminders } from "@/lib/ig-automation";
+import {
+  run24hFinalWarningAndAutoCancel,
+  runIdleQueue1HourReminders,
+} from "@/lib/ig-automation";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 /**
- * Triggers the 1-hour unconfirmed F-queue reminder check.
+ * Triggers both the 1-hour unconfirmed F-queue reminder AND the 24-hour final warning / 1-hour auto-cancel check.
  * Authorized by either Vercel Cron (`Authorization: Bearer $CRON_SECRET`) or Admin session cookie.
  */
 async function handleReminderRequest(req: Request) {
@@ -19,8 +22,11 @@ async function handleReminderRequest(req: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const result = await runIdleQueue1HourReminders();
-  return NextResponse.json(result);
+  const [reminder1h, warning24h] = await Promise.all([
+    runIdleQueue1HourReminders(),
+    run24hFinalWarningAndAutoCancel(),
+  ]);
+  return NextResponse.json({ ok: true, reminder1h, warning24h });
 }
 
 export async function GET(req: Request) {

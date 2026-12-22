@@ -1228,3 +1228,80 @@ export async function sendTelegramIgAddressUpdatedAlert(params: {
     text: lines.join("\n"),
   });
 }
+
+export async function downloadTelegramFileBuffer(fileId: string): Promise<Buffer | null> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!token || !fileId) return null;
+  try {
+    const metaRes = await fetch(
+      `https://api.telegram.org/bot${token}/getFile?file_id=${encodeURIComponent(fileId)}`,
+      { signal: AbortSignal.timeout(8000) }
+    );
+    if (!metaRes.ok) return null;
+    const metaJson = (await metaRes.json().catch(() => null)) as {
+      ok?: boolean;
+      result?: { file_path?: string };
+    } | null;
+    const filePath = metaJson?.result?.file_path;
+    if (!filePath) return null;
+
+    const dlRes = await fetch(`https://api.telegram.org/file/bot${token}/${filePath}`, {
+      signal: AbortSignal.timeout(15000),
+    });
+    if (!dlRes.ok) return null;
+    const arr = await dlRes.arrayBuffer();
+    if (arr.byteLength < 200 || arr.byteLength > 15 * 1024 * 1024) return null;
+    return Buffer.from(arr);
+  } catch {
+    return null;
+  }
+}
+
+export async function sendTelegramIg24hFinalWarningAlert(params: {
+  queueId: number;
+  igHandle: string;
+  customerName?: string;
+  itemCodes: string[];
+  stage: "f_pending" | "awaiting_pay";
+  dmSent: boolean;
+  dmError?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  if (!token || !chatId) return { ok: false, error: "Missing Telegram config" };
+
+  const cleanHandle = params.igHandle.replace(/^@/, "");
+  const display = formatHandleWithName(cleanHandle, params.customerName);
+  const validHandle = /^[a-zA-Z0-9._]{2,35}$/.test(cleanHandle) ? cleanHandle : "";
+  const stageLabel =
+    params.stage === "awaiting_pay" ? "ยืนยันแล้วแต่ยังไม่โอน" : "F แล้วแต่ยังไม่กดยืนยัน";
+
+  const lines = [
+    `⚠️ <b>แจ้งเตือนครั้งสุดท้าย (ครบ 24 ชม.) — ${stageLabel}</b>`,
+    `• ลูกค้า: <b>${escapeHtml(display)}</b>`,
+    `• รายการ (${params.itemCodes.length} ชิ้น): <code>${escapeHtml(
+      params.itemCodes.join(", ")
+    )}</code>`,
+    params.dmSent
+      ? `• แชท IG: ✅ ส่งข้อความเตือนครั้งสุดท้ายแล้ว (หากไม่ตอบกลับ/ส่งสลิปใน <b>1 ชม.</b> ระบบจะยกเลิกคิวอัตโนมัติ)`
+      : `• แชท IG: ⚠️ ส่ง DM อัตโนมัติไม่ได้ (${escapeHtml(
+          params.dmError || "ติดกรอบ 24 ชม. Meta"
+        )}) — ระบบจะรอ 1 ชม. แล้วยกเลิกคิวอัตโนมัติ`,
+  ];
+
+  const inlineKeyboard: Array<Array<Record<string, string>>> = [
+    [
+      { text: `✅ ยืนยัน/ส่ง QR`, callback_data: `cf_q:${params.queueId}` },
+      { text: `❌ ยกเลิกคิวเลย`, callback_data: `cc_q:${params.queueId}` },
+    ],
+    ...(validHandle
+      ? [[{ text: `💬 เปิดแชท @${validHandle}`, url: `https://ig.me/m/${validHandle}` }]]
+      : []),
+  ];
+
+  return replyTelegramHtmlMessage({
+    chatId,
+    text: lines.join("\n"),
+    replyMarkup: { inline_keyboard: inlineKeyboard },
+  });
+}
