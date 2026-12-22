@@ -13,6 +13,7 @@ import {
   listIgPulledOrders,
   listShippingDispatches,
   listWebOrders,
+  markIgCommentQueuesPaid,
   patchIgPulledOrder,
   upsertIgPulledOrders,
   upsertShippingDispatch,
@@ -92,6 +93,18 @@ export async function GET(req: Request) {
         });
         const saved = await upsertIgPulledOrders(toSave);
         syncedNewCount = saved.upserted;
+
+        // Also mark matching ig_comment_queues as PAID so synced customers leave `2. รอโอน` automatically!
+        await Promise.all(
+          toSave.map((o) =>
+            o.igScopedId || o.igHandle
+              ? markIgCommentQueuesPaid({
+                  commenterIgsid: o.igScopedId,
+                  commenterUsername: o.igHandle,
+                }).catch(() => {})
+              : Promise.resolve()
+          )
+        );
       }
     }
 

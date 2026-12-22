@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { recordWebhookLog } from "./cart-orders";
 import {
   fetchIgProfileDisplayName,
@@ -12,6 +13,7 @@ import { extractSlipInfoWithAiVision } from "./slip-ai";
 import { detectThaiBankSlipMiniQr } from "./slip-verifier";
 import {
   sendTelegramIg1HourReminderAlert,
+  sendTelegramIgAddressUpdatedAlert,
   sendTelegramIgBundleConfirmedAlert,
   sendTelegramIgCommentQueueAlert,
   sendTelegramIgDeletedAndPromotedAlert,
@@ -29,12 +31,14 @@ import {
   getIgDmSession,
   listIgCommentQueues,
   listIgPostAllQueues,
+  listIgPulledOrders,
   listIgQueuesNeedingReminder,
   markDispatchDeliveryStatus,
   markIgCommentQueuesPaid,
   markIgQueuesReminded,
   nextDailyIgOrderSeq,
   normalizeThaiPhone,
+  patchIgPulledOrder,
   saveCustomerIgDisplayName,
   updateIgCommentQueue,
   upsertCustomerProfile,
@@ -820,6 +824,60 @@ export async function replyToIgComment(
 }
 
 /**
+ * Deletes a customer's comment on our own Instagram post (`DELETE /{comment_id}`).
+ * Used when Admin explicitly cancels a queue item so the post stays clean.
+ */
+export async function deleteIgComment(
+  commentId: string
+): Promise<{ ok: boolean; alreadyDeleted?: boolean; error?: string }> {
+  if (!commentId?.trim()) return { ok: false, error: "ไม่มีรหัสคอมเมนต์" };
+  const cfg = getIgGraphCfg();
+  if (!cfg) return { ok: false, error: "Missing IG_ACCESS_TOKEN" };
+
+  try {
+    const res = await fetch(
+      `${cfg.baseHost}/${encodeURIComponent(
+        commentId.trim()
+      )}?access_token=${encodeURIComponent(cfg.token)}`,
+      {
+        method: "DELETE",
+        signal: AbortSignal.timeout(9000),
+      }
+    );
+    if (res.ok) return { ok: true };
+
+    const json = (await res.json().catch(() => null)) as {
+      error?: { code?: number; error_subcode?: number; message?: string };
+    } | null;
+    const errCode = json?.error?.code;
+    const errSubcode = json?.error?.error_subcode;
+    const errMsg = (json?.error?.message || "").toLowerCase();
+
+    if (
+      res.status === 404 ||
+      (res.status === 400 &&
+        (errCode === 100 ||
+          errSubcode === 33 ||
+          errMsg.includes("does not exist") ||
+          errMsg.includes("not found") ||
+          errMsg.includes("deleted")))
+    ) {
+      return { ok: true, alreadyDeleted: true };
+    }
+
+    return {
+      ok: false,
+      error: json?.error?.message || `ลบคอมเมนต์ IG ไม่สำเร็จ (${res.status})`,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : "ลบคอมเมนต์ IG ไม่สำเร็จ",
+    };
+  }
+}
+
+/**
  * Sends a clean plain-text Private Reply DM triggered by a specific `comment_id`
  * (works within 7 days even if the customer has NEVER messaged @sapapsupap.store before!).
  */
@@ -1196,6 +1254,7 @@ export async function cancelQueueAndAutoPromoteNext(params: {
   replacedByNewCommenter?: string;
   entryAccountId?: string;
   skipTelegramAlert?: boolean;
+  deleteOrReplyCancelOnIg?: boolean;
 }): Promise<{
   ok: boolean;
   cancelledRow: IgCommentQueueRecord | null;
@@ -1203,8 +1262,44 @@ export async function cancelQueueAndAutoPromoteNext(params: {
   promotedDmSent: boolean;
   promotedDmError?: string;
   ccStrikes: number;
+  igCommentAction?: "deleted" | "already_deleted" | "replied_cancel" | "failed" | "skipped";
+  igCommentError?: string;
 }> {
   const settings = await getIgBotSettings();
+
+  // When Admin explicitly cancels a queue, try deleting their IG comment first;
+  // if Meta rejects deletion, fall back to replying "ยกเลิกคิว" under their comment!
+  let igCommentAction:
+    | "deleted"
+    | "already_deleted"
+    | "replied_cancel"
+    | "failed"
+    | "skipped" = "skipped";
+  let igCommentError: string | undefined;
+
+  if (
+    params.cancelReason === "admin_cancelled" &&
+    params.deleteOrReplyCancelOnIg !== false &&
+    params.targetRow.commentId
+  ) {
+    const delRes = await deleteIgComment(params.targetRow.commentId);
+    if (delRes.ok) {
+      igCommentAction = delRes.alreadyDeleted ? "already_deleted" : "deleted";
+    } else {
+      const codeLabel = params.targetRow.productCode || "รายการนี้";
+      const replyRes = await replyToIgComment(
+        params.targetRow.commentId,
+        `ยกเลิกคิวรายการ [${codeLabel}] แล้วครับ`
+      );
+      if (replyRes.ok) {
+        igCommentAction = "replied_cancel";
+      } else {
+        igCommentAction = "failed";
+        igCommentError = replyRes.error || delRes.error;
+      }
+    }
+  }
+
   const res = await cancelAndPromoteIgQueue({
     id: params.targetRow.id,
     cancelReason: params.cancelReason,
@@ -1217,12 +1312,78 @@ export async function cancelQueueAndAutoPromoteNext(params: {
       promotedRow: null,
       promotedDmSent: false,
       ccStrikes: res.ccStrikes,
+      igCommentAction,
+      igCommentError,
     };
   }
 
   let promotedRow = res.promotedRow;
   let promotedDmSent = false;
   let promotedDmError: string | undefined;
+
+  // If no Queue 2 was recorded in DB yet, check LIVE IG post comments to see if a waiting Queue 2 exists on IG!
+  if (!promotedRow && params.targetRow.igPostId) {
+    const [allPostQueues, snapshot] = await Promise.all([
+      listIgPostAllQueues(params.targetRow.igPostId).catch(() => []),
+      fetchLiveIgPostSnapshot(params.targetRow.igPostId, params.entryAccountId),
+    ]);
+    if (snapshot && snapshot.comments.length > 0) {
+      const cfg = getIgGraphCfg(params.entryAccountId);
+      const ownerHandle = (cfg?.ownerHandle || "sapapsupap.store").toLowerCase();
+      const ownerId = cfg?.igUserId || "17841464540746251";
+      const cancelledCommentIds = new Set(
+        allPostQueues.filter((q) => q.status === "cancelled").map((q) => q.commentId)
+      );
+      const cancelledUsers = allPostQueues.filter((q) => q.status === "cancelled");
+      const sortedLive = [...snapshot.comments]
+        .filter(
+          (c) =>
+            c.igsid !== ownerId &&
+            c.username.toLowerCase() !== ownerHandle &&
+            c.id !== params.targetRow.commentId &&
+            !isSameIgUser(c, {
+              igsid: params.targetRow.commenterIgsid,
+              username: params.targetRow.commenterUsername,
+            }) &&
+            !cancelledCommentIds.has(c.id) &&
+            !cancelledUsers.some((u) =>
+              isSameIgUser(c, { igsid: u.commenterIgsid, username: u.commenterUsername })
+            ) &&
+            !isNonClaimQuestionOrTagOnly(c.text)
+        )
+        .sort((a, b) =>
+          a.timestampMs !== b.timestampMs
+            ? a.timestampMs - b.timestampMs
+            : compareIgCommentIds(a.id, b.id)
+        );
+
+      const nextLive = sortedLive[0];
+      if (nextLive) {
+        const prof = await resolveCustomerDisplayProfile(
+          nextLive.igsid || undefined,
+          nextLive.username || undefined
+        ).catch(() => ({ username: nextLive.username, name: undefined }));
+        const enqNext = await enqueueIgCommentF({
+          commentId: nextLive.id,
+          igPostId: params.targetRow.igPostId,
+          productCode: params.targetRow.productCode,
+          productTitle: params.targetRow.productTitle,
+          productPrice: params.targetRow.productPrice,
+          commenterIgsid: nextLive.igsid,
+          commenterUsername: nextLive.username || prof.username || "",
+          commenterName: prof.name,
+          commentText: nextLive.text || "F",
+          forceQueueNumber: 1,
+          ...(normalizeIgIsoTimestamp(nextLive.timestamp)
+            ? { createdAt: normalizeIgIsoTimestamp(nextLive.timestamp) }
+            : {}),
+        }).catch(() => ({ duplicate: false, row: null }));
+        if (enqNext.row) {
+          promotedRow = { ...enqNext.row, promotedFromQueue: 2 };
+        }
+      }
+    }
+  }
 
   // Verify the promoted Queue 2's comment is STILL alive on IG (loop in case Queue 2 ALSO deleted!)
   let guard = 0;
@@ -1346,6 +1507,8 @@ export async function cancelQueueAndAutoPromoteNext(params: {
     promotedDmSent,
     promotedDmError,
     ccStrikes: res.ccStrikes,
+    igCommentAction,
+    igCommentError,
   };
 }
 
@@ -2614,17 +2777,474 @@ async function downloadImageBuffer(url: string): Promise<Buffer | null> {
   }
 }
 
+interface DetectedDmSlipMeta {
+  url: string;
+  transRef: string;
+  bankName: string;
+  amount: number | null;
+  dateRaw?: string;
+  recipientName?: string;
+}
+
+/**
+ * Verifies whether an image buffer is a genuine Thai Bank transfer e-Slip.
+ * Primary: Bank of Thailand Mini-QR + CRC verification.
+ * Fallback (when `allowAiFallback` is true, e.g. customer has an active awaiting-payment order
+ * or Admin clicks "ตรวจสอบอีกครั้ง"): Gemini AI Vision fallback for cropped/low-res slips.
+ */
+async function detectSlipFromImageBuffer(
+  buf: Buffer,
+  url: string,
+  options?: { allowAiFallback?: boolean }
+): Promise<DetectedDmSlipMeta | null> {
+  const qrRes = await detectThaiBankSlipMiniQr(buf);
+  if (qrRes.isSlip && qrRes.parsed?.transRef) {
+    const aiInfo = await extractSlipInfoWithAiVision(buf, 0).catch(() => null);
+    return {
+      url,
+      transRef: qrRes.parsed.transRef,
+      bankName:
+        qrRes.parsed.sendingBankName ||
+        aiInfo?.senderBank ||
+        `ธนาคารรหัส ${qrRes.parsed.sendingBankCode || "-"}`,
+      amount: aiInfo?.amountBaht ? Math.round(aiInfo.amountBaht) : null,
+      dateRaw: aiInfo?.transferDateRaw || undefined,
+      recipientName: aiInfo?.recipientName || undefined,
+    };
+  }
+
+  if (options?.allowAiFallback) {
+    const aiInfo = await extractSlipInfoWithAiVision(buf, 0).catch(() => null);
+    if (
+      aiInfo &&
+      aiInfo.isThaiBankSlip &&
+      typeof aiInfo.amountBaht === "number" &&
+      aiInfo.amountBaht > 0 &&
+      aiInfo.confidence >= 65 &&
+      !aiInfo.suspiciousEditSignals
+    ) {
+      const hashRef = `AI_${crypto.createHash("sha256").update(buf).digest("hex").slice(0, 14)}`;
+      return {
+        url,
+        transRef: aiInfo.refCode?.trim() || hashRef,
+        bankName: aiInfo.senderBank || "สลิปโอนเงินธนาคาร",
+        amount: Math.round(aiInfo.amountBaht),
+        dateRaw: aiInfo.transferDateRaw || undefined,
+        recipientName: aiInfo.recipientName || undefined,
+      };
+    }
+  }
+
+  return null;
+}
+
+/**
+ * Scans a specific customer's live IG DM conversation (last 25 messages) to find:
+ * - any recent bank slip (even if customer sent other text/stickers before or after!)
+ * - any recent Thai shipping address (even split across multiple bubbles!)
+ * - product codes from messages / shared posts
+ */
+async function scanCustomerRecentDmThreadForPayment(params: {
+  senderIgsid?: string;
+  igHandle?: string;
+  sinceMs?: number;
+}): Promise<{
+  foundConversation: boolean;
+  codes: string[];
+  latestSlip: (DetectedDmSlipMeta & { buffer: Buffer }) | null;
+  latestAddress: {
+    name: string;
+    phone: string;
+    address: string;
+    postalCode?: string;
+  } | null;
+}> {
+  const cfg = getIgGraphCfg();
+  if (!cfg || (!params.senderIgsid && !params.igHandle)) {
+    return { foundConversation: false, codes: [], latestSlip: null, latestAddress: null };
+  }
+
+  try {
+    const convRes = await fetch(
+      `${cfg.baseHost}/${encodeURIComponent(
+        cfg.igUserId
+      )}/conversations?platform=instagram&fields=id,updated_time,participants&limit=40&access_token=${encodeURIComponent(
+        cfg.token
+      )}`,
+      { cache: "no-store", signal: AbortSignal.timeout(7000) }
+    );
+    if (!convRes.ok) {
+      return { foundConversation: false, codes: [], latestSlip: null, latestAddress: null };
+    }
+    const convJson = (await convRes.json()) as {
+      data?: Array<{
+        id?: string;
+        participants?: { data?: Array<{ id?: string; username?: string }> };
+      }>;
+    };
+    const targetHandleLower = params.igHandle?.trim().replace(/^@/, "").toLowerCase() || "";
+    const matchedConv = (convJson.data ?? []).find((c) =>
+      (c.participants?.data ?? []).some(
+        (p) =>
+          (params.senderIgsid && p.id === params.senderIgsid) ||
+          (targetHandleLower &&
+            p.username?.replace(/^@/, "").toLowerCase() === targetHandleLower)
+      )
+    );
+    const convId = matchedConv?.id;
+    if (!convId) {
+      return { foundConversation: false, codes: [], latestSlip: null, latestAddress: null };
+    }
+
+    const msgRes = await fetch(
+      `${cfg.baseHost}/${encodeURIComponent(
+        convId
+      )}/messages?fields=id,message,created_time,from,attachments,shares&limit=25&access_token=${encodeURIComponent(
+        cfg.token
+      )}`,
+      { cache: "no-store", signal: AbortSignal.timeout(8000) }
+    );
+    if (!msgRes.ok) {
+      return { foundConversation: true, codes: [], latestSlip: null, latestAddress: null };
+    }
+    const msgJson = (await msgRes.json()) as {
+      data?: Array<{
+        id?: string;
+        message?: string;
+        created_time?: string;
+        from?: { id?: string; username?: string };
+        attachments?: {
+          data?: Array<{
+            mime_type?: string;
+            image_data?: { url?: string };
+            file_url?: string;
+          }>;
+        };
+        shares?: { data?: Array<{ name?: string; description?: string; link?: string }> };
+      }>;
+    };
+
+    const cutoffMs = params.sinceMs
+      ? Math.max(params.sinceMs - 20 * 60 * 1000, Date.now() - 72 * 60 * 60 * 1000)
+      : Date.now() - 48 * 60 * 60 * 1000;
+
+    const codeSet = new Set<string>();
+    const igUrlTexts: string[] = [];
+    const customerTextBubbles: string[] = [];
+    let latestAddress: {
+      name: string;
+      phone: string;
+      address: string;
+      postalCode?: string;
+    } | null = null;
+    let latestSlip: (DetectedDmSlipMeta & { buffer: Buffer }) | null = null;
+    let checkedImageCount = 0;
+
+    for (const m of msgJson.data ?? []) {
+      const ts = m.created_time ? Date.parse(normalizeIgIsoTimestamp(m.created_time)) : 0;
+      if (m.message && /จัดส่งให้แล้ว/.test(m.message)) break;
+
+      const isFromOwner =
+        m.from?.id === cfg.igUserId ||
+        m.from?.username?.replace(/^@/, "").toLowerCase() === cfg.ownerHandle;
+
+      const allTexts = [
+        m.message || "",
+        ...(m.shares?.data ?? []).flatMap((s) => [s.name || "", s.description || "", s.link || ""]),
+      ];
+      for (const t of allTexts) {
+        if (!t) continue;
+        for (const c of extractCodesFromText(t)) codeSet.add(c);
+        if (t.includes("instagram.com/")) igUrlTexts.push(t);
+      }
+
+      if (!isFromOwner && m.message?.trim()) {
+        const msgTxt = m.message.trim();
+        customerTextBubbles.push(msgTxt);
+        if (!latestAddress) {
+          const parsed = parseThaiShippingFromDmText(msgTxt);
+          if (parsed) latestAddress = parsed;
+        }
+      }
+
+      // Check customer image attachments sent after cutoff for a genuine transfer slip
+      if (!isFromOwner && !latestSlip && checkedImageCount < 4 && (ts === 0 || ts >= cutoffMs)) {
+        for (const att of m.attachments?.data ?? []) {
+          const imgUrl = att.image_data?.url || att.file_url;
+          if (!imgUrl) continue;
+          checkedImageCount++;
+          const buf = await downloadImageBuffer(imgUrl);
+          if (!buf) continue;
+          const slip = await detectSlipFromImageBuffer(buf, imgUrl, { allowAiFallback: true });
+          if (slip) {
+            latestSlip = { ...slip, buffer: buf };
+            break;
+          }
+          if (checkedImageCount >= 4) break;
+        }
+      }
+    }
+
+    // If address was split across 2 separate customer bubbles (address bubble + phone bubble), try combining them
+    if (!latestAddress && customerTextBubbles.length >= 2) {
+      const combined = [...customerTextBubbles].reverse().slice(-8).join("\n");
+      const parsed = parseThaiShippingFromDmText(combined);
+      if (parsed) latestAddress = parsed;
+    }
+
+    if (igUrlTexts.length > 0) {
+      const resolvedUrlCodes = await resolveProductCodesFromIgUrls(igUrlTexts.join(" "));
+      for (const c of resolvedUrlCodes) codeSet.add(c);
+    }
+
+    return {
+      foundConversation: true,
+      codes: Array.from(codeSet),
+      latestSlip,
+      latestAddress,
+    };
+  } catch {
+    return { foundConversation: false, codes: [], latestSlip: null, latestAddress: null };
+  }
+}
+
+/**
+ * Shared finalizer for a confirmed paid IG DM order:
+ * 1) Allocates sequential daily order #seq
+ * 2) Sends warm Thank-You + Order Summary into customer's IG DM
+ * 3) Saves into Supabase `ig_pulled_orders` (appears immediately in `3. โอนแล้ว · รอจัดส่ง`)
+ * 4) Upserts customer profile into `customers` (when phone + address exist)
+ * 5) Marks customer's `ig_comment_queues` as `paid` (clears immediately from `2. รอโอน`)
+ * 6) Optionally sends Slip Photo + copyable `<pre>` Order Summary to Telegram Admin group
+ */
+async function finalizeIgDmOrderSummary(params: {
+  senderIgsid: string;
+  igHandle?: string;
+  finalCodes: string[];
+  shipName: string;
+  shipPhone: string;
+  shipAddress: string;
+  shipPostal?: string;
+  usedSavedAddress: boolean;
+  slipTransRef?: string;
+  slipBankName?: string;
+  slipAmount?: number | null;
+  slipDateRaw?: string;
+  slipRecipientName?: string;
+  slipUrl?: string;
+  slipImageBuffer?: Buffer | null;
+  sendCustomerDm?: boolean;
+  sendTelegram?: boolean;
+  entryAccountId?: string;
+}): Promise<{
+  seq: number;
+  orderId: string;
+  packingBlock: string;
+  dmSentOk: boolean;
+  dmError?: string;
+}> {
+  const nowIso = new Date().toISOString();
+  const { bkkDate, seq } = await nextDailyIgOrderSeq();
+
+  const shipName = params.shipName.trim() || "ลูกค้า IG";
+  const shipPhone = params.shipPhone.trim();
+  const shipAddress = params.shipAddress.trim();
+  const shipPostal = (params.shipPostal || "").trim();
+  const hasRealAddress = Boolean(shipAddress && shipAddress !== "(รอแอดมินเพิ่มที่อยู่จากแชท)");
+
+  const addrLine = hasRealAddress
+    ? shipPostal && !shipAddress.includes(shipPostal)
+      ? `${shipAddress} ${shipPostal}.`
+      : `${shipAddress}.`
+    : "(รอแอดมินเพิ่มที่อยู่จากแชท)";
+
+  const codesDisplay =
+    params.finalCodes.length > 0 ? params.finalCodes.join(", ") : "(รอแอดมินระบุรหัส)";
+
+  const packingBlock = [
+    `${seq}.`,
+    `ที่อยู่จัดส่ง:`,
+    shipName,
+    shipPhone ? `${addrLine}  ${shipPhone}` : addrLine,
+    ``,
+    codesDisplay,
+  ].join("\n");
+
+  const customerDmSummary = hasRealAddress
+    ? [
+        `ได้รับยอดโอนเรียบร้อย ขอบคุณมากเลยนะครับ 🙏🤎`,
+        ``,
+        `ออเดอร์ที่ ${seq}.`,
+        `ที่อยู่จัดส่ง:`,
+        shipName,
+        shipPhone ? `${addrLine}  ${shipPhone}` : addrLine,
+        ``,
+        codesDisplay,
+        ...(params.usedSavedAddress
+          ? [
+              ``,
+              `📍 (ใช้ที่อยู่เดิมจากประวัติให้แล้ว — หากต้องการเปลี่ยนที่อยู่จัดส่ง พิมพ์ที่อยู่ใหม่ส่งมาได้เลยครับ)`,
+            ]
+          : []),
+        ``,
+        `รอแอดมินตรวจสอบยอดและจัดส่งแล้วจะแจ้งให้ทราบนะครับ 📩`,
+        `_________________________`,
+        `SAPAPSUPAP.STORE`,
+        `สภาพสุภาพ.สโตร์`,
+      ].join("\n")
+    : [
+        `ได้รับยอดโอนเรียบร้อย ขอบคุณมากเลยนะครับ 🙏🤎`,
+        `รายการ: ${codesDisplay}`,
+        ``,
+        `รบกวนพิมพ์ ชื่อ-นามสกุล + ที่อยู่จัดส่ง + รหัสไปรษณีย์ + เบอร์โทร ส่งมาในแชทนี้เพื่อให้แอดมินจัดส่งนะครับ 📩`,
+        `_________________________`,
+        `SAPAPSUPAP.STORE`,
+      ].join("\n");
+
+  // 1. Send warm Thank-You + Order Summary into customer's IG DM
+  let dmSendRes: { ok: boolean; error?: string } = { ok: false, error: "ไม่ได้เปิดส่งแชท" };
+  if (params.sendCustomerDm !== false && params.senderIgsid) {
+    dmSendRes = await sendIgDmTextToIgsid(
+      params.senderIgsid,
+      customerDmSummary,
+      params.entryAccountId
+    );
+  }
+
+  // 2. Look up garment thumbnails from Supabase catalog for /admin -> รอจัดส่ง
+  const itemImages: Record<string, string> = {};
+  if (params.finalCodes.length > 0) {
+    const catalog = await getCachedCatalogFromDb().catch(() => null);
+    if (catalog?.products) {
+      for (const code of params.finalCodes) {
+        const hit = catalog.products.find(
+          (p) => p.code.toUpperCase() === code.toUpperCase()
+        );
+        if (hit?.imageUrl) itemImages[code] = hit.imageUrl;
+      }
+    }
+  }
+
+  const igProfile = await resolveCustomerDisplayProfile(
+    params.senderIgsid || undefined,
+    params.igHandle
+  ).catch(() => ({
+    username: params.igHandle,
+    name: undefined,
+  }));
+  const resolvedIgDisplayName = igProfile.name;
+
+  // 3. Save directly into Supabase ig_pulled_orders (shows up immediately in /admin -> 3. โอนแล้ว · รอจัดส่ง!)
+  const suffix = (params.slipTransRef || `man${Date.now()}`).replace(/[^a-zA-Z0-9]/g, "").slice(-8);
+  const stableOrderId = `ig_auto_${bkkDate}_${seq}_${suffix}`;
+  await upsertIgPulledOrders([
+    {
+      id: stableOrderId,
+      customerName: shipName,
+      phone: shipPhone,
+      address: hasRealAddress ? shipAddress : "(รอแอดมินเพิ่มที่อยู่จากแชท)",
+      postalCode: shipPostal || undefined,
+      igHandle: params.igHandle,
+      igDisplayName: resolvedIgDisplayName,
+      igScopedId: params.senderIgsid || undefined,
+      itemCodes: params.finalCodes,
+      itemImages,
+      packingBlock,
+      confirmedAt: nowIso,
+    },
+  ]).catch((err) => console.warn("[IG Auto] upsertIgPulledOrders warn:", err));
+
+  // 4. Upsert customer profile into Supabase customers DB (only when real phone + address present)
+  if (shipPhone && hasRealAddress) {
+    await upsertCustomerProfile({
+      phone: shipPhone,
+      name: shipName,
+      address: shipAddress,
+      postalCode: shipPostal || undefined,
+      igHandle: params.igHandle,
+      igScopedId: params.senderIgsid || undefined,
+      source: "ig_dm",
+      incrementOrderCount: true,
+      incrementItemCount: Math.max(1, params.finalCodes.length),
+    }).catch(() => {});
+  }
+
+  // 5. Mark customer's F-comment queues as PAID (removes immediately from 2. รอโอน!)
+  await markIgCommentQueuesPaid({
+    commenterIgsid: params.senderIgsid || undefined,
+    commenterUsername: params.igHandle || undefined,
+  }).catch(() => {});
+
+  // 6. Lock this slipRef as summarized & reset codes for customer's next order
+  if (params.senderIgsid) {
+    await upsertIgDmSession({
+      senderIgsid: params.senderIgsid,
+      igHandle: params.igHandle,
+      itemCodes: [],
+      activePostIds: [],
+      resetCodes: true,
+      lastOrderSeq: seq,
+      lastSummarizedAt: nowIso,
+      ...(params.slipTransRef ? { lastSummarizedSlipRef: params.slipTransRef } : {}),
+    }).catch(() => {});
+  }
+
+  // 7. Send actual Slip Photo + Copyable Order Summary into Admin Telegram Group!
+  if (params.sendTelegram !== false) {
+    let slipBufForTelegram = params.slipImageBuffer || null;
+    if (!slipBufForTelegram && params.slipUrl) {
+      slipBufForTelegram = await downloadImageBuffer(params.slipUrl);
+    }
+
+    await sendTelegramIgDmAutoOrderAlert({
+      orderSeq: seq,
+      igHandle: params.igHandle,
+      igDisplayName: resolvedIgDisplayName,
+      customerName: shipName,
+      phone: shipPhone,
+      itemCodes: params.finalCodes,
+      packingBlock,
+      slipBankName: params.slipBankName,
+      slipTransRef: params.slipTransRef,
+      slipAmount: params.slipAmount,
+      slipDateRaw: params.slipDateRaw,
+      slipRecipientName: params.slipRecipientName,
+      dmSentOk: dmSendRes.ok,
+      dmError: dmSendRes.error,
+      usedSavedAddress: params.usedSavedAddress,
+      slipImageBuffer: slipBufForTelegram,
+    }).catch(() => {});
+  }
+
+  recordWebhookLog({
+    at: nowIso,
+    type: "dm_order",
+    ref: `#${seq} ${params.finalCodes.join(",") || "IG"}`,
+    senderId: params.igHandle || params.senderIgsid,
+    ok: dmSendRes.ok,
+    detail: `สรุปออเดอร์ที่ #${seq} (${shipName} · ${codesDisplay}) ส่งแชทลูกค้า: ${
+      dmSendRes.ok ? "สำเร็จ" : dmSendRes.error
+    } + ย้ายไปหน้ารอจัดส่งแล้ว`,
+  });
+
+  return {
+    seq,
+    orderId: stableOrderId,
+    packingBlock,
+    dmSentOk: dmSendRes.ok,
+    dmError: dmSendRes.error,
+  };
+}
+
 /**
  * PART 1: Real-Time IG DM Slip + Address Auto-Summary Bot
- * Triggers ONLY when a customer has sent BOTH:
- *  (A) a genuine Thai bank transfer slip photo (verified via Bank of Thailand Mini-QR + CRC)
- *  (B) a valid Thai shipping address + phone number
- * Then automatically:
- *  1) Runs sequential daily order number (`1., 2., 3., ...`)
- *  2) Sends the shop-style Order Summary directly back into the customer's IG DM
- *  3) Saves the order into Supabase `ig_pulled_orders` (visible immediately in `/admin` -> รอจัดส่ง) + `customers`
- *  4) Marks any open `F` comment queues for this customer as `paid`
- *  5) Sends the actual slip photo + `<pre>` order summary to the Admin Telegram group!
+ * - Returning customers (already in Supabase `customers`): sending ONLY a bank slip immediately
+ *   sends warm Thank-You + Order Summary DM, moves them straight to `3. โอนแล้ว · รอจัดส่ง`,
+ *   clears `2. รอโอน`, and alerts Telegram!
+ * - If they then send a NEW shipping address within 45 minutes, automatically updates their
+ *   latest `ig_pulled_orders` & `customers` record and confirms the new address in DM!
+ * - Brand-new customers sending ONLY a slip receive an immediate thank-you + polite address request;
+ *   as soon as they send their address, the order auto-finalizes!
  */
 export async function handleIgDmWebhookEvent(
   event: IgDmWebhookEvent,
@@ -2656,21 +3276,23 @@ export async function handleIgDmWebhookEvent(
     igHandle = await resolveIgUsernameFromGraph(senderId);
   }
 
-  // ===== CHECK SELF-CONFIRM COMMAND ("ยืนยัน" / "สรุปยอด" / "แค่นี้") =====
-  // When customer says "ยืนยัน", automatically combine ALL their active Queue 1 items
-  // and immediately send itemized summary + combined multi-item Tung Ngern QR image!
-  if (text && attachments.length === 0 && isCustomerConfirmBundleCommand(text)) {
-    const activeQueues = await listIgCommentQueues({
-      commenterIgsid: senderId,
-      commenterUsername: igHandle,
-      onlyActive: true,
-      limit: 30,
-    }).catch(() => []);
+  // Pre-load customer's active queues once (helps resolve handle fallback + enables AI slip fallback when awaiting payment)
+  const activeQueues = await listIgCommentQueues({
+    commenterIgsid: senderId,
+    commenterUsername: igHandle,
+    onlyActive: true,
+    limit: 30,
+  }).catch(() => []);
 
+  if (!igHandle) {
+    igHandle = activeQueues.find((q) => q.commenterUsername)?.commenterUsername?.replace(/^@/, "");
+  }
+
+  // ===== CHECK SELF-CONFIRM COMMAND ("ยืนยัน" / "สรุปยอด" / "แค่นี้") =====
+  if (text && attachments.length === 0 && isCustomerConfirmBundleCommand(text)) {
     const eligibleQueued = activeQueues.filter(
       (q) => q.status === "queued" && q.queueNumber === 1
     );
-    // Also allow re-fetching QR if recently confirmed (< 24h) and not yet paid
     const fallbackConfirmed =
       eligibleQueued.length === 0
         ? activeQueues.filter(
@@ -2746,46 +3368,28 @@ export async function handleIgDmWebhookEvent(
       text.length <= 600 &&
       !/(?:\+?66|0)[\s.\-]?[689]\d[\s.\-]?\d{3}[\s.\-]?\d{4}/.test(text)
     ) {
-      // Customer sent address first and hasn't sent phone yet — hold draft address briefly!
       partialAddressOnly = text;
     }
   }
 
-  // Inspect image attachments strictly for genuine Thai Bank e-Slips (BOT Mini-QR + CRC)
+  // Inspect image attachments for genuine Thai Bank e-Slips (BOT Mini-QR + AI Vision fallback when awaiting payment)
+  const hasActiveAwaitingOrder = activeQueues.some(
+    (q) => q.status === "confirmed" || (q.status === "queued" && q.queueNumber === 1)
+  );
   let slipBufFromThisMsg: Buffer | null = null;
-  let slipMeta: {
-    url: string;
-    transRef: string;
-    bankName: string;
-    amount: number | null;
-    dateRaw?: string;
-    recipientName?: string;
-  } | null = null;
+  let slipMeta: DetectedDmSlipMeta | null = null;
 
   for (const att of attachments) {
     if (att.type !== "image" || !att.payload?.url) continue;
     const buf = await downloadImageBuffer(att.payload.url);
     if (!buf) continue;
-    const qrRes = await detectThaiBankSlipMiniQr(buf);
-    if (!qrRes.isSlip || !qrRes.parsed?.transRef) {
-      // Garment screenshot or normal photo -> safely ignored!
-      continue;
-    }
+    const detected = await detectSlipFromImageBuffer(buf, att.payload.url, {
+      allowAiFallback: hasActiveAwaitingOrder,
+    });
+    if (!detected) continue;
 
     slipBufFromThisMsg = buf;
-    // Best-effort AI vision read for Baht amount, date/time, recipient (never blocks summary if unavailable!)
-    const aiInfo = await extractSlipInfoWithAiVision(buf, 0).catch(() => null);
-    slipMeta = {
-      url: att.payload.url,
-      transRef: qrRes.parsed.transRef,
-      bankName:
-        qrRes.parsed.sendingBankName ||
-        aiInfo?.senderBank ||
-        `ธนาคารรหัส ${qrRes.parsed.sendingBankCode || "-"}`,
-      amount: aiInfo?.amountBaht ? Math.round(aiInfo.amountBaht) : null,
-      dateRaw: aiInfo?.transferDateRaw || undefined,
-      recipientName: aiInfo?.recipientName || undefined,
-    };
+    slipMeta = detected;
     break;
   }
 
@@ -2934,7 +3538,6 @@ export async function handleIgDmWebhookEvent(
   }
 
   // Check if BOTH fresh Slip AND fresh Shipping Address are present (within 18 hours)
-  // AND both arrived AFTER any previously summarized order (ensures repeat same-day orders also require slip + address!)
   const FRESH_WINDOW_MS = 18 * 60 * 60 * 1000;
   const nowMs = Date.now();
   const slipMs = updatedSession.slipReceivedAt ? Date.parse(updatedSession.slipReceivedAt) : 0;
@@ -2962,7 +3565,101 @@ export async function handleIgDmWebhookEvent(
     nowMs - addrMs <= FRESH_WINDOW_MS &&
     (!lastSumMs || addrMs > lastSumMs);
 
+  // ===== NEW ADDRESS OVERRIDE RIGHT AFTER AUTO-SUMMARY (WITHIN 45 MINS) =====
+  // When a returning customer sent a slip (auto-confirmed with saved address) and then sends a NEW address!
+  if (!hasFreshSlip && parsedShipping && !usedSavedAddressFromDb && lastSumMs > 0 && nowMs - lastSumMs <= 45 * 60 * 1000) {
+    const recentOrders = await listIgPulledOrders({ limit: 80, includeDismissed: false }).catch(
+      () => []
+    );
+    const matchingOrder = recentOrders.find(
+      (o) =>
+        nowMs - Date.parse(o.confirmedAt) <= 60 * 60 * 1000 &&
+        ((o.igScopedId && o.igScopedId === senderId) ||
+          (igHandle && o.igHandle?.replace(/^@/, "").toLowerCase() === igHandle.toLowerCase()))
+    );
+
+    if (matchingOrder) {
+      const seq = updatedSession.lastOrderSeq || 1;
+      const addrLine =
+        parsedShipping.postalCode && !parsedShipping.address.includes(parsedShipping.postalCode)
+          ? `${parsedShipping.address} ${parsedShipping.postalCode}.`
+          : `${parsedShipping.address}.`;
+      const codesDisplay =
+        matchingOrder.itemCodes.length > 0
+          ? matchingOrder.itemCodes.join(", ")
+          : "(รอแอดมินระบุรหัส)";
+      const newPackingBlock = [
+        `${seq}.`,
+        `ที่อยู่จัดส่ง:`,
+        parsedShipping.name,
+        `${addrLine}  ${parsedShipping.phone}`,
+        ``,
+        codesDisplay,
+      ].join("\n");
+
+      await patchIgPulledOrder(matchingOrder.id, {
+        customerName: parsedShipping.name,
+        phone: parsedShipping.phone,
+        address: parsedShipping.address,
+        postalCode: parsedShipping.postalCode || "",
+        packingBlock: newPackingBlock,
+      }).catch(() => {});
+
+      await upsertCustomerProfile({
+        phone: parsedShipping.phone,
+        name: parsedShipping.name,
+        address: parsedShipping.address,
+        postalCode: parsedShipping.postalCode || undefined,
+        igHandle,
+        igScopedId: senderId,
+        source: "ig_dm",
+      }).catch(() => {});
+
+      await sendIgDmTextToIgsid(
+        senderId,
+        [
+          `อัปเดตที่อยู่จัดส่งใหม่ให้ออเดอร์ที่ ${seq}. เรียบร้อยแล้วครับ 🙏`,
+          ``,
+          `ที่อยู่จัดส่ง (ใหม่):`,
+          parsedShipping.name,
+          `${addrLine}  ${parsedShipping.phone}`,
+          ``,
+          codesDisplay,
+          `_________________________`,
+          `SAPAPSUPAP.STORE`,
+        ].join("\n"),
+        entryAccountId
+      ).catch(() => {});
+
+      const igProf = await resolveCustomerDisplayProfile(senderId, igHandle).catch(() => ({
+        username: igHandle,
+        name: undefined,
+      }));
+      await sendTelegramIgAddressUpdatedAlert({
+        orderSeq: seq,
+        igHandle,
+        igDisplayName: igProf.name,
+        customerName: parsedShipping.name,
+        itemCodes: matchingOrder.itemCodes,
+        packingBlock: newPackingBlock,
+      }).catch(() => {});
+
+      return { handled: true, action: `updated_recent_order_address_${seq}` };
+    }
+  }
+
   if (!hasFreshSlip || !hasFreshAddress) {
+    // Brand-new customer sent a verified slip alone (no saved address in DB yet) -> thank them & politely ask for address!
+    if (slipMeta && !hasFreshAddress) {
+      await sendIgDmTextToIgsid(
+        senderId,
+        [
+          `ได้รับสลิปโอนเงินเรียบร้อย ขอบคุณมากเลยนะครับ 🙏🤎`,
+          `รบกวนพิมพ์ ชื่อ-นามสกุล + ที่อยู่จัดส่ง + รหัสไปรษณีย์ + เบอร์โทร ส่งมาในแชทนี้เพื่อให้ระบบสรุปออเดอร์และจัดส่งได้เลยครับ 📩`,
+        ].join("\n"),
+        entryAccountId
+      ).catch(() => {});
+    }
     return {
       handled: true,
       action: slipMeta
@@ -2980,186 +3677,444 @@ export async function handleIgDmWebhookEvent(
   inFlightAutoSummaries.add(inflightKey);
 
   try {
-  // ===== BOTH SLIP + ADDRESS ARE COMPLETE -> TRIGGER AUTOMATIC ORDER SUMMARY! =====
-  const codeSet = new Set<string>(updatedSession.itemCodes);
-
-  // Enrich item codes from customer's active F-comment queues (last 48h, non-cancelled)
-  const activeQueues = await listIgCommentQueues({
-    commenterIgsid: senderId,
-    commenterUsername: igHandle,
-    onlyActive: true,
-    limit: 20,
-  }).catch(() => []);
-  const qCutoff = Date.now() - 48 * 60 * 60 * 1000;
-  for (const q of activeQueues) {
-    if (
-      q.productCode &&
-      (q.status === "confirmed" || (q.status === "queued" && q.queueNumber === 1)) &&
-      new Date(q.createdAt).getTime() >= qCutoff
-    ) {
-      codeSet.add(q.productCode.toUpperCase());
-    }
-  }
-
-  // If still no code, quickly scan last 20 messages of this exact IG thread (including shared IG URLs!)
-  if (codeSet.size === 0) {
-    const threadCodes = await scanRecentDmThreadCodes(senderId, igHandle);
-    for (const c of threadCodes) codeSet.add(c);
-  }
-
-  const finalCodes = Array.from(codeSet);
-  const { bkkDate, seq } = await nextDailyIgOrderSeq();
-
-  const shipName = updatedSession.shippingName!;
-  const shipPhone = updatedSession.shippingPhone!;
-  const shipAddress = updatedSession.shippingAddress!;
-  const shipPostal = updatedSession.shippingPostalCode || "";
-
-  const addrLine =
-    shipPostal && !shipAddress.includes(shipPostal)
-      ? `${shipAddress} ${shipPostal}.`
-      : `${shipAddress}.`;
-
-  const codesDisplay = finalCodes.length > 0 ? finalCodes.join(", ") : "(รอแอดมินระบุรหัส)";
-
-  const packingBlock = [
-    `${seq}.`,
-    `ที่อยู่จัดส่ง:`,
-    shipName,
-    `${addrLine}  ${shipPhone}`,
-    ``,
-    codesDisplay,
-  ].join("\n");
-
-  const customerDmSummary = [
-    `ออเดอร์ที่ ${seq}.`,
-    `ที่อยู่จัดส่ง:`,
-    shipName,
-    `${addrLine}  ${shipPhone}`,
-    ``,
-    codesDisplay,
-    ...(usedSavedAddressFromDb
-      ? [``, `📍 (ใช้ที่อยู่เดิมจากประวัติให้แล้ว — หากเปลี่ยนที่อยู่ พิมพ์แจ้งใหม่ได้เลยครับ)`]
-      : []),
-    ``,
-    `รับยอดเบื้องต้นเรียบร้อย ขอบคุณที่อุดหนุนกันครับ`,
-    `รอแอดมินตรวจสอบยอดและจัดส่งแล้วจะแจ้งไปนะครับ 📩`,
-    `_________________________`,
-    `SAPAPSUPAP.STORE`,
-    `สภาพสุภาพ.สโตร์`,
-  ].join("\n");
-
-  // 1. Send automatic Order Summary straight into the customer's IG DM
-  const dmSendRes = await sendIgDmTextToIgsid(senderId, customerDmSummary, entryAccountId);
-
-  // 2. Look up garment thumbnails from Supabase catalog for /admin -> รอจัดส่ง
-  const itemImages: Record<string, string> = {};
-  if (finalCodes.length > 0) {
-    const catalog = await getCachedCatalogFromDb().catch(() => null);
-    if (catalog?.products) {
-      for (const code of finalCodes) {
-        const hit = catalog.products.find(
-          (p) => p.code.toUpperCase() === code.toUpperCase()
-        );
-        if (hit?.imageUrl) itemImages[code] = hit.imageUrl;
+    // ===== BOTH SLIP + ADDRESS ARE COMPLETE -> TRIGGER AUTOMATIC ORDER SUMMARY! =====
+    const codeSet = new Set<string>(updatedSession.itemCodes);
+    const qCutoff = Date.now() - 48 * 60 * 60 * 1000;
+    for (const q of activeQueues) {
+      if (
+        q.productCode &&
+        (q.status === "confirmed" || (q.status === "queued" && q.queueNumber === 1)) &&
+        new Date(q.createdAt).getTime() >= qCutoff
+      ) {
+        codeSet.add(q.productCode.toUpperCase());
       }
     }
-  }
 
-  const igProfile = await resolveCustomerDisplayProfile(senderId, igHandle).catch(() => ({
-    username: igHandle,
-    name: undefined,
-  }));
-  const resolvedIgDisplayName = igProfile.name;
+    if (codeSet.size === 0) {
+      const threadCodes = await scanRecentDmThreadCodes(senderId, igHandle);
+      for (const c of threadCodes) codeSet.add(c);
+    }
 
-  // 3. Save directly into Supabase ig_pulled_orders (shows up immediately in /admin -> รอจัดส่ง!)
-  const stableOrderId = `ig_auto_${bkkDate}_${seq}_${updatedSession.slipTransRef!.slice(-8)}`;
-  await upsertIgPulledOrders([
-    {
-      id: stableOrderId,
-      customerName: shipName,
-      phone: shipPhone,
-      address: shipAddress,
-      postalCode: shipPostal || undefined,
+    const res = await finalizeIgDmOrderSummary({
+      senderIgsid: senderId,
       igHandle,
-      igDisplayName: resolvedIgDisplayName,
-      igScopedId: senderId,
-      itemCodes: finalCodes,
-      itemImages,
-      packingBlock,
-      confirmedAt: nowIso,
-    },
-  ]).catch((err) => console.warn("[IG Auto] upsertIgPulledOrders warn:", err));
+      finalCodes: Array.from(codeSet),
+      shipName: updatedSession.shippingName!,
+      shipPhone: updatedSession.shippingPhone!,
+      shipAddress: updatedSession.shippingAddress!,
+      shipPostal: updatedSession.shippingPostalCode || "",
+      usedSavedAddress: usedSavedAddressFromDb,
+      slipTransRef: updatedSession.slipTransRef,
+      slipBankName: updatedSession.slipBankName,
+      slipAmount: updatedSession.slipAmount,
+      slipDateRaw: updatedSession.slipDateRaw,
+      slipRecipientName: slipMeta?.recipientName,
+      slipUrl: updatedSession.slipUrl,
+      slipImageBuffer: slipBufFromThisMsg,
+      sendCustomerDm: true,
+      sendTelegram: true,
+      entryAccountId,
+    });
 
-  // 4. Upsert customer profile into Supabase customers DB
-  await upsertCustomerProfile({
-    phone: shipPhone,
-    name: shipName,
-    address: shipAddress,
-    postalCode: shipPostal || undefined,
-    igHandle,
-    igScopedId: senderId,
-    source: "ig_dm",
-    incrementOrderCount: true,
-    incrementItemCount: Math.max(1, finalCodes.length),
-  }).catch(() => {});
-
-  // 5. Mark customer's F-comment queues as PAID
-  await markIgCommentQueuesPaid({
-    commenterIgsid: senderId,
-    commenterUsername: igHandle,
-  }).catch(() => {});
-
-  // 6. Lock this slipRef as summarized & reset codes for customer's next order
-  await upsertIgDmSession({
-    senderIgsid: senderId,
-    igHandle,
-    itemCodes: [],
-    activePostIds: [],
-    resetCodes: true,
-    lastOrderSeq: seq,
-    lastSummarizedAt: nowIso,
-    lastSummarizedSlipRef: updatedSession.slipTransRef,
-  }).catch(() => {});
-
-  // 7. Send actual Slip Photo + Copyable Order Summary into Admin Telegram Group!
-  let slipBufForTelegram = slipBufFromThisMsg;
-  if (!slipBufForTelegram && updatedSession.slipUrl) {
-    slipBufForTelegram = await downloadImageBuffer(updatedSession.slipUrl);
-  }
-
-  await sendTelegramIgDmAutoOrderAlert({
-    orderSeq: seq,
-    igHandle,
-    igDisplayName: resolvedIgDisplayName,
-    customerName: shipName,
-    phone: shipPhone,
-    itemCodes: finalCodes,
-    packingBlock,
-    slipBankName: updatedSession.slipBankName,
-    slipTransRef: updatedSession.slipTransRef,
-    slipAmount: updatedSession.slipAmount,
-    slipDateRaw: updatedSession.slipDateRaw,
-    slipRecipientName: slipMeta?.recipientName,
-    dmSentOk: dmSendRes.ok,
-    dmError: dmSendRes.error,
-    usedSavedAddress: usedSavedAddressFromDb,
-    slipImageBuffer: slipBufForTelegram,
-  }).catch(() => {});
-
-  recordWebhookLog({
-    at: nowIso,
-    type: "dm_order",
-    ref: `#${seq} ${finalCodes.join(",") || "IG"}`,
-    senderId: igHandle || senderId,
-    ok: dmSendRes.ok,
-    detail: `สรุปออเดอร์ที่ #${seq} (${shipName} · ${codesDisplay}) ส่งแชทลูกค้า: ${
-      dmSendRes.ok ? "สำเร็จ" : dmSendRes.error
-    } + แจ้ง Telegram แล้ว`,
-  });
-
-  return { handled: true, action: `auto_summarized_order_${seq}` };
+    return { handled: true, action: `auto_summarized_order_${res.seq}` };
   } finally {
     inFlightAutoSummaries.delete(inflightKey);
   }
+}
+
+/**
+ * Automatically reconciles any `confirmed` ig_comment_queues rows that ALREADY have a matching
+ * active order in `ig_pulled_orders` (e.g. pulled via IG sync or manually confirmed in DM)
+ * so customers never remain stuck in `2. รอโอน` after moving to `3. โอนแล้ว · รอจัดส่ง`!
+ */
+export async function reconcilePaidQueuesAgainstPulledOrders(
+  queues: IgCommentQueueRecord[]
+): Promise<IgCommentQueueRecord[]> {
+  const confirmedRows = queues.filter((q) => q.status === "confirmed");
+  if (confirmedRows.length === 0) return queues;
+
+  const pulledOrders = await listIgPulledOrders({ limit: 120, includeDismissed: false }).catch(
+    () => []
+  );
+  if (pulledOrders.length === 0) return queues;
+
+  const reconciledIds = new Set<number>();
+
+  for (const q of confirmedRows) {
+    const qHandle = q.commenterUsername.replace(/^@/, "").toLowerCase();
+    const qCode = q.productCode.trim().toUpperCase();
+    const qCreatedMs = Date.parse(q.createdAt) || 0;
+
+    const matchedOrder = pulledOrders.find((o) => {
+      const sameUser =
+        (Boolean(q.commenterIgsid) && o.igScopedId === q.commenterIgsid) ||
+        (Boolean(qHandle) && o.igHandle?.replace(/^@/, "").toLowerCase() === qHandle);
+      if (!sameUser) return false;
+
+      const hasCode =
+        Boolean(qCode) &&
+        (o.itemCodes || []).some((c) => c.trim().toUpperCase() === qCode);
+      const confirmedAfterQueue = Date.parse(o.confirmedAt) >= qCreatedMs - 10 * 60 * 1000;
+      return hasCode || confirmedAfterQueue;
+    });
+
+    if (matchedOrder) {
+      reconciledIds.add(q.id);
+    }
+  }
+
+  if (reconciledIds.size === 0) return queues;
+
+  await Promise.all(
+    Array.from(reconciledIds).map((id) =>
+      updateIgCommentQueue({ id, status: "paid" }).catch(() => {})
+    )
+  );
+
+  return queues.map((q) => (reconciledIds.has(q.id) ? { ...q, status: "paid" } : q));
+}
+
+/**
+ * Admin Button "ตรวจสอบอีกครั้ง" on `2. รอโอน`:
+ * 1) Checks if customer is ALREADY in `ig_pulled_orders` -> clears stuck queue immediately.
+ * 2) Checks `ig_dm_order_sessions` + LIVE IG DM conversation (last 25 msgs) for ANY bank slip
+ *    (BOT Mini-QR + AI Vision fallback) and ANY address (chat OR saved Supabase `customers`).
+ * 3) If slip + address found -> sends thank-you + order summary, moves to `3. โอนแล้ว · รอจัดส่ง`, clears `2. รอโอน`!
+ * 4) If slip found without address -> returns slip details so Admin can enter address or mark paid in 1 tap!
+ */
+export async function recheckCustomerQueuePaymentLive(items: IgCommentQueueRecord[]): Promise<{
+  ok: boolean;
+  status: "already_in_shipping" | "paid_and_moved" | "slip_found_no_address" | "no_slip_found";
+  message: string;
+  orderSeq?: number;
+  dmSent?: boolean;
+  slipAmount?: number | null;
+  slipBankName?: string;
+  slipDateRaw?: string;
+}> {
+  const active = items.filter((it) => it.status !== "cancelled");
+  if (active.length === 0) {
+    return { ok: false, status: "no_slip_found", message: "ไม่พบรายการคิวที่รอโอน" };
+  }
+
+  const igsid = active.find((it) => it.commenterIgsid)?.commenterIgsid || "";
+  const igHandle = active.find((it) => it.commenterUsername)?.commenterUsername?.replace(/^@/, "") || "";
+  const codes = Array.from(new Set(active.map((it) => it.productCode.toUpperCase()).filter(Boolean)));
+  const earliestMs = Math.min(...active.map((it) => Date.parse(it.createdAt) || Date.now()));
+
+  // 1. Check if ALREADY in ig_pulled_orders
+  const pulledOrders = await listIgPulledOrders({ limit: 120, includeDismissed: false }).catch(
+    () => []
+  );
+  const existingPulled = pulledOrders.find((o) => {
+    const sameUser =
+      (Boolean(igsid) && o.igScopedId === igsid) ||
+      (Boolean(igHandle) && o.igHandle?.replace(/^@/, "").toLowerCase() === igHandle.toLowerCase());
+    if (!sameUser) return false;
+    const overlapsCode = codes.some((c) =>
+      (o.itemCodes || []).some((oc) => oc.trim().toUpperCase() === c)
+    );
+    return overlapsCode || Date.parse(o.confirmedAt) >= earliestMs - 10 * 60 * 1000;
+  });
+
+  if (existingPulled) {
+    await Promise.all(
+      active.map((it) => updateIgCommentQueue({ id: it.id, status: "paid" }).catch(() => {}))
+    );
+    return {
+      ok: true,
+      status: "already_in_shipping",
+      message: `พบออเดอร์ของ @${igHandle || igsid} อยู่ในหน้า "3. โอนแล้ว · รอจัดส่ง" เรียบร้อยแล้ว — ย้ายออกจากหน้ารอโอนให้แล้วครับ`,
+    };
+  }
+
+  // 2. Check existing DM session + scan LIVE IG DM conversation + saved customer DB in parallel
+  const [session, liveThread, savedCustomer] = await Promise.all([
+    igsid ? getIgDmSession(igsid).catch(() => null) : Promise.resolve(null),
+    scanCustomerRecentDmThreadForPayment({
+      senderIgsid: igsid || undefined,
+      igHandle: igHandle || undefined,
+      sinceMs: earliestMs,
+    }),
+    findCustomerByIgHandle(igHandle || undefined, igsid || undefined).catch(() => null),
+  ]);
+
+  // Determine slip (prefer live thread slip, else unsummarized session slip within 72h)
+  const sessionSlipValid =
+    Boolean(session?.slipTransRef) &&
+    session?.slipTransRef !== session?.lastSummarizedSlipRef &&
+    Boolean(session?.slipReceivedAt) &&
+    Date.now() - Date.parse(session!.slipReceivedAt!) <= 72 * 60 * 60 * 1000;
+
+  const slip = liveThread.latestSlip
+    ? {
+        url: liveThread.latestSlip.url,
+        transRef: liveThread.latestSlip.transRef,
+        bankName: liveThread.latestSlip.bankName,
+        amount: liveThread.latestSlip.amount,
+        dateRaw: liveThread.latestSlip.dateRaw,
+        recipientName: liveThread.latestSlip.recipientName,
+        buffer: liveThread.latestSlip.buffer,
+      }
+    : sessionSlipValid && session
+    ? {
+        url: session.slipUrl || "",
+        transRef: session.slipTransRef!,
+        bankName: session.slipBankName || "สลิปโอนเงิน",
+        amount: session.slipAmount ?? null,
+        dateRaw: session.slipDateRaw,
+        recipientName: undefined,
+        buffer: null as Buffer | null,
+      }
+    : null;
+
+  if (!slip) {
+    return {
+      ok: true,
+      status: "no_slip_found",
+      message: liveThread.foundConversation
+        ? `ตรวจสอบแชท IG ล่าสุดของ @${igHandle || igsid} แล้ว ยังไม่พบสลิปโอนเงินครับ (หากลูกค้าโอนแล้วสามารถกดปุ่ม "โอนแล้ว" เพื่อย้ายแบบแมนนวลได้เลย)`
+        : `ไม่พบห้องแชทล่าสุดของ @${igHandle || igsid} ใน 40 แชทล่าสุด (หากลูกค้าโอนแล้วสามารถกดปุ่ม "โอนแล้ว" ได้เลย)`,
+    };
+  }
+
+  // Determine address: live chat address -> session address -> saved DB customer address!
+  let usedSavedAddress = false;
+  let resolvedAddr = liveThread.latestAddress;
+
+  if (
+    !resolvedAddr &&
+    session?.shippingName &&
+    session?.shippingPhone &&
+    session?.shippingAddress
+  ) {
+    resolvedAddr = {
+      name: session.shippingName,
+      phone: session.shippingPhone,
+      address: session.shippingAddress,
+      postalCode: session.shippingPostalCode,
+    };
+  }
+
+  if (
+    !resolvedAddr &&
+    savedCustomer &&
+    savedCustomer.name?.trim() &&
+    savedCustomer.phone?.trim() &&
+    savedCustomer.address?.trim() &&
+    savedCustomer.address.trim().length >= 8
+  ) {
+    resolvedAddr = {
+      name: savedCustomer.name.trim(),
+      phone: savedCustomer.phone.trim(),
+      address: savedCustomer.address.replace(/\s*\/\s*$/, "").trim(),
+      postalCode: savedCustomer.postalCode?.trim() || undefined,
+    };
+    usedSavedAddress = true;
+  }
+
+  if (!resolvedAddr) {
+    // Save detected slip to session so as soon as customer/admin provides address, it's ready
+    if (igsid) {
+      await upsertIgDmSession({
+        senderIgsid: igsid,
+        igHandle: igHandle || undefined,
+        itemCodes: codes,
+        slipUrl: slip.url,
+        slipTransRef: slip.transRef,
+        slipBankName: slip.bankName,
+        slipAmount: slip.amount,
+        slipDateRaw: slip.dateRaw || "",
+        slipReceivedAt: new Date().toISOString(),
+      }).catch(() => {});
+    }
+    return {
+      ok: true,
+      status: "slip_found_no_address",
+      slipAmount: slip.amount,
+      slipBankName: slip.bankName,
+      slipDateRaw: slip.dateRaw,
+      message: `พบสลิปโอน${slip.amount ? ` ฿${slip.amount.toLocaleString()}` : ""} (${
+        slip.bankName
+      }) แล้ว แต่ยังไม่พบที่อยู่ในแชทหรือฐานข้อมูล — ใส่ที่อยู่หรือกดยืนยัน "โอนแล้ว" ได้เลยครับ`,
+    };
+  }
+
+  const finalCodes = Array.from(new Set([...codes, ...liveThread.codes]));
+  const res = await finalizeIgDmOrderSummary({
+    senderIgsid: igsid,
+    igHandle: igHandle || undefined,
+    finalCodes,
+    shipName: resolvedAddr.name,
+    shipPhone: resolvedAddr.phone,
+    shipAddress: resolvedAddr.address,
+    shipPostal: resolvedAddr.postalCode || "",
+    usedSavedAddress,
+    slipTransRef: slip.transRef,
+    slipBankName: slip.bankName,
+    slipAmount: slip.amount,
+    slipDateRaw: slip.dateRaw,
+    slipRecipientName: slip.recipientName,
+    slipUrl: slip.url,
+    slipImageBuffer: slip.buffer,
+    sendCustomerDm: true,
+    sendTelegram: true,
+  });
+
+  return {
+    ok: true,
+    status: "paid_and_moved",
+    orderSeq: res.seq,
+    dmSent: res.dmSentOk,
+    slipAmount: slip.amount,
+    slipBankName: slip.bankName,
+    message: `ตรวจพบสลิป${slip.amount ? ` ฿${slip.amount.toLocaleString()}` : ""} (${
+      slip.bankName
+    }) ${
+      usedSavedAddress ? "+ ดึงที่อยู่เดิมจากประวัติ" : "+ พบที่อยู่ในแชท"
+    } → ย้ายเข้ารอจัดส่ง (#${res.seq}) แล้ว${
+      res.dmSentOk ? " + ส่งแชทขอบคุณลูกค้าแล้ว" : ""
+    }`,
+  };
+}
+
+/**
+ * Admin Button "โอนแล้ว" (Manual Mark Paid) on `2. รอโอน`:
+ * Moves the customer's items directly to `3. โอนแล้ว · รอจัดส่ง` using either Admin-provided
+ * address fields, saved Supabase customer address, or recent IG DM address, and optionally
+ * sends the warm Thank-You + Order Summary DM!
+ */
+export async function markCustomerQueueManualPaid(params: {
+  items: IgCommentQueueRecord[];
+  customerName?: string;
+  phone?: string;
+  address?: string;
+  postalCode?: string;
+  sendThankYouDm?: boolean;
+}): Promise<{
+  ok: boolean;
+  alreadyInShipping?: boolean;
+  orderSeq?: number;
+  dmSent: boolean;
+  dmError?: string;
+  usedSavedAddress: boolean;
+  message: string;
+}> {
+  const active = params.items.filter((it) => it.status !== "cancelled");
+  if (active.length === 0) {
+    return {
+      ok: false,
+      dmSent: false,
+      usedSavedAddress: false,
+      message: "ไม่พบรายการคิวที่จะทำเครื่องหมายโอนแล้ว",
+    };
+  }
+
+  const igsid = active.find((it) => it.commenterIgsid)?.commenterIgsid || "";
+  const igHandle =
+    active.find((it) => it.commenterUsername)?.commenterUsername?.replace(/^@/, "") || "";
+  const igDisplayName = active.find((it) => it.commenterName)?.commenterName || "";
+  const codes = Array.from(
+    new Set(active.map((it) => it.productCode.toUpperCase()).filter(Boolean))
+  );
+  const earliestMs = Math.min(...active.map((it) => Date.parse(it.createdAt) || Date.now()));
+
+  // Avoid creating a duplicate in `ig_pulled_orders` if already pulled!
+  const pulledOrders = await listIgPulledOrders({ limit: 120, includeDismissed: false }).catch(
+    () => []
+  );
+  const existingPulled = pulledOrders.find((o) => {
+    const sameUser =
+      (Boolean(igsid) && o.igScopedId === igsid) ||
+      (Boolean(igHandle) && o.igHandle?.replace(/^@/, "").toLowerCase() === igHandle.toLowerCase());
+    if (!sameUser) return false;
+    const overlapsCode = codes.some((c) =>
+      (o.itemCodes || []).some((oc) => oc.trim().toUpperCase() === c)
+    );
+    return overlapsCode || Date.parse(o.confirmedAt) >= earliestMs - 10 * 60 * 1000;
+  });
+
+  if (existingPulled) {
+    await Promise.all(
+      active.map((it) => updateIgCommentQueue({ id: it.id, status: "paid" }).catch(() => {}))
+    );
+    return {
+      ok: true,
+      alreadyInShipping: true,
+      dmSent: false,
+      usedSavedAddress: false,
+      message: `ยืนยันโอนแล้ว — พบออเดอร์ของ @${igHandle || igsid} อยู่ในหน้ารอจัดส่งเรียบร้อยแล้ว`,
+    };
+  }
+
+  // Resolve shipping info: Admin input -> saved DB customer -> session -> fallback placeholder
+  const [savedCustomer, session] = await Promise.all([
+    findCustomerByIgHandle(igHandle || undefined, igsid || undefined).catch(() => null),
+    igsid ? getIgDmSession(igsid).catch(() => null) : Promise.resolve(null),
+  ]);
+
+  const adminName = params.customerName?.trim() || "";
+  const adminPhone = params.phone?.trim() || "";
+  const adminAddress = params.address?.trim() || "";
+  const adminPostal = params.postalCode?.trim() || "";
+
+  let usedSavedAddress = false;
+  let shipName = adminName;
+  let shipPhone = adminPhone;
+  let shipAddress = adminAddress;
+  let shipPostal = adminPostal;
+
+  if (!shipAddress) {
+    if (session?.shippingAddress && session?.shippingPhone && session?.shippingName) {
+      shipName = shipName || session.shippingName;
+      shipPhone = shipPhone || session.shippingPhone;
+      shipAddress = session.shippingAddress;
+      shipPostal = shipPostal || session.shippingPostalCode || "";
+    } else if (savedCustomer && savedCustomer.address?.trim()) {
+      shipName = shipName || savedCustomer.name?.trim() || igDisplayName || igHandle || "ลูกค้า IG";
+      shipPhone = shipPhone || savedCustomer.phone?.trim() || "";
+      shipAddress = savedCustomer.address.replace(/\s*\/\s*$/, "").trim();
+      shipPostal = shipPostal || savedCustomer.postalCode?.trim() || "";
+      usedSavedAddress = true;
+    }
+  } else if (savedCustomer && savedCustomer.address?.replace(/\s*\/\s*$/, "").trim() === shipAddress) {
+    usedSavedAddress = true;
+  }
+
+  shipName = shipName || igDisplayName || (igHandle ? `@${igHandle}` : "ลูกค้า IG");
+
+  const res = await finalizeIgDmOrderSummary({
+    senderIgsid: igsid,
+    igHandle: igHandle || undefined,
+    finalCodes: codes,
+    shipName,
+    shipPhone,
+    shipAddress: shipAddress || "(รอแอดมินเพิ่มที่อยู่จากแชท)",
+    shipPostal,
+    usedSavedAddress,
+    slipTransRef: session?.slipTransRef || `MANUAL_${Date.now()}`,
+    slipBankName: session?.slipBankName || "แอดมินยืนยันยอดโอนแล้ว",
+    slipAmount: session?.slipAmount ?? null,
+    slipDateRaw: session?.slipDateRaw,
+    slipUrl: session?.slipUrl,
+    sendCustomerDm: params.sendThankYouDm !== false,
+    sendTelegram: false, // Admin manually clicked in /admin — no need to ping Telegram again
+  });
+
+  return {
+    ok: true,
+    orderSeq: res.seq,
+    dmSent: res.dmSentOk,
+    dmError: res.dmError,
+    usedSavedAddress,
+    message: `ยืนยันโอนแล้ว → ย้าย @${igHandle || igsid} (${codes.join(
+      ", "
+    )}) ไปหน้า "3. โอนแล้ว · รอจัดส่ง" (#${res.seq}) เรียบร้อย${
+      params.sendThankYouDm !== false
+        ? res.dmSentOk
+          ? " + ส่งข้อความขอบคุณเข้าแชท IG แล้ว"
+          : ` (ส่งแชทไม่สำเร็จ: ${res.dmError || "ติดกรอบ 24 ชม. Meta"})`
+        : ""
+    }`,
+  };
 }

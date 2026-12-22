@@ -1196,3 +1196,35 @@ export async function sendTelegramIgQueueBlockedAlert(params: {
     text: lines.join("\n"),
   });
 }
+
+export async function sendTelegramIgAddressUpdatedAlert(params: {
+  orderSeq?: number | null;
+  igHandle?: string;
+  igDisplayName?: string;
+  customerName: string;
+  itemCodes: string[];
+  packingBlock: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  const chatId = process.env.TELEGRAM_CHAT_ID?.trim();
+  if (!token || !chatId) return { ok: false, error: "Missing Telegram config" };
+
+  const display = formatHandleWithName(params.igHandle, params.igDisplayName);
+  const seqLabel = params.orderSeq ? ` #${params.orderSeq}` : "";
+  const lines = [
+    `✏️ <b>ลูกค้าแจ้งเปลี่ยนที่อยู่จัดส่งใหม่${escapeHtml(seqLabel)}</b>`,
+    `• ลูกค้า: <b>${escapeHtml(display)}</b> (${escapeHtml(params.customerName)})`,
+    params.itemCodes.length > 0
+      ? `• รหัสสินค้า: <code>${escapeHtml(params.itemCodes.join(", "))}</code>`
+      : "",
+    `✅ อัปเดตที่อยู่ใหม่ในหน้ารอจัดส่ง (/admin) และฐานข้อมูลลูกค้าแล้วครับ`,
+    ``,
+    `📋 <b>ที่อยู่จัดส่งใหม่ (แตะเพื่อก๊อป)</b>`,
+    `<pre>${escapeHtml(params.packingBlock)}</pre>`,
+  ].filter(Boolean);
+
+  return replyTelegramHtmlMessage({
+    chatId,
+    text: lines.join("\n"),
+  });
+}

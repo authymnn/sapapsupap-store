@@ -4,7 +4,10 @@ import { getRecentWebhookLogs } from "@/lib/cart-orders";
 import {
   cancelQueueAndAutoPromoteNext,
   confirmAndSendCustomerQueueBundle,
+  markCustomerQueueManualPaid,
   maybeRunOpportunistic1hReminders,
+  recheckCustomerQueuePaymentLive,
+  reconcilePaidQueuesAgainstPulledOrders,
   revalidateAllActiveCommentQueues,
   runIdleQueue1HourReminders,
   sendPaymentDmToQueuedCommenter,
@@ -12,7 +15,9 @@ import {
 import { batchResolveIgDisplayNames } from "@/lib/ig-customer-dm";
 import { buildSignedIgQrCardUrl } from "@/lib/ig-qr-card";
 import {
+  findCustomerByIgHandle,
   getIgBotSettings,
+  getIgDmSession,
   listIgCommentQueues,
   updateIgBotSettings,
   updateIgCommentQueue,
@@ -25,10 +30,13 @@ export async function GET() {
   const denied = await requireAdminAuth();
   if (denied) return denied;
 
-  const [settings, rawQueues] = await Promise.all([
+  const [settings, fetchedQueues] = await Promise.all([
     getIgBotSettings(),
     listIgCommentQueues({ limit: 80 }),
   ]);
+  const rawQueues = await reconcilePaidQueuesAgainstPulledOrders(fetchedQueues).catch(
+    () => fetchedQueues
+  );
 
   // Enrich active queue items with real IG Profile Display Names (cached)
   const nameMap = await batchResolveIgDisplayNames(
@@ -154,6 +162,133 @@ export async function PATCH(req: Request) {
     });
   }
 
+  if (action === "lookup_queue_customer") {
+    const igHandle = typeof body.igHandle === "string" ? body.igHandle.trim().replace(/^@/, "") : "";
+    const igsid = typeof body.igsid === "string" ? body.igsid.trim() : "";
+    const [saved, session] = await Promise.all([
+      findCustomerByIgHandle(igHandle || undefined, igsid || undefined).catch(() => null),
+      igsid ? getIgDmSession(igsid).catch(() => null) : Promise.resolve(null),
+    ]);
+    return NextResponse.json({
+      ok: true,
+      customer: saved
+        ? {
+            name: saved.name,
+            phone: saved.phone,
+            address: saved.address.replace(/\s*\/\s*$/, "").trim(),
+            postalCode: saved.postalCode || "",
+          }
+        : session?.shippingAddress
+        ? {
+            name: session.shippingName || "",
+            phone: session.shippingPhone || "",
+            address: session.shippingAddress,
+            postalCode: session.shippingPostalCode || "",
+          }
+        : null,
+      sessionSlip: session?.slipTransRef
+        ? {
+            amount: session.slipAmount ?? null,
+            bankName: session.slipBankName || "",
+            dateRaw: session.slipDateRaw || "",
+          }
+        : null,
+    });
+  }
+
+  if (action === "recheck_payment_queue") {
+    const rawIds = Array.isArray(body.queueIds) ? body.queueIds : [];
+    const queueIds = rawIds.map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0);
+    if (queueIds.length === 0) {
+      return NextResponse.json({ error: "ไม่พบรายการคิวที่ต้องการตรวจสอบ" }, { status: 400 });
+    }
+    const queues = await listIgCommentQueues({ limit: 150 });
+    const idSet = new Set(queueIds);
+    const targetItems = queues.filter((q) => idSet.has(q.id) && q.status !== "cancelled");
+    if (targetItems.length === 0) {
+      return NextResponse.json({ error: "ไม่พบรายการคิวนี้ในระบบ" }, { status: 404 });
+    }
+    const res = await recheckCustomerQueuePaymentLive(targetItems);
+    const updatedQueues = await listIgCommentQueues({ limit: 80 });
+    return NextResponse.json({
+      ...res,
+      queues: updatedQueues,
+    });
+  }
+
+  if (action === "mark_queue_manual_paid") {
+    const rawIds = Array.isArray(body.queueIds) ? body.queueIds : [];
+    const queueIds = rawIds.map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0);
+    if (queueIds.length === 0) {
+      return NextResponse.json({ error: "ไม่พบรายการคิวที่จะทำเครื่องหมายโอนแล้ว" }, { status: 400 });
+    }
+    const queues = await listIgCommentQueues({ limit: 150 });
+    const idSet = new Set(queueIds);
+    const targetItems = queues.filter((q) => idSet.has(q.id) && q.status !== "cancelled");
+    if (targetItems.length === 0) {
+      return NextResponse.json({ error: "ไม่พบรายการคิวนี้ในระบบ" }, { status: 404 });
+    }
+    const res = await markCustomerQueueManualPaid({
+      items: targetItems,
+      customerName: typeof body.customerName === "string" ? body.customerName : undefined,
+      phone: typeof body.phone === "string" ? body.phone : undefined,
+      address: typeof body.address === "string" ? body.address : undefined,
+      postalCode: typeof body.postalCode === "string" ? body.postalCode : undefined,
+      sendThankYouDm: typeof body.sendThankYouDm === "boolean" ? body.sendThankYouDm : true,
+    });
+    const updatedQueues = await listIgCommentQueues({ limit: 80 });
+    return NextResponse.json({
+      ...res,
+      queues: updatedQueues,
+    });
+  }
+
+  if (action === "cancel_bundle_queues") {
+    const rawIds = Array.isArray(body.queueIds) ? body.queueIds : [];
+    const queueIds = rawIds.map((x) => Number(x)).filter((n) => Number.isFinite(n) && n > 0);
+    if (queueIds.length === 0) {
+      return NextResponse.json({ error: "ไม่พบรายการคิวที่จะยกเลิก" }, { status: 400 });
+    }
+    const queues = await listIgCommentQueues({ limit: 150 });
+    const idSet = new Set(queueIds);
+    const targetItems = queues.filter((q) => idSet.has(q.id) && q.status !== "cancelled");
+    if (targetItems.length === 0) {
+      return NextResponse.json({ error: "ไม่พบรายการคิวที่ยังเปิดอยู่" }, { status: 404 });
+    }
+
+    const results: Array<{
+      code: string;
+      igCommentAction?: string;
+      promotedHandle: string | null;
+      promotedDmSent: boolean;
+    }> = [];
+
+    for (const item of targetItems) {
+      const outcome = await cancelQueueAndAutoPromoteNext({
+        targetRow: item,
+        cancelReason: "admin_cancelled",
+        deleteOrReplyCancelOnIg: true,
+      });
+      if (outcome.ok) {
+        results.push({
+          code: item.productCode || "IG",
+          igCommentAction: outcome.igCommentAction,
+          promotedHandle:
+            outcome.promotedRow?.commenterUsername || outcome.promotedRow?.commenterIgsid || null,
+          promotedDmSent: outcome.promotedDmSent,
+        });
+      }
+    }
+
+    const updatedQueues = await listIgCommentQueues({ limit: 80 });
+    return NextResponse.json({
+      ok: results.length > 0,
+      cancelledCount: results.length,
+      results,
+      queues: updatedQueues,
+    });
+  }
+
   if (action === "send_payment_dm") {
     const queueId = Number(body.queueId);
     if (!Number.isFinite(queueId) || queueId <= 0) {
@@ -195,10 +330,13 @@ export async function PATCH(req: Request) {
       const outcome = await cancelQueueAndAutoPromoteNext({
         targetRow: target,
         cancelReason: "admin_cancelled",
+        deleteOrReplyCancelOnIg: true,
       });
       const updatedQueues = await listIgCommentQueues({ limit: 80 });
       return NextResponse.json({
         ok: outcome.ok,
+        igCommentAction: outcome.igCommentAction,
+        igCommentError: outcome.igCommentError,
         promotedHandle:
           outcome.promotedRow?.commenterUsername || outcome.promotedRow?.commenterIgsid || null,
         promotedDmSent: outcome.promotedDmSent,

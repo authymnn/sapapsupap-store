@@ -2281,6 +2281,10 @@ export async function upsertIgPulledOrders(
 export async function patchIgPulledOrder(
   id: string,
   patch: {
+    customerName?: string;
+    phone?: string;
+    address?: string;
+    postalCode?: string;
     itemCodes?: string[];
     itemImages?: Record<string, string>;
     packingBlock?: string;
@@ -2292,6 +2296,10 @@ export async function patchIgPulledOrder(
   if (supa?.mode !== "rpc_bridge") return null;
 
   const payload: Record<string, unknown> = { id };
+  if (patch.customerName !== undefined) payload.customer_name = patch.customerName;
+  if (patch.phone !== undefined) payload.phone = patch.phone;
+  if (patch.address !== undefined) payload.address = patch.address;
+  if (patch.postalCode !== undefined) payload.postal_code = patch.postalCode;
   if (patch.itemCodes !== undefined) payload.item_codes = patch.itemCodes;
   if (patch.itemImages !== undefined) payload.item_images = patch.itemImages;
   if (patch.packingBlock !== undefined) payload.packing_block = patch.packingBlock;

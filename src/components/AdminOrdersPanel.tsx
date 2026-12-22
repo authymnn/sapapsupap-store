@@ -238,11 +238,25 @@ export function AdminOrdersPanel({
   const [igQueues, setIgQueues] = useState<IgCommentQueueRecord[]>([]);
   const [igShippingFee, setIgShippingFee] = useState(40);
   const [busyBundleKey, setBusyBundleKey] = useState<string | null>(null);
+  const [recheckingBundleKey, setRecheckingBundleKey] = useState<string | null>(null);
+  const [cancellingBundleKey, setCancellingBundleKey] = useState<string | null>(null);
   const [busyQueueId, setBusyQueueId] = useState<number | null>(null);
   const [revalidatingComments, setRevalidatingComments] = useState(false);
   const [runningReminders, setRunningReminders] = useState(false);
   const [manualQrFallback, setManualQrFallback] = useState<ManualQrFallback | null>(null);
   const [showReserveQ2, setShowReserveQ2] = useState(false);
+  const [manualPaidModal, setManualPaidModal] = useState<{
+    bundle: CustomerQueueBundle;
+    loadingProfile: boolean;
+    customerName: string;
+    phone: string;
+    address: string;
+    postalCode: string;
+    sendThankYouDm: boolean;
+    slipNote?: string;
+    hasSavedProfile?: boolean;
+    submitting: boolean;
+  } | null>(null);
 
   // Shipped stage filters & bulk DM sender
   const [shippedDmFilter, setShippedDmFilter] = useState<
@@ -449,16 +463,217 @@ export function AdminOrdersPanel({
         setFeedback({ type: "err", text: data?.error || "ยกเลิกคิวไม่สำเร็จ" });
         return;
       }
+      const igActText =
+        data.igCommentAction === "deleted"
+          ? " · ลบเม้นต์บน IG แล้ว"
+          : data.igCommentAction === "replied_cancel"
+          ? " · เม้นต์แจ้งยกเลิกใต้โพสต์แล้ว"
+          : data.igCommentAction === "already_deleted"
+          ? " · เม้นต์บน IG ถูกลบไปแล้ว"
+          : "";
       setFeedback({
         type: "ok",
         text: data.promotedHandle
-          ? `ยกเลิกคิว [${q.productCode}] แล้ว → เลื่อน @${data.promotedHandle} ขึ้นคิว 1${
-              data.promotedDmSent ? " + ทักแชทแล้ว" : ""
+          ? `ยกเลิกคิว [${q.productCode}] แล้ว${igActText} → เลื่อน @${data.promotedHandle} ขึ้นคิว 1${
+              data.promotedDmSent ? " + ทักแชทแจ้งแล้ว" : ""
             }`
-          : `ยกเลิกคิว [${q.productCode}] เรียบร้อยแล้ว`,
+          : `ยกเลิกคิว [${q.productCode}] เรียบร้อยแล้ว${igActText}`,
       });
     } finally {
       setBusyQueueId(null);
+    }
+  };
+
+  const handleCancelIgBundle = async (bundle: CustomerQueueBundle) => {
+    const codesText = bundle.items.map((i) => i.productCode || "IG").join(", ");
+    const label = formatHandleWithName(bundle.igHandle, bundle.customerName, bundle.igsid);
+    const okConfirm = window.confirm(
+      `ยืนยันยกเลิกคิว [${codesText}] ของ ${label}?\nระบบจะลบคอมเมนต์บน IG (หรือเม้นต์แจ้งยกเลิกถ้าลบไม่ได้) และทักแชทแจ้งคิวถัดไปให้อัตโนมัติ`
+    );
+    if (!okConfirm) return;
+
+    setCancellingBundleKey(bundle.key);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/admin/ig-bot", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "cancel_bundle_queues",
+          queueIds: bundle.items.map((it) => it.id),
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (Array.isArray(data?.queues)) setIgQueues(data.queues);
+      if (!res.ok || !data?.ok) {
+        setFeedback({ type: "err", text: data?.error || "ยกเลิกคิวไม่สำเร็จ" });
+        return;
+      }
+
+      const results: Array<{
+        code: string;
+        igCommentAction?: string;
+        promotedHandle: string | null;
+        promotedDmSent: boolean;
+      }> = Array.isArray(data.results) ? data.results : [];
+
+      const deletedCount = results.filter((r) => r.igCommentAction === "deleted").length;
+      const repliedCount = results.filter((r) => r.igCommentAction === "replied_cancel").length;
+      const promotedList = results.filter((r) => r.promotedHandle);
+
+      const igNote =
+        deletedCount > 0
+          ? ` · ลบเม้นต์บน IG แล้ว ${deletedCount} รายการ`
+          : repliedCount > 0
+          ? ` · เม้นต์แจ้งยกเลิกใต้โพสต์แล้ว ${repliedCount} รายการ`
+          : "";
+      const promNote =
+        promotedList.length > 0
+          ? ` → เลื่อน ${promotedList
+              .map(
+                (p) => `@${p.promotedHandle}${p.promotedDmSent ? " (ทักแชทแล้ว)" : ""}`
+              )
+              .join(", ")} ขึ้นคิว 1`
+          : "";
+
+      setFeedback({
+        type: "ok",
+        text: `ยกเลิกคิว [${codesText}] ของ ${label} เรียบร้อย${igNote}${promNote}`,
+      });
+    } finally {
+      setCancellingBundleKey(null);
+    }
+  };
+
+  const handleOpenManualPaidModal = async (bundle: CustomerQueueBundle, slipNote?: string) => {
+    const cleanHandle = bundle.igHandle.replace(/^@/, "").toLowerCase();
+    const localHit = customers.find(
+      (c) =>
+        (bundle.igsid && c.igScopedId === bundle.igsid) ||
+        (cleanHandle && c.igHandle?.replace(/^@/, "").toLowerCase() === cleanHandle)
+    );
+
+    setManualPaidModal({
+      bundle,
+      loadingProfile: true,
+      customerName: localHit?.name || "",
+      phone: localHit?.phone || "",
+      address: localHit?.address?.replace(/\s*\/\s*$/, "").trim() || "",
+      postalCode: localHit?.postalCode || "",
+      sendThankYouDm: true,
+      slipNote,
+      hasSavedProfile: Boolean(localHit?.address),
+      submitting: false,
+    });
+
+    try {
+      const res = await fetch("/api/admin/ig-bot", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "lookup_queue_customer",
+          igHandle: bundle.igHandle,
+          igsid: bundle.igsid,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      setManualPaidModal((prev) => {
+        if (!prev || prev.bundle.key !== bundle.key) return prev;
+        const foundCust = data?.customer;
+        const sessSlip = data?.sessionSlip;
+        const autoSlipNote =
+          prev.slipNote ||
+          (sessSlip?.amount || sessSlip?.bankName
+            ? `พบสลิปในระบบ${sessSlip.amount ? ` ฿${Number(sessSlip.amount).toLocaleString()}` : ""}${
+                sessSlip.bankName ? ` (${sessSlip.bankName})` : ""
+              }`
+            : undefined);
+        return {
+          ...prev,
+          loadingProfile: false,
+          customerName: prev.customerName || foundCust?.name || "",
+          phone: prev.phone || foundCust?.phone || "",
+          address: prev.address || foundCust?.address || "",
+          postalCode: prev.postalCode || foundCust?.postalCode || "",
+          hasSavedProfile: Boolean(foundCust?.address || prev.hasSavedProfile),
+          slipNote: autoSlipNote,
+        };
+      });
+    } catch {
+      setManualPaidModal((prev) => (prev ? { ...prev, loadingProfile: false } : prev));
+    }
+  };
+
+  const handleRecheckPaymentBundle = async (bundle: CustomerQueueBundle) => {
+    setRecheckingBundleKey(bundle.key);
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/admin/ig-bot", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "recheck_payment_queue",
+          queueIds: bundle.items.map((it) => it.id),
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (Array.isArray(data?.queues)) setIgQueues(data.queues);
+
+      if (!res.ok || !data?.ok) {
+        setFeedback({ type: "err", text: data?.error || data?.message || "ตรวจสอบไม่สำเร็จ" });
+        return;
+      }
+
+      if (data.status === "paid_and_moved" || data.status === "already_in_shipping") {
+        setShippingRefreshKey((k) => k + 1);
+        setFeedback({ type: "ok", text: data.message });
+      } else if (data.status === "slip_found_no_address") {
+        const note = `พบสลิปโอน${
+          data.slipAmount ? ` ฿${Number(data.slipAmount).toLocaleString()}` : ""
+        }${data.slipBankName ? ` (${data.slipBankName})` : ""} แต่ยังไม่มีที่อยู่ในแชทหรือฐานข้อมูล`;
+        setFeedback({ type: "ok", text: data.message });
+        void handleOpenManualPaidModal(bundle, note);
+      } else {
+        setFeedback({ type: "err", text: data.message || "ยังไม่พบสลิปในแชท IG ล่าสุด" });
+      }
+    } finally {
+      setRecheckingBundleKey(null);
+    }
+  };
+
+  const handleSubmitManualPaid = async () => {
+    if (!manualPaidModal || manualPaidModal.submitting) return;
+    setManualPaidModal((prev) => (prev ? { ...prev, submitting: true } : prev));
+    setFeedback(null);
+    try {
+      const res = await fetch("/api/admin/ig-bot", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "mark_queue_manual_paid",
+          queueIds: manualPaidModal.bundle.items.map((it) => it.id),
+          customerName: manualPaidModal.customerName.trim(),
+          phone: manualPaidModal.phone.trim(),
+          address: manualPaidModal.address.trim(),
+          postalCode: manualPaidModal.postalCode.trim(),
+          sendThankYouDm: manualPaidModal.sendThankYouDm,
+        }),
+      });
+      const data = await res.json().catch(() => null);
+      if (Array.isArray(data?.queues)) setIgQueues(data.queues);
+
+      if (!res.ok || !data?.ok) {
+        setFeedback({ type: "err", text: data?.error || data?.message || "บันทึกโอนแล้วไม่สำเร็จ" });
+        setManualPaidModal((prev) => (prev ? { ...prev, submitting: false } : prev));
+        return;
+      }
+
+      setManualPaidModal(null);
+      setShippingRefreshKey((k) => k + 1);
+      setFeedback({ type: "ok", text: data.message || "ย้ายเข้ารอจัดส่งเรียบร้อยแล้ว" });
+    } catch {
+      setFeedback({ type: "err", text: "เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ" });
+      setManualPaidModal((prev) => (prev ? { ...prev, submitting: false } : prev));
     }
   };
 
@@ -1546,40 +1761,130 @@ export function AdminOrdersPanel({
 
                 {/* Clean Action Row */}
                 <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => void handleConfirmIgBundle(bundle)}
-                    className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-medium text-white transition disabled:opacity-50 ${
-                      mode === "f_pending"
-                        ? "bg-emerald-600 hover:bg-emerald-700"
-                        : "bg-[#181715] hover:bg-stone-800 dark:bg-[#F3EFE8] dark:text-[#111110]"
-                    }`}
-                  >
-                    {isBusy ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : mode === "f_pending" ? (
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                    ) : (
-                      <QrCode className="h-3.5 w-3.5" />
-                    )}
-                    <span>
-                      {mode === "f_pending"
-                        ? `ยืนยันรวม ${bundle.items.length} ชิ้น + ส่ง QR`
-                        : "ส่งยอด + รูป QR ซ้ำ"}
-                    </span>
-                  </button>
+                  {mode === "f_pending" ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isBusy || cancellingBundleKey === bundle.key}
+                        onClick={() => void handleConfirmIgBundle(bundle)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        {isBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                        )}
+                        <span>ยืนยันรวม {bundle.items.length} ชิ้น + ส่ง QR</span>
+                      </button>
 
-                  {bundle.igHandle && (
-                    <a
-                      href={`https://ig.me/m/${encodeURIComponent(bundle.igHandle)}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 rounded-xl border border-[#E5DFD3] bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:border-stone-400 dark:border-[#302D29] dark:bg-[#22201D] dark:text-stone-200"
-                    >
-                      <ExternalLink className="h-3.5 w-3.5 text-stone-400" />
-                      <span>เปิดแชท IG</span>
-                    </a>
+                      {bundle.igHandle && (
+                        <a
+                          href={`https://ig.me/m/${encodeURIComponent(bundle.igHandle)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-xl border border-[#E5DFD3] bg-white px-3 py-1.5 text-xs font-medium text-stone-700 hover:border-stone-400 dark:border-[#302D29] dark:bg-[#22201D] dark:text-stone-200"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5 text-stone-400" />
+                          <span>เปิดแชท IG</span>
+                        </a>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={isBusy || cancellingBundleKey === bundle.key}
+                        onClick={() => void handleCancelIgBundle(bundle)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50/70 px-3 py-1.5 text-xs font-medium text-rose-700 transition hover:bg-rose-100 disabled:opacity-50 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-300"
+                      >
+                        {cancellingBundleKey === bundle.key ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <XCircle className="h-3.5 w-3.5" />
+                        )}
+                        <span>ยกเลิกคิว</span>
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={
+                          isBusy ||
+                          recheckingBundleKey === bundle.key ||
+                          cancellingBundleKey === bundle.key
+                        }
+                        onClick={() => void handleOpenManualPaidModal(bundle)}
+                        className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        <span>โอนแล้ว</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={
+                          isBusy ||
+                          recheckingBundleKey === bundle.key ||
+                          cancellingBundleKey === bundle.key
+                        }
+                        onClick={() => void handleRecheckPaymentBundle(bundle)}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-[#E5DFD3] bg-[#FAF8F4] px-3 py-1.5 text-xs font-medium text-stone-700 transition hover:border-stone-400 disabled:opacity-50 dark:border-[#302D29] dark:bg-[#22201D] dark:text-stone-200"
+                      >
+                        {recheckingBundleKey === bundle.key ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-3.5 w-3.5 text-stone-500" />
+                        )}
+                        <span>ตรวจสอบอีกครั้ง</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={
+                          isBusy ||
+                          recheckingBundleKey === bundle.key ||
+                          cancellingBundleKey === bundle.key
+                        }
+                        onClick={() => void handleConfirmIgBundle(bundle)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-[#E5DFD3] bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 transition hover:border-stone-400 disabled:opacity-50 dark:border-[#302D29] dark:bg-[#22201D] dark:text-stone-200"
+                      >
+                        {isBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <QrCode className="h-3.5 w-3.5 text-stone-500" />
+                        )}
+                        <span>ส่ง QR ซ้ำ</span>
+                      </button>
+
+                      {bundle.igHandle && (
+                        <a
+                          href={`https://ig.me/m/${encodeURIComponent(bundle.igHandle)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1 rounded-xl border border-[#E5DFD3] bg-white px-2.5 py-1.5 text-xs font-medium text-stone-700 hover:border-stone-400 dark:border-[#302D29] dark:bg-[#22201D] dark:text-stone-200"
+                        >
+                          <ExternalLink className="h-3.5 w-3.5 text-stone-400" />
+                          <span>แชท IG</span>
+                        </a>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={
+                          isBusy ||
+                          recheckingBundleKey === bundle.key ||
+                          cancellingBundleKey === bundle.key
+                        }
+                        onClick={() => void handleCancelIgBundle(bundle)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-rose-200 bg-rose-50/70 px-2.5 py-1.5 text-xs font-medium text-rose-700 transition hover:bg-rose-100 disabled:opacity-50 dark:border-rose-900/60 dark:bg-rose-950/30 dark:text-rose-300"
+                      >
+                        {cancellingBundleKey === bundle.key ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <XCircle className="h-3.5 w-3.5" />
+                        )}
+                        <span>ยกเลิกคิว</span>
+                      </button>
+                    </>
                   )}
                 </div>
               </div>
@@ -2300,6 +2605,152 @@ export function AdminOrdersPanel({
           </div>
         );
       })()}
+
+      {manualPaidModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-[2px]"
+          onClick={() => !manualPaidModal.submitting && setManualPaidModal(null)}
+        >
+          <div
+            className="w-full max-w-md overflow-hidden rounded-2xl border border-[#EAE4D9] bg-white shadow-xl dark:border-[#2C2A26] dark:bg-[#191816]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#F1ECE3] px-4 py-3 dark:border-[#262420]">
+              <div>
+                <h3 className="text-sm font-semibold text-[#181715] dark:text-[#F5F2EB]">
+                  ยืนยันโอนแล้ว → ย้ายเข้ารอจัดส่ง
+                </h3>
+                <p className="mt-0.5 text-[11px] font-normal text-stone-500 dark:text-stone-400">
+                  {formatHandleWithName(
+                    manualPaidModal.bundle.igHandle,
+                    manualPaidModal.bundle.customerName,
+                    manualPaidModal.bundle.igsid
+                  )}{" "}
+                  · {manualPaidModal.bundle.items.map((i) => i.productCode).join(", ")}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={manualPaidModal.submitting}
+                onClick={() => setManualPaidModal(null)}
+                className="rounded-lg p-1 text-stone-400 hover:text-stone-700 dark:hover:text-stone-200"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3 p-4 text-xs">
+              {manualPaidModal.slipNote && (
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-[11.5px] text-emerald-800 dark:border-emerald-900/60 dark:bg-emerald-950/30 dark:text-emerald-300">
+                  {manualPaidModal.slipNote}
+                </div>
+              )}
+
+              {manualPaidModal.loadingProfile ? (
+                <div className="flex items-center gap-2 text-[11.5px] text-stone-400">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>กำลังค้นหาที่อยู่เดิมจากฐานข้อมูลลูกค้า...</span>
+                </div>
+              ) : manualPaidModal.hasSavedProfile ? (
+                <p className="text-[11.5px] text-emerald-700 dark:text-emerald-400">
+                  ✓ ดึงที่อยู่เดิมจากฐานข้อมูลลูกค้าให้อัตโนมัติแล้ว (แก้ไขได้ถ้าลูกค้าเปลี่ยนที่อยู่)
+                </p>
+              ) : (
+                <p className="text-[11.5px] text-stone-500 dark:text-stone-400">
+                  ยังไม่พบที่อยู่เดิมในระบบ — กรอกด้านล่างได้เลย หรือเว้นว่างไว้แล้วไปเติมในหน้ารอจัดส่งทีหลังได้ครับ
+                </p>
+              )}
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <input
+                  type="text"
+                  value={manualPaidModal.customerName}
+                  onChange={(e) =>
+                    setManualPaidModal((prev) =>
+                      prev ? { ...prev, customerName: e.target.value } : prev
+                    )
+                  }
+                  placeholder="ชื่อ-นามสกุล ผู้รับ"
+                  className="rounded-xl border border-[#EAE4D9] bg-[#FAF8F4] px-3 py-2 text-xs text-[#181715] placeholder:text-stone-400 focus:border-stone-500 focus:bg-white focus:outline-none dark:border-[#2C2A26] dark:bg-[#22201D] dark:text-stone-100"
+                />
+                <input
+                  type="text"
+                  value={manualPaidModal.phone}
+                  onChange={(e) =>
+                    setManualPaidModal((prev) =>
+                      prev ? { ...prev, phone: e.target.value } : prev
+                    )
+                  }
+                  placeholder="เบอร์โทร (เช่น 0812345678)"
+                  className="rounded-xl border border-[#EAE4D9] bg-[#FAF8F4] px-3 py-2 text-xs text-[#181715] placeholder:text-stone-400 focus:border-stone-500 focus:bg-white focus:outline-none dark:border-[#2C2A26] dark:bg-[#22201D] dark:text-stone-100"
+                />
+              </div>
+
+              <textarea
+                rows={2}
+                value={manualPaidModal.address}
+                onChange={(e) =>
+                  setManualPaidModal((prev) =>
+                    prev ? { ...prev, address: e.target.value } : prev
+                  )
+                }
+                placeholder="ที่อยู่จัดส่ง (บ้านเลขที่ / ซอย / ตำบล / อำเภอ / จังหวัด)"
+                className="w-full rounded-xl border border-[#EAE4D9] bg-[#FAF8F4] px-3 py-2 text-xs text-[#181715] placeholder:text-stone-400 focus:border-stone-500 focus:bg-white focus:outline-none dark:border-[#2C2A26] dark:bg-[#22201D] dark:text-stone-100"
+              />
+
+              <input
+                type="text"
+                value={manualPaidModal.postalCode}
+                onChange={(e) =>
+                  setManualPaidModal((prev) =>
+                    prev ? { ...prev, postalCode: e.target.value } : prev
+                  )
+                }
+                placeholder="รหัสไปรษณีย์ (5 หลัก)"
+                className="w-full rounded-xl border border-[#EAE4D9] bg-[#FAF8F4] px-3 py-2 text-xs text-[#181715] placeholder:text-stone-400 focus:border-stone-500 focus:bg-white focus:outline-none dark:border-[#2C2A26] dark:bg-[#22201D] dark:text-stone-100"
+              />
+
+              <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-[#EFEAE1] bg-[#FAF8F4] px-3 py-2 text-xs text-stone-700 dark:border-[#2A2824] dark:bg-[#22201D] dark:text-stone-200">
+                <input
+                  type="checkbox"
+                  checked={manualPaidModal.sendThankYouDm}
+                  onChange={(e) =>
+                    setManualPaidModal((prev) =>
+                      prev ? { ...prev, sendThankYouDm: e.target.checked } : prev
+                    )
+                  }
+                  className="h-3.5 w-3.5 rounded accent-emerald-600"
+                />
+                <span>ส่งข้อความขอบคุณ + สรุปออเดอร์เข้าแชท IG ลูกค้าด้วย</span>
+              </label>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-[#F1ECE3] bg-[#FAF8F4] px-4 py-3 dark:border-[#262420] dark:bg-[#161513]">
+              <button
+                type="button"
+                disabled={manualPaidModal.submitting}
+                onClick={() => setManualPaidModal(null)}
+                className="rounded-xl border border-[#E5DFD3] bg-white px-3.5 py-1.5 text-xs font-medium text-stone-600 dark:border-[#302D29] dark:bg-[#22201D] dark:text-stone-300"
+              >
+                ยกเลิก
+              </button>
+              <button
+                type="button"
+                disabled={manualPaidModal.submitting}
+                onClick={() => void handleSubmitManualPaid()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+              >
+                {manualPaidModal.submitting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                )}
+                <span>ยืนยันโอนแล้ว</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {selectedCustomer && (
         <CustomerDetailModal
