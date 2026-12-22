@@ -442,6 +442,10 @@ export async function GET(req: Request) {
               พิมพ์ ชื่อ · ที่อยู่ · รหัสไปรษณีย์ · เบอร์โทร
             </div>
           </div>
+
+          <div style={{ display: "flex", fontSize: "16px", color: "#57534E", marginTop: "2px" }}>
+            * ลูกค้าเก่าที่อยู่เดิม ส่งแค่สลิปได้เลยครับ
+          </div>
         </div>
       </div>
     ),
