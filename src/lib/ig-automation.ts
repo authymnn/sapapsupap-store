@@ -1171,7 +1171,8 @@ export function buildCustomerBundleSummaryText(params: {
 } {
   const codes = params.items.map((it) => it.productCode || "IG").filter(Boolean);
   const allPriced =
-    params.items.length > 0 && params.items.every((it) => typeof it.productPrice === "number" && it.productPrice > 0);
+    params.items.length > 0 &&
+    params.items.every((it) => typeof it.productPrice === "number" && it.productPrice > 0);
   const knownSubtotal = params.items.reduce((sum, it) => sum + (it.productPrice ?? 0), 0);
   const subtotal = allPriced ? knownSubtotal : knownSubtotal > 0 ? knownSubtotal : null;
   const grandTotal = allPriced && subtotal !== null ? subtotal + params.shippingFee : null;
@@ -1179,33 +1180,38 @@ export function buildCustomerBundleSummaryText(params: {
   const itemLines = params.items
     .map((it, idx) => {
       const pStr = it.productPrice ? ` · ฿${it.productPrice.toLocaleString()}` : "";
-      const tStr = it.productTitle ? ` ${it.productTitle}` : "";
+      const cleanTitle = (it.productTitle || "").trim();
+      const shortTitle =
+        cleanTitle.length > 44 ? `${cleanTitle.slice(0, 44).trim()}…` : cleanTitle;
+      const tStr = shortTitle ? ` ${shortTitle}` : "";
       return `${idx + 1}. [${it.productCode}]${tStr}${pStr}`;
     })
     .join("\n");
 
   const totalLine =
     grandTotal !== null
-      ? `💰 รวมสินค้า ${params.items.length} ชิ้น: ฿${subtotal!.toLocaleString()} + ค่าส่งเหมา ฿${params.shippingFee} = ยอดโอนสุทธิ ฿${grandTotal.toLocaleString()} ครับ`
+      ? `💰 สินค้า ฿${subtotal!.toLocaleString()} + ค่าส่ง ฿${params.shippingFee}\nยอดโอนสุทธิ ฿${grandTotal.toLocaleString()}`
       : subtotal !== null
-      ? `💰 ยอดสินค้าที่ระบุราคา: ฿${subtotal.toLocaleString()} + ค่าส่งเหมา ฿${params.shippingFee} (บางรายการรอแอดมินแจ้งราคาเพิ่ม)`
-      : `💰 ค่าส่งเหมา ฿${params.shippingFee} (ระบุยอดตามราคาสินค้าได้เลยครับ)`;
+      ? `💰 สินค้า ฿${subtotal.toLocaleString()} + ค่าส่ง ฿${params.shippingFee}`
+      : `💰 ค่าส่งเหมา ฿${params.shippingFee}`;
 
-  const lines = [
-    `✅ สรุปยอดรายการทั้งหมด (${params.items.length} ชิ้น) สภาพสุภาพ.สโตร์`,
+  const lines: Array<string | null> = [
+    `✅ สรุปยอด (${params.items.length} ชิ้น) · สภาพสุภาพ.สโตร์`,
+    ``,
     itemLines,
     ``,
     totalLine,
-    params.includeQrLink && params.qrImageUrl ? `📲 เปิดรูป QR โอนเงิน: ${params.qrImageUrl}` : "",
+    params.includeQrLink && params.qrImageUrl ? `` : null,
+    params.includeQrLink && params.qrImageUrl ? `📲 เปิดรูป QR: ${params.qrImageUrl}` : null,
     ``,
-    `📌 สแกน QR โอนเงินแล้วส่งกลับมาในแชทนี้ได้เลยครับ:`,
-    `1) รูปสลิปโอนเงิน`,
-    `2) ชื่อ-นามสกุล + ที่อยู่จัดส่ง + รหัสไปรษณีย์ + เบอร์โทร`,
-    `เมื่อส่งสลิปพร้อมที่อยู่ครบ ระบบจะสรุปรายการและรันเลขออเดอร์ให้ทันทีครับ 🙏`,
-  ].filter((l) => l !== "");
+    `📌 โอนแล้วส่งในแชทนี้:`,
+    `1. รูปสลิปโอนเงิน`,
+    `2. ชื่อ · ที่อยู่ · รหัสไปรษณีย์ · เบอร์โทร`,
+    `(ลูกค้าเก่าส่งแค่สลิปได้เลยครับ 🙏)`,
+  ];
 
   return {
-    text: lines.join("\n").slice(0, 950),
+    text: lines.filter((l): l is string => l !== null).join("\n").slice(0, 950),
     subtotal,
     grandTotal,
     codes,
@@ -1222,30 +1228,31 @@ export function buildQueue1PrivateDmText(params: {
 }): string {
   const qNum = params.queueNumber ?? 1;
   const ship = params.settings.shippingFee ?? 40;
+  const cleanTitle = (params.productTitle || "").trim();
+  const shortTitle = cleanTitle.length > 44 ? `${cleanTitle.slice(0, 44).trim()}…` : cleanTitle;
   const priceLine =
     params.productPrice && params.productPrice > 0
-      ? `💰 ราคาสินค้า: ฿${params.productPrice.toLocaleString()} + ค่าส่งเหมา ฿${ship} = รวม ฿${(
+      ? `💰 ราคา ฿${params.productPrice.toLocaleString()} + ค่าส่ง ฿${ship}\nยอดโอนสุทธิ ฿${(
           params.productPrice + ship
-        ).toLocaleString()} ครับ`
-      : `💰 ค่าส่งเหมา ฿${ship} (ระบุยอดตามราคาสินค้าได้เลยครับ)`;
+        ).toLocaleString()}`
+      : `💰 ค่าส่งเหมา ฿${ship}`;
 
-  return [
+  const lines: Array<string | null> = [
     qNum === 1
-      ? `สวัสดีครับ ได้รับสิทธิ์ คิว 1 รายการ [${params.productCode}] ${params.productTitle} แล้วครับ 🎉`
-      : `สวัสดีครับ ถึงคิวของคุณแล้ว! (คิว ${qNum}) รายการ [${params.productCode}] ${params.productTitle} 🎉`,
+      ? `ได้สิทธิ์คิว 1 [${params.productCode}] ${shortTitle} 🎉`
+      : `ถึงคิวของคุณแล้ว (คิว ${qNum}) [${params.productCode}] ${shortTitle} 🎉`,
+    ``,
     priceLine,
-    params.qrImageUrl ? `📲 เปิดรูป QR โอนเงิน: ${params.qrImageUrl}` : "",
+    params.qrImageUrl ? `` : null,
+    params.qrImageUrl ? `📲 เปิดรูป QR: ${params.qrImageUrl}` : null,
     ``,
-    `📌 รบกวนส่งในแชทนี้เพื่อยืนยันออเดอร์:`,
-    `1) รูปสลิปโอนเงิน`,
-    `2) ชื่อ-นามสกุล + ที่อยู่จัดส่ง + รหัสไปรษณีย์ + เบอร์โทร`,
-    ``,
-    `เมื่อส่งสลิปพร้อมที่อยู่ครบ ระบบจะสรุปรายการและรันเลขออเดอร์ให้ทันทีครับ 🙏`,
-    `SAPAPSUPAP.STORE`,
-  ]
-    .filter((line) => line !== undefined)
-    .join("\n")
-    .slice(0, 950);
+    `📌 โอนแล้วส่งในแชทนี้:`,
+    `1. รูปสลิปโอนเงิน`,
+    `2. ชื่อ · ที่อยู่ · รหัสไปรษณีย์ · เบอร์โทร`,
+    `(ลูกค้าเก่าส่งแค่สลิปได้เลยครับ 🙏)`,
+  ];
+
+  return lines.filter((l): l is string => l !== null).join("\n").slice(0, 950);
 }
 
 /**

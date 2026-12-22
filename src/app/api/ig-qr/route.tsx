@@ -317,14 +317,14 @@ export async function GET(req: Request) {
               display: "flex",
               flexDirection: "column",
               alignItems: "center",
-              padding: "16px 24px 18px 24px",
+              padding: "14px 24px 14px 24px",
               width: "100%",
             }}
           >
             <img
               src={qrDataUrl}
-              width={385}
-              height={385}
+              width={368}
+              height={368}
               alt="Thai QR Payment"
               style={{ display: "flex" }}
             />
@@ -335,7 +335,7 @@ export async function GET(req: Request) {
                 fontSize: "19px",
                 fontWeight: 700,
                 color: "#181715",
-                marginTop: "8px",
+                marginTop: "6px",
               }}
             >
               บัญชีร้าน: น.ส. ญาณิศา เนื่องโนราช (สภาพสุภาพ.สโตร์)
@@ -353,18 +353,18 @@ export async function GET(req: Request) {
             backgroundColor: "#ECFDF5",
             border: "2px solid #A7F3D0",
             borderRadius: "20px",
-            padding: "16px 24px",
-            marginTop: "16px",
+            padding: "14px 24px",
+            marginTop: "14px",
           }}
         >
           <div style={{ display: "flex", flexDirection: "column" }}>
             <div style={{ display: "flex", fontSize: "17px", fontWeight: 700, color: "#065F46" }}>
-              {grandTotal !== null ? "ยอดโอนสุทธิ (สแกนแล้วยอดขึ้นอัตโนมัติ)" : "สแกนเพื่อชำระเงินเข้าบัญชีร้าน"}
+              {grandTotal !== null ? "ยอดโอนสุทธิ (ยอดขึ้นอัตโนมัติ)" : "สแกนเพื่อชำระเงิน"}
             </div>
             <div style={{ display: "flex", fontSize: "15px", color: "#047857", marginTop: "2px" }}>
               {grandTotal !== null
-                ? `ค่าสินค้า ${displayCount} ชิ้น ${subtotalPrice.toLocaleString()} บาท + ค่าส่งเหมา ${shipFee.toLocaleString()} บาท`
-                : `ค่าส่งเหมา ${shipFee.toLocaleString()} บาท · ระบุยอดตามราคาสินค้าได้เลย`}
+                ? `สินค้า ${displayCount} ชิ้น ${subtotalPrice.toLocaleString()} บาท + ค่าส่ง ${shipFee.toLocaleString()} บาท`
+                : `ค่าส่งเหมา ${shipFee.toLocaleString()} บาท`}
             </div>
           </div>
 
@@ -380,7 +380,7 @@ export async function GET(req: Request) {
           </div>
         </div>
 
-        {/* Bottom Steps Instruction Box */}
+        {/* Bottom Steps Instruction Box — Big Numbers & Concise Copy */}
         <div
           style={{
             display: "flex",
@@ -388,29 +388,59 @@ export async function GET(req: Request) {
             backgroundColor: "#F3EFE8",
             border: "2px solid #DFD8CC",
             borderRadius: "20px",
-            padding: "16px 24px",
-            marginTop: "16px",
+            padding: "18px 24px",
+            marginTop: "14px",
+            gap: "12px",
           }}
         >
-          <div style={{ display: "flex", fontSize: "18px", fontWeight: 700, color: "#181715" }}>
-            ขั้นตอนยืนยันออเดอร์ (ส่งกลับมาในแชท IG นี้ได้เลยครับ):
+          <div style={{ display: "flex", fontSize: "19px", fontWeight: 700, color: "#181715" }}>
+            โอนแล้วส่งกลับในแชท IG
           </div>
-          <div style={{ display: "flex", fontSize: "17px", color: "#292524", marginTop: "6px" }}>
-            1. แนบรูปสลิปโอนเงินที่โอนสำเร็จ
+
+          <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "14px" }}>
+            <div
+              style={{
+                display: "flex",
+                width: "40px",
+                height: "40px",
+                borderRadius: "999px",
+                backgroundColor: "#181715",
+                color: "#FFFFFF",
+                fontSize: "23px",
+                fontWeight: 700,
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+              }}
+            >
+              1
+            </div>
+            <div style={{ display: "flex", fontSize: "21px", fontWeight: 700, color: "#181715" }}>
+              แนบสลิปโอนเงิน
+            </div>
           </div>
-          <div style={{ display: "flex", fontSize: "17px", color: "#292524", marginTop: "4px" }}>
-            2. พิมพ์ ชื่อ-นามสกุล · ที่อยู่จัดส่ง · รหัสไปรษณีย์ · เบอร์โทร
-          </div>
-          <div
-            style={{
-              display: "flex",
-              fontSize: "15px",
-              fontWeight: 700,
-              color: "#047857",
-              marginTop: "6px",
-            }}
-          >
-            เมื่อส่งสลิปพร้อมที่อยู่ครบ ระบบจะสรุปออเดอร์และรันเลขให้ในแชททันทีครับ
+
+          <div style={{ display: "flex", flexDirection: "row", alignItems: "center", gap: "14px" }}>
+            <div
+              style={{
+                display: "flex",
+                width: "40px",
+                height: "40px",
+                borderRadius: "999px",
+                backgroundColor: "#181715",
+                color: "#FFFFFF",
+                fontSize: "23px",
+                fontWeight: 700,
+                alignItems: "center",
+                justifyContent: "center",
+                flexShrink: 0,
+              }}
+            >
+              2
+            </div>
+            <div style={{ display: "flex", fontSize: "21px", fontWeight: 700, color: "#181715" }}>
+              พิมพ์ ชื่อ · ที่อยู่ · รหัสไปรษณีย์ · เบอร์โทร
+            </div>
           </div>
         </div>
       </div>
