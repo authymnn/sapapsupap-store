@@ -43,31 +43,31 @@ const WAYBILL_JSON_SCHEMA = {
   required: ["isWaybillList", "carrierHint", "entries"],
 };
 
-const WAYBILL_PROMPT = `คุณคือระบบ OCR/AI อ่านใบรายการเลขพัสดุ (Waybill / Tracking Number) สำหรับร้านเสื้อผ้า "สภาพสุภาพ.สโตร์"
+const WAYBILL_PROMPT = `คุณคือระบบ OCR/AI อ่านใบรายการเลขพัสดุ (Waybill / Tracking Number) สำหรับร้านเสื้อผ้า "สภาพสุภาพ.สโตร์" (ปกติทางร้านจัดส่งกับ J&T Express เป็นหลัก)
 
 จงอ่านข้อมูล "ทุกรายการ" จากรูปภาพอย่างละเอียดแม่นยำ (ห้ามข้ามแม้แต่รายการเดียว และห้ามเดาเลข):
 - isWaybillList: true เมื่อรูปนี้เป็นรายการเลขพัสดุ/ใบเสร็จส่งของ/Waybill Number ที่มีเลขพัสดุและเบอร์โทรหรือชื่อผู้รับ (ถ้าเป็นรูปสลิปโอนเงิน รูปเสื้อผ้า หรือรูปทั่วไปที่ไม่ใช่ใบส่งของ ให้ตอบ false)
-- carrierHint: ชื่อขนส่งถ้าเห็นหรือเดาได้จากรูปแบบเลข (เช่น "J&T Express", "Flash Express", "Kerry Express", "ไปรษณีย์ไทย (EMS)") ถ้าไม่แน่ใจตอบ null
+- carrierHint: ชื่อขนส่งถ้าเห็นหรือเดาได้จากรูปแบบเลข (ค่าเริ่มต้นหากไม่ระบุคือ "J&T Express")
 - entries: อาร์เรย์ของแต่ละรายการ เรียงจากบนลงล่าง โดยแต่ละรายการประกอบด้วย:
   - index: เลขลำดับหน้าบรรทัด (เช่น 1, 2, 3...) ถ้าไม่มีตอบ null
   - waybillNumber: เลขพัสดุ/Waybill Number ตรงตัวเป๊ะๆ (ลบช่องว่าง)
   - recipientName: ชื่อผู้รับตรงตามภาพ
   - phone: เบอร์โทรศัพท์ผู้รับ (เฉพาะตัวเลข 10 หลัก เช่น 0993242615)
-  - carrier: ชื่อขนส่งของรายการนี้ถ้าเห็น หรือ null
+  - carrier: ชื่อขนส่งของรายการนี้ถ้าเห็น (ถ้าไม่ระบุให้ตอบ "J&T Express")
 
 ตอบเป็น JSON ตาม Schema เท่านั้น`;
 
 export function inferCarrierFromTracking(waybillNumber: string, hint?: string | null): string {
   const cleanHint = String(hint || "").trim();
   const tn = String(waybillNumber || "").trim().toUpperCase();
-  if (/^82\d{10}$/.test(tn) || /^83\d{10}$/.test(tn)) return "J&T Express";
+  if (/^82\d{10}$/.test(tn) || /^83\d{10}$/.test(tn) || /^\d{12}$/.test(tn)) return "J&T Express";
   if (/^TH\d{10,}$/.test(tn)) return "Flash Express";
   if (/^(?:KEX|SDOF|KE)\w{6,}$/.test(tn)) return "Kerry Express";
   if (/^E[A-Z]\d{9}TH$/.test(tn)) return "ไปรษณีย์ไทย (EMS)";
   if (/^R[A-Z]\d{9}TH$/.test(tn)) return "ไปรษณีย์ไทย (ลงทะเบียน)";
   if (/^SPX\w{6,}$/.test(tn)) return "SPX Express";
   if (cleanHint && cleanHint.toLowerCase() !== "null") return cleanHint;
-  return "";
+  return "J&T Express";
 }
 
 function parseJsonFromText(text: string): Record<string, unknown> {
