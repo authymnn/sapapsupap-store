@@ -30,12 +30,14 @@ import {
   getIgBotSettings,
   getIgCommenterCcStrikes,
   getIgDmSession,
+  getWebStockLocksLive,
   listIgCommentQueues,
   listIgPostAllQueues,
   listIgPulledOrders,
   listIgQueuesNeedingFinalWarning,
   listIgQueuesNeedingReminder,
   listIgQueuesOverdueAfterFinalWarning,
+  listWebOrders,
   markDispatchDeliveryStatus,
   markIgCommentQueuesPaid,
   markIgQueuesFinalWarned,
@@ -1247,10 +1249,103 @@ export function buildQueue1PrivateDmText(params: {
 }
 
 /**
+ * Comprehensive SOLD guard across ALL store channels before queuing OR promoting Queue 2 -> Queue 1:
+ * Checks:
+ *  1) Live IG post caption (`SOLD` / `❌SOLD❌` / `ขายแล้ว`)
+ *  2) Supabase `ig_comment_queues` (`status = 'paid'` by anyone)
+ *  3) Supabase `ig_pulled_orders` (already confirmed/paid order containing `productCode`)
+ *  4) Supabase `web_stock_locks` (locked as `sold` — covers web checkout AND in-store sales!)
+ *  5) Supabase `web_orders` (confirmed / paid order containing `productCode`)
+ *  6) Supabase `catalog_products` (`status === 'sold'`)
+ */
+export async function isItemAlreadySoldAnywhere(params: {
+  igPostId?: string;
+  productCode?: string;
+  entryAccountId?: string;
+  preFetchedSnapshot?: LiveIgPostSnapshot | null;
+}): Promise<{ sold: boolean; reason?: string }> {
+  const cleanPostId = String(params.igPostId || "").trim();
+  const cleanCode = String(params.productCode || "").trim().toUpperCase();
+
+  const [snapshot, allPostQueues, pulledOrders, stockLocks, webOrders, catalog] =
+    await Promise.all([
+      params.preFetchedSnapshot !== undefined
+        ? Promise.resolve(params.preFetchedSnapshot)
+        : cleanPostId
+        ? fetchLiveIgPostSnapshot(cleanPostId, params.entryAccountId).catch(() => null)
+        : Promise.resolve(null),
+      cleanPostId ? listIgPostAllQueues(cleanPostId).catch(() => []) : Promise.resolve([]),
+      cleanCode
+        ? listIgPulledOrders({ limit: 150, includeDismissed: false }).catch(() => [])
+        : Promise.resolve([]),
+      getWebStockLocksLive().catch(() => ({} as Record<string, { code?: string; status?: string }>)),
+      cleanCode ? listWebOrders(100).catch(() => []) : Promise.resolve([]),
+      getCachedCatalogFromDb().catch(() => null),
+    ]);
+
+  if (snapshot && LIVE_CAPTION_SOLD_RE.test(snapshot.caption || "")) {
+    return { sold: true, reason: "แคปชั่นโพสต์ IG ระบุ SOLD แล้ว" };
+  }
+
+  const paidQueue = allPostQueues.find((q) => q.status === "paid");
+  if (paidQueue) {
+    return {
+      sold: true,
+      reason: `คิวของ @${paidQueue.commenterUsername || paidQueue.commenterIgsid} ชำระเงินแล้ว`,
+    };
+  }
+
+  if (cleanCode) {
+    const soldLock = Object.values(stockLocks).find(
+      (l) =>
+        l?.status === "sold" &&
+        String(l.code || "").trim().toUpperCase() === cleanCode
+    );
+    if (soldLock) {
+      return { sold: true, reason: `ตัดสต็อก SOLD บนเว็บ/หน้าร้านแล้ว (${cleanCode})` };
+    }
+
+    const pulledHit = pulledOrders.find((o) =>
+      (o.itemCodes || []).some((c) => c.trim().toUpperCase() === cleanCode)
+    );
+    if (pulledHit) {
+      return {
+        sold: true,
+        reason: `ขายแล้วให้ ${pulledHit.igHandle ? `@${pulledHit.igHandle}` : pulledHit.customerName}`,
+      };
+    }
+
+    const webOrderHit = webOrders.find(
+      (o) =>
+        (o.status === "confirmed" || o.status === "paid_verified") &&
+        (o.items || []).some((it) => it.code.trim().toUpperCase() === cleanCode)
+    );
+    if (webOrderHit) {
+      return { sold: true, reason: `ขายแล้วผ่านหน้าเว็บ (#${webOrderHit.orderId})` };
+    }
+  }
+
+  if (catalog?.products) {
+    const prod = catalog.products.find(
+      (p) =>
+        (cleanPostId && (p.igPostId === cleanPostId || p.id === `prod_${cleanPostId}`)) ||
+        (cleanCode && p.code.trim().toUpperCase() === cleanCode)
+    );
+    if (prod?.status === "sold") {
+      return { sold: true, reason: `สถานะสินค้าในแคตตาล็อกเป็น SOLD แล้ว` };
+    }
+  }
+
+  return { sold: false };
+}
+
+/**
  * Style B Auto-Promotion Engine:
  * Cancels a deleted/cancelled queue row, atomically promotes the next live waiting customer
  * (Queue 2 -> Queue 1, skipping any Queue 2 who ALSO deleted their comment!), publicly replies
  * to their IG comment, sends them the Queue 1 DM, pre-seeds their DM session, and notifies Telegram!
+ * CRITICAL: If the item is ALREADY SOLD anywhere (IG caption, paid queue, ig_pulled_orders, web order,
+ * in-store stock lock, or catalog), clears all remaining waiting queues SILENTLY without promoting!
  */
 export async function cancelQueueAndAutoPromoteNext(params: {
   targetRow: IgCommentQueueRecord;
@@ -1261,6 +1356,8 @@ export async function cancelQueueAndAutoPromoteNext(params: {
   deleteOrReplyCancelOnIg?: boolean;
 }): Promise<{
   ok: boolean;
+  alreadySold?: boolean;
+  soldReason?: string;
   cancelledRow: IgCommentQueueRecord | null;
   promotedRow: IgCommentQueueRecord | null;
   promotedDmSent: boolean;
@@ -1270,6 +1367,52 @@ export async function cancelQueueAndAutoPromoteNext(params: {
   igCommentError?: string;
 }> {
   const settings = await getIgBotSettings();
+
+  // SOLD GUARD: NEVER promote or message Queue 2 when the item has already been sold!
+  const soldCheck = await isItemAlreadySoldAnywhere({
+    igPostId: params.targetRow.igPostId,
+    productCode: params.targetRow.productCode,
+    entryAccountId: params.entryAccountId,
+  });
+
+  if (soldCheck.sold) {
+    // Silently cancel the target row AND any other waiting rows for this same sold post!
+    const allPostRows = params.targetRow.igPostId
+      ? await listIgPostAllQueues(params.targetRow.igPostId).catch(() => [params.targetRow])
+      : [params.targetRow];
+    const waitingIds = new Set<number>(
+      allPostRows
+        .filter((q) => q.status === "queued" || q.status === "confirmed")
+        .map((q) => q.id)
+    );
+    waitingIds.add(params.targetRow.id);
+
+    await Promise.all(
+      Array.from(waitingIds).map((id) =>
+        updateIgCommentQueue({ id, status: "cancelled" }).catch(() => null)
+      )
+    );
+
+    recordWebhookLog({
+      at: new Date().toISOString(),
+      type: "comment",
+      ref: params.targetRow.productCode || "SOLD",
+      senderId: params.targetRow.commenterUsername || params.targetRow.commenterIgsid,
+      ok: true,
+      detail: `🛑 ยกเลิกคิว [${params.targetRow.productCode}] แบบไม่ดันคิวถัดไป (สินค้าขายแล้ว: ${soldCheck.reason})`,
+    });
+
+    return {
+      ok: true,
+      alreadySold: true,
+      soldReason: soldCheck.reason,
+      cancelledRow: { ...params.targetRow, status: "cancelled" },
+      promotedRow: null,
+      promotedDmSent: false,
+      ccStrikes: 0,
+      igCommentAction: "skipped",
+    };
+  }
 
   // When Admin explicitly cancels a queue, try deleting their IG comment first;
   // if Meta rejects deletion, fall back to replying "ยกเลิกคิว" under their comment!
@@ -1690,15 +1833,22 @@ export async function handleIgCommentWebhookEvent(
     entryAccountId,
   });
 
-  // If live IG caption was JUST edited to SOLD (even before catalog cache refreshes), never assign Queue 1!
-  if (liveInspection.fetched && liveInspection.liveCaptionSold) {
+  // If live IG caption or ANY sales channel (web / in-store / IG DM paid) already shows SOLD, never assign Queue 1!
+  const soldCheckLive = await isItemAlreadySoldAnywhere({
+    igPostId,
+    productCode: product.code,
+    entryAccountId,
+  });
+  if (soldCheckLive.sold || (liveInspection.fetched && liveInspection.liveCaptionSold)) {
     recordWebhookLog({
       at: new Date().toISOString(),
       type: "comment",
       ref: product.code,
       senderId: fromUsername || fromId,
       ok: true,
-      detail: `@${fromUsername || fromId} เม้นต์ "${commentText}" บน [${product.code}] แต่แคปชั่น IG จริงระบุ SOLD แล้ว — ข้ามการให้คิว`,
+      detail: `@${fromUsername || fromId} เม้นต์ "${commentText}" บน [${product.code}] แต่สินค้าขายแล้ว (${
+        soldCheckLive.reason || "แคปชั่น IG ระบุ SOLD"
+      }) — ข้ามการให้คิว`,
     });
     return { handled: true, action: "replied_sold" };
   }

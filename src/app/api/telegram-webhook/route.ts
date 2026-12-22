@@ -775,7 +775,11 @@ async function processTelegramUpdate(update: TgUpdate): Promise<void> {
           `❌ <b>ยกเลิกคิว [${escapeHtml(target.productCode)}] ของ ${escapeHtml(
             targetDisplay
           )} แล้ว</b>`,
-          promHandle
+          outcome.alreadySold
+            ? `🛑 <i>สินค้านี้ขายไปแล้ว (${escapeHtml(
+                outcome.soldReason || "SOLD"
+              )}) — เคลียร์คิวที่ค้างทั้งหมดให้เรียบร้อย และไม่ได้ดันคิวถัดไปครับ</i>`
+            : promHandle
             ? `⚡ <b>เลื่อนคิวอัตโนมัติ:</b> เลื่อน <b>${escapeHtml(
                 promDisplay
               )}</b> ขึ้นเป็น <b>คิว 1</b>${
@@ -1271,7 +1275,11 @@ async function processTelegramUpdate(update: TgUpdate): Promise<void> {
         `❌ <b>ยกเลิกคิว [${escapeHtml(target.productCode)}] ของ ${escapeHtml(
           targetDisplay
         )} แล้ว</b>`,
-        promHandle
+        outcome.alreadySold
+          ? `🛑 <i>สินค้านี้ขายไปแล้ว (${escapeHtml(
+              outcome.soldReason || "SOLD"
+            )}) — เคลียร์คิวที่ค้างทั้งหมดให้เรียบร้อย และไม่ได้ดันคิวถัดไปครับ</i>`
+          : promHandle
           ? `⚡ <b>เลื่อนคิวอัตโนมัติ:</b> เลื่อน <b>${escapeHtml(
               promDisplay
             )}</b> ขึ้นเป็น <b>คิว 1</b>${

@@ -259,6 +259,8 @@ export async function PATCH(req: Request) {
     const results: Array<{
       code: string;
       igCommentAction?: string;
+      alreadySold?: boolean;
+      soldReason?: string;
       promotedHandle: string | null;
       promotedDmSent: boolean;
     }> = [];
@@ -273,6 +275,8 @@ export async function PATCH(req: Request) {
         results.push({
           code: item.productCode || "IG",
           igCommentAction: outcome.igCommentAction,
+          alreadySold: outcome.alreadySold,
+          soldReason: outcome.soldReason,
           promotedHandle:
             outcome.promotedRow?.commenterUsername || outcome.promotedRow?.commenterIgsid || null,
           promotedDmSent: outcome.promotedDmSent,
@@ -335,6 +339,8 @@ export async function PATCH(req: Request) {
       const updatedQueues = await listIgCommentQueues({ limit: 80 });
       return NextResponse.json({
         ok: outcome.ok,
+        alreadySold: outcome.alreadySold,
+        soldReason: outcome.soldReason,
         igCommentAction: outcome.igCommentAction,
         igCommentError: outcome.igCommentError,
         promotedHandle:
