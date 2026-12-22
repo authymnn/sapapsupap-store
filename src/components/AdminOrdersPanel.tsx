@@ -488,7 +488,7 @@ export function AdminOrdersPanel({
     const codesText = bundle.items.map((i) => i.productCode || "IG").join(", ");
     const label = formatHandleWithName(bundle.igHandle, bundle.customerName, bundle.igsid);
     const okConfirm = window.confirm(
-      `ยืนยันยกเลิกคิว [${codesText}] ของ ${label}?\nระบบจะลบคอมเมนต์บน IG (หรือเม้นต์แจ้งยกเลิกถ้าลบไม่ได้) และทักแชทแจ้งคิวถัดไปให้อัตโนมัติ`
+      `ยืนยันยกเลิกคิว [${codesText}] ของ ${label}?\nระบบจะลบคอมเมนต์บน IG (หรือเม้นต์แจ้งยกเลิกถ้าลบไม่ได้) และไม่เลื่อนคิวถัดไปให้อัตโนมัติ (แอดมินเลือกทักเองได้)`
     );
     if (!okConfirm) return;
 
@@ -1748,7 +1748,7 @@ export function AdminOrdersPanel({
                       ) : null}
                       <button
                         type="button"
-                        title="ยกเลิกคิวตัวนี้ (เลื่อนคิว 2 อัตโนมัติ)"
+                        title="ยกเลิกคิวตัวนี้ (ไม่ดันคิวถัดไปอัตโนมัติ)"
                         disabled={busyQueueId === it.id}
                         onClick={() => void handleCancelQueueItem(it)}
                         className="rounded-full p-0.5 text-stone-400 hover:bg-rose-100 hover:text-rose-600 dark:hover:bg-rose-950"

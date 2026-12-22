@@ -1447,213 +1447,67 @@ export async function cancelQueueAndAutoPromoteNext(params: {
     }
   }
 
-  const res = await cancelAndPromoteIgQueue({
+  // AUTO-PROMOTION DISABLED per shop owner request:
+  // Never automatically promote Queue 2 -> Queue 1, DM Queue 2, or reply to Queue 2 comments,
+  // because the real next buyer may have messaged directly in DM rather than commenting!
+  const updatedCancelled = await updateIgCommentQueue({
     id: params.targetRow.id,
-    cancelReason: params.cancelReason,
-  });
-
-  if (!res.ok || !res.cancelledRow) {
-    return {
-      ok: false,
-      cancelledRow: res.cancelledRow,
-      promotedRow: null,
-      promotedDmSent: false,
-      ccStrikes: res.ccStrikes,
-      igCommentAction,
-      igCommentError,
-    };
-  }
-
-  let promotedRow = res.promotedRow;
-  let promotedDmSent = false;
-  let promotedDmError: string | undefined;
-
-  // If no Queue 2 was recorded in DB yet, check LIVE IG post comments to see if a waiting Queue 2 exists on IG!
-  if (!promotedRow && params.targetRow.igPostId) {
-    const [allPostQueues, snapshot] = await Promise.all([
-      listIgPostAllQueues(params.targetRow.igPostId).catch(() => []),
-      fetchLiveIgPostSnapshot(params.targetRow.igPostId, params.entryAccountId),
-    ]);
-    if (snapshot && snapshot.comments.length > 0) {
-      const cfg = getIgGraphCfg(params.entryAccountId);
-      const ownerHandle = (cfg?.ownerHandle || "sapapsupap.store").toLowerCase();
-      const ownerId = cfg?.igUserId || "17841464540746251";
-      const cancelledCommentIds = new Set(
-        allPostQueues.filter((q) => q.status === "cancelled").map((q) => q.commentId)
-      );
-      const cancelledUsers = allPostQueues.filter((q) => q.status === "cancelled");
-      const sortedLive = [...snapshot.comments]
-        .filter(
-          (c) =>
-            c.igsid !== ownerId &&
-            c.username.toLowerCase() !== ownerHandle &&
-            c.id !== params.targetRow.commentId &&
-            !isSameIgUser(c, {
-              igsid: params.targetRow.commenterIgsid,
-              username: params.targetRow.commenterUsername,
-            }) &&
-            !cancelledCommentIds.has(c.id) &&
-            !cancelledUsers.some((u) =>
-              isSameIgUser(c, { igsid: u.commenterIgsid, username: u.commenterUsername })
-            ) &&
-            !isNonClaimQuestionOrTagOnly(c.text)
-        )
-        .sort((a, b) =>
-          a.timestampMs !== b.timestampMs
-            ? a.timestampMs - b.timestampMs
-            : compareIgCommentIds(a.id, b.id)
-        );
-
-      const nextLive = sortedLive[0];
-      if (nextLive) {
-        const prof = await resolveCustomerDisplayProfile(
-          nextLive.igsid || undefined,
-          nextLive.username || undefined
-        ).catch(() => ({ username: nextLive.username, name: undefined }));
-        const enqNext = await enqueueIgCommentF({
-          commentId: nextLive.id,
-          igPostId: params.targetRow.igPostId,
-          productCode: params.targetRow.productCode,
-          productTitle: params.targetRow.productTitle,
-          productPrice: params.targetRow.productPrice,
-          commenterIgsid: nextLive.igsid,
-          commenterUsername: nextLive.username || prof.username || "",
-          commenterName: prof.name,
-          commentText: nextLive.text || "F",
-          forceQueueNumber: 1,
-          ...(normalizeIgIsoTimestamp(nextLive.timestamp)
-            ? { createdAt: normalizeIgIsoTimestamp(nextLive.timestamp) }
-            : {}),
-        }).catch(() => ({ duplicate: false, row: null }));
-        if (enqNext.row) {
-          promotedRow = { ...enqNext.row, promotedFromQueue: 2 };
-        }
-      }
-    }
-  }
-
-  // Verify the promoted Queue 2's comment is STILL alive on IG (loop in case Queue 2 ALSO deleted!)
-  let guard = 0;
-  while (promotedRow && guard < 5) {
-    guard++;
-    const check = await checkIgCommentExists(promotedRow.commentId);
-    if (check.confirmedDeleted) {
-      const nextStep = await cancelAndPromoteIgQueue({
-        id: promotedRow.id,
-        cancelReason: "deleted_comment",
-      });
-      promotedRow = nextStep.promotedRow;
-      continue;
-    }
-
-    // Live Queue 2 found -> Notify via Private Reply DM (and public comment ONLY if explicitly enabled!)
-    const fromQ = promotedRow.promotedFromQueue ?? 2;
-    let pubRes: { ok: boolean; replyId?: string; error?: string } = { ok: false };
-    if (settings.enablePublicCommentReply) {
-      const pubMsg = `คิว 1 ยกเลิก/ลบเม้นต์ — เลื่อนคุณขึ้นเป็นคิว 1 แล้วครับ 📩 ทักแชทแจ้งรายละเอียดไว้ให้แล้วครับ`;
-      pubRes = await replyToIgComment(promotedRow.commentId, pubMsg);
-    }
-
-    const activeForPromoted = await listIgCommentQueues({
-      commenterIgsid: promotedRow.commenterIgsid || undefined,
-      commenterUsername: !promotedRow.commenterIgsid
-        ? promotedRow.commenterUsername || undefined
-        : undefined,
-      onlyActive: true,
-      limit: 30,
-    }).catch(() => []);
-    const promotedQ1Items = activeForPromoted.filter(
-      (q) => q.status === "queued" && q.queueNumber === 1
-    );
-    if (!promotedQ1Items.some((q) => q.id === promotedRow!.id)) {
-      promotedQ1Items.push(promotedRow);
-    }
-
-    const dmText = buildQueue1HoldPrivateDmText({
-      latestQueue: promotedRow,
-      allCustomerQueuedItems: promotedQ1Items,
-      shippingFee: settings.shippingFee,
-      promotedFromQueue: fromQ,
-    });
-
-    let dmRes: { ok: boolean; error?: string } = await sendIgPrivateReplyTextFromComment(
-      promotedRow.commentId,
-      dmText,
-      params.entryAccountId
-    );
-    if (!dmRes.ok && promotedRow.commenterIgsid) {
-      dmRes = await sendIgDmTextToIgsid(
-        promotedRow.commenterIgsid,
-        dmText,
-        params.entryAccountId
-      );
-    }
-
-    promotedDmSent = dmRes.ok;
-    promotedDmError = dmRes.ok ? undefined : dmRes.error;
-
-    await updateIgCommentQueue({
-      id: promotedRow.id,
-      publicReplyId: pubRes.replyId,
-      privateDmSent: dmRes.ok,
-      privateDmError: dmRes.ok ? "" : dmRes.error || "ส่งแชทคิวใหม่ไม่สำเร็จ",
-    }).catch(() => {});
-
-    if (promotedRow.commenterIgsid && promotedRow.productCode) {
-      await upsertIgDmSession({
-        senderIgsid: promotedRow.commenterIgsid,
-        igHandle: promotedRow.commenterUsername || undefined,
-        itemCodes: [promotedRow.productCode],
-        activePostIds: promotedRow.igPostId ? [promotedRow.igPostId] : [],
-      }).catch(() => {});
-    }
-
-    break;
-  }
+    status: "cancelled",
+  }).catch(() => null);
+  const cancelledRow = updatedCancelled || {
+    ...params.targetRow,
+    status: "cancelled" as const,
+  };
+  const promotedRow: IgCommentQueueRecord | null = null;
+  const promotedDmSent = false;
+  const promotedDmError: string | undefined = undefined;
+  const ccStrikes =
+    params.cancelReason === "deleted_comment"
+      ? await getIgCommenterCcStrikes({
+          commenterIgsid: params.targetRow.commenterIgsid,
+          commenterUsername: params.targetRow.commenterUsername,
+        }).catch(() => 0)
+      : 0;
 
   // Notify Telegram Admin group (skipped when Telegram webhook itself will reply directly)
   if (!params.skipTelegramAlert) {
     await sendTelegramIgDeletedAndPromotedAlert({
       reason: params.cancelReason,
-      productCode: res.cancelledRow.productCode || params.targetRow.productCode,
-      productTitle: res.cancelledRow.productTitle || params.targetRow.productTitle,
-      cancelledUsername: res.cancelledRow.commenterUsername || res.cancelledRow.commenterIgsid,
-      cancelledName: res.cancelledRow.commenterName || params.targetRow.commenterName,
+      productCode: cancelledRow.productCode || params.targetRow.productCode,
+      productTitle: cancelledRow.productTitle || params.targetRow.productTitle,
+      cancelledUsername: cancelledRow.commenterUsername || cancelledRow.commenterIgsid,
+      cancelledName: cancelledRow.commenterName || params.targetRow.commenterName,
       cancelledQueueNum: params.targetRow.queueNumber,
-      ccStrikes: res.ccStrikes,
-      promotedUsername: promotedRow?.commenterUsername || promotedRow?.commenterIgsid,
-      promotedName: promotedRow?.commenterName,
-      promotedFromQueue: promotedRow?.promotedFromQueue ?? 2,
-      promotedDmSent,
-      promotedDmError,
-      replacedByNewCommenter: !promotedRow ? params.replacedByNewCommenter : undefined,
+      ccStrikes,
+      promotedUsername: undefined,
+      promotedName: undefined,
+      promotedFromQueue: undefined,
+      promotedDmSent: false,
+      promotedDmError: undefined,
+      replacedByNewCommenter: undefined,
     }).catch(() => {});
   }
 
   recordWebhookLog({
     at: new Date().toISOString(),
     type: "comment",
-    ref: res.cancelledRow.productCode || "QUEUE",
-    senderId: res.cancelledRow.commenterUsername || res.cancelledRow.commenterIgsid,
+    ref: cancelledRow.productCode || "QUEUE",
+    senderId: cancelledRow.commenterUsername || cancelledRow.commenterIgsid,
     ok: true,
     detail: `${
       params.cancelReason === "deleted_comment"
-        ? `ลบเม้นต์ F (สะสม ${res.ccStrikes} ครั้ง)`
+        ? `ลบเม้นต์ F (สะสม ${ccStrikes} ครั้ง)`
         : "แอดมินยกเลิกคิว"
-    } [${res.cancelledRow.productCode}]${
-      promotedRow
-        ? ` → เลื่อน @${promotedRow.commenterUsername || promotedRow.commenterIgsid} ขึ้นคิว 1 แล้ว`
-        : ""
-    }`,
+    } [${cancelledRow.productCode}] (ปิดการเลื่อนคิว 2 อัตโนมัติแล้ว)`,
   });
 
   return {
     ok: true,
-    cancelledRow: res.cancelledRow,
-    promotedRow: promotedRow ?? null,
+    cancelledRow,
+    promotedRow,
     promotedDmSent,
     promotedDmError,
-    ccStrikes: res.ccStrikes,
+    ccStrikes,
     igCommentAction,
     igCommentError,
   };
