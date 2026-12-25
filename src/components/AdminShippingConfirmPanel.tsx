@@ -141,10 +141,25 @@ function parseCodesInput(raw: string): string[] {
 }
 
 function rebuildPackingBlockWithCodes(entry: ShippingBatchEntry, codes: string[]): string {
-  const lines = entry.packingBlock.split(/\r?\n/);
-  const head = lines.slice(0, 2).join("\n");
   const codeLine = codes.length > 0 ? codes.join(", ") : "(ดูรหัสในแชท)";
-  return `${head}\n\n${codeLine}`;
+  const lines = entry.packingBlock.split(/\r?\n/);
+  const firstTrimmed = (lines[0] || "").trim();
+  const hasOrderSeqHeader = /^\d+\.$/.test(firstTrimmed);
+  const name = (entry.customerName || "").trim() || "ลูกค้า";
+  const rawAddr = (entry.address || "").replace(/\s*\/\s*$/, "").trim();
+  const postal = (entry.postalCode || "").trim();
+  const addrLine = rawAddr
+    ? postal && !rawAddr.includes(postal)
+      ? `${rawAddr} ${postal}.`
+      : `${rawAddr}.`
+    : "(รอแอดมินเพิ่มที่อยู่จากแชท)";
+  const phone = (entry.phone || "").trim();
+  const contactLine = phone ? `${addrLine}  ${phone}` : addrLine;
+
+  if (hasOrderSeqHeader) {
+    return [firstTrimmed, "ที่อยู่จัดส่ง:", name, contactLine, "", codeLine].join("\n");
+  }
+  return [name, contactLine, "", codeLine].join("\n");
 }
 
 export function buildLocalShippedMessage(params: {

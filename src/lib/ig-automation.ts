@@ -5,8 +5,11 @@ import {
   sendIgDmTextToIgsid,
 } from "./ig-customer-dm";
 import {
+  ADDRESS_SIGNAL_RE,
+  isAddressOnlyText,
   parseThaiShippingFromDmText,
   resolveProductCodesFromIgUrls,
+  THAI_PHONE_IN_TEXT_RE,
 } from "./ig-dm-importer";
 import { buildSignedIgQrCardUrl } from "./ig-qr-card";
 import { extractSlipInfoWithAiVision } from "./slip-ai";
@@ -37,6 +40,7 @@ import {
   listIgQueuesNeedingFinalWarning,
   listIgQueuesNeedingReminder,
   listIgQueuesOverdueAfterFinalWarning,
+  listShippingDispatches,
   listWebOrders,
   markDispatchDeliveryStatus,
   markIgCommentQueuesPaid,
@@ -95,12 +99,12 @@ interface ResolvedIgProduct {
 }
 
 const QUESTION_OR_INQUIRY_RE =
-  /[?？]|ไหม|มั้ย|ม้าย|เท่าไหร่|เท่าไร|กี่บาท|ราคา|ตำหนิ|รอบอก|อกเท่า|เอวเท่า|ยาวเท่า|ส่งฟรี|ขอดู|ขอรูป|สภาพ|ยังมี|ว่างอยู่|หลุด|สอบถาม|สอบถามเพิ่มเติม|ลดได้|ลดอีก|ตัวไหน|สีอะไร|ไซส์อะไร|ส่งวันไหน/i;
+  /[?？❓❔]|ไหม|มั้ย|ม้าย|เท่าไหร่|เท่าไร|กี่บาท|ราคา|ตำหนิ|รอบอก|อกเท่า|เอวเท่า|ยาวเท่า|ส่งฟรี|ขอดู|ขอรูป|สภาพ|ยังมี|ว่างอยู่|หลุด|สอบถาม|สอบถามเพิ่มเติม|ลดได้|ลดอีก|ตัวไหน|สีอะไร|ไซส์อะไร|ส่งวันไหน/i;
 
 const PURE_TAG_ONLY_RE = /^(?:@[a-zA-Z0-9._]+[\s,]*)+$/i;
 
 const CLAIM_F_COMMENT_RE =
-  /^(?:f+1?|cf+1?|เอฟ1?|ขอรับ|รับ|รับตัวนี้|รับใบนี้|รับเลย|รับ1|จอง|จองตัวนี้|จองใบนี้|จอง1|เอา|เอาตัวนี้|เอาใบนี้|เอาเลย|เอา1|จัด|จัดเลย|ตัวนี้|ใบนี้)(?:[\s!.,🙏🤎🔥❤️🤍🖤👍✨]*(?:ครับ+|ค่ะ+|คับ+|ค่า+|ค้าบ+|คร้าบ+|ครับผม|คับผม|จ้า+|นะ+|นะครับ+|นะคะ+|นะคับ+|ตัวนี้|ใบนี้|ด้วย|เลย|1|q1|คิว\s*1)?)*[\s!.,🙏🤎🔥❤️🤍🖤👍✨]*$/i;
+  /^(?:f+1?|cf+1?|เอฟ1?|ขอรับ|รับ|รับตัวนี้|รับใบนี้|รับเลย|รับ1|จอง|จองตัวนี้|จองใบนี้|จอง1|เอา|เอาตัวนี้|เอาใบนี้|เอาเลย|เอา1|จัด|จัดเลย|ตัวนี้|ใบนี้)(?:[\s!.,\p{Extended_Pictographic}\p{Emoji_Modifier}\u200D\uFE0F]*(?:ครับ+|ค่ะ+|คับ+|ค่า+|ค้าบ+|คร้าบ+|ครับผม|คับผม|จ้า+|นะ+|นะครับ+|นะคะ+|นะคับ+|ตัวนี้|ใบนี้|ด้วย|เลย|1|q1|คิว\s*1)?)*[\s!.,\p{Extended_Pictographic}\p{Emoji_Modifier}\u200D\uFE0F]*$/iu;
 
 const LIVE_CAPTION_SOLD_RE = /(?:❌\s*sold|sold\s*❌|\bsold\b|ขายแล้ว|ปิดการขาย)/i;
 const SHOP_CLAIMED_REPLY_RE =
@@ -118,6 +122,8 @@ const ADDRESS_PARTIAL_RE =
   /(?:ต\.|ตำบล|แขวง|อ\.|อำเภอ|เขต|จ\.|จังหวัด|กทม|กรุงเทพ|หมู่|ซอย|ซ\.|ถนน|ถ\.|บ้านเลขที่|เลขที่|คอนโด|หอพัก|\d+\/\d+)/;
 const SAME_ADDRESS_RE =
   /ที่อยู่เดิม|ที่อยู่เก่า|ส่งที่เดิม|ส่งตามเดิม|ใช้ที่อยู่เดิม|เหมือนเดิม|อันเดิม|ส่งเดิม|ที่เดิมเลย|ส่งที่อยู่เดิม/i;
+const NEW_ADDRESS_NOTE_RE =
+  /ที่อยู่ใหม่|เปลี่ยนที่อยู่|แก้ที่อยู่|แก้ไขที่อยู่|ส่งที่อยู่นี้แทน|ใช้อันใหม่|เปลี่ยนเป็นอันนี้/i;
 const PARCEL_RECEIVED_TEXT_RE =
   /ได้รับของแล้ว|ได้รับสินค้าแล้ว|ได้รับพัสดุแล้ว|ได้ของแล้ว|ได้เสื้อแล้ว|ได้กางเกงแล้ว|ได้กระเป๋าแล้ว|ได้หมวกแล้ว|ของถึงแล้ว|พัสดุถึงแล้ว|ถึงแล้วครับ|ถึงแล้วค่ะ|ถึงแล้วคับ|ถึงแล้วค่า|รับของแล้ว|รับสินค้าแล้ว|รับพัสดุแล้ว|สินค้าถึงแล้ว|ถูกใจมาก|สวยมากครับ|สวยมากค่ะ|ใส่สวยมาก|ใส่ได้พอดี/i;
 const PARCEL_ISSUE_REJECT_RE =
@@ -2930,7 +2936,7 @@ async function scanRecentDmThreadCodes(
     const convRes = await fetch(
       `${cfg.baseHost}/${encodeURIComponent(
         cfg.igUserId
-      )}/conversations?platform=instagram&fields=id,updated_time,participants&limit=25&access_token=${encodeURIComponent(
+      )}/conversations?platform=instagram&fields=id,updated_time,participants&limit=35&access_token=${encodeURIComponent(
         cfg.token
       )}`,
       { cache: "no-store", signal: AbortSignal.timeout(6500) }
@@ -2957,7 +2963,7 @@ async function scanRecentDmThreadCodes(
     const msgRes = await fetch(
       `${cfg.baseHost}/${encodeURIComponent(
         convId
-      )}/messages?fields=id,message,created_time,shares&limit=20&access_token=${encodeURIComponent(
+      )}/messages?fields=id,message,created_time,shares,attachments&limit=25&access_token=${encodeURIComponent(
         cfg.token
       )}`,
       { cache: "no-store", signal: AbortSignal.timeout(6500) }
@@ -2968,10 +2974,18 @@ async function scanRecentDmThreadCodes(
         message?: string;
         created_time?: string;
         shares?: { data?: Array<{ name?: string; description?: string; link?: string }> };
+        attachments?: {
+          data?: Array<{
+            name?: string;
+            mime_type?: string;
+            file_url?: string;
+            generic_template?: { title?: string; subtitle?: string };
+          }>;
+        };
       }>;
     };
 
-    const cutoff = Date.now() - 48 * 60 * 60 * 1000;
+    const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
     const found = new Set<string>();
     const igUrlTexts: string[] = [];
 
@@ -2982,6 +2996,12 @@ async function scanRecentDmThreadCodes(
       const texts = [
         m.message || "",
         ...(m.shares?.data ?? []).flatMap((s) => [s.name || "", s.description || "", s.link || ""]),
+        ...(m.attachments?.data ?? []).flatMap((a) => [
+          a.name || "",
+          a.file_url || "",
+          a.generic_template?.title || "",
+          a.generic_template?.subtitle || "",
+        ]),
       ];
       for (const t of texts) {
         for (const c of extractCodesFromText(t)) found.add(c);
@@ -3584,8 +3604,9 @@ export async function handleIgDmWebhookEvent(
   }
 
   // Parse shipping address (supports single-message, split 2-bubble address->phone,
-  // AND returning customers who send ONLY a slip or type "ที่อยู่เดิม"!)
+  // address-only new address override, AND returning customers who send ONLY a slip or type "ที่อยู่เดิม"!)
   let parsedShipping = text ? parseThaiShippingFromDmText(text) : null;
+  let addressOnlyParsed: ReturnType<typeof isAddressOnlyText> = null;
   let partialAddressOnly: string | undefined;
   let usedSavedAddressFromDb = false;
 
@@ -3601,15 +3622,29 @@ export async function handleIgDmWebhookEvent(
       parsedShipping = parseThaiShippingFromDmText(
         `${existingSession.shippingAddress}\n${text}`
       );
-    } else if (
-      ADDRESS_PARTIAL_RE.test(text) &&
-      text.length >= 16 &&
-      text.length <= 600 &&
-      !/(?:\+?66|0)[\s.\-]?[689]\d[\s.\-]?\d{3}[\s.\-]?\d{4}/.test(text)
-    ) {
-      partialAddressOnly = text;
+    } else {
+      addressOnlyParsed = isAddressOnlyText(text);
+      if (addressOnlyParsed) {
+        partialAddressOnly = addressOnlyParsed.address;
+      } else if (
+        (ADDRESS_PARTIAL_RE.test(text) || ADDRESS_SIGNAL_RE.test(text)) &&
+        text.length >= 16 &&
+        text.length <= 600 &&
+        !THAI_PHONE_IN_TEXT_RE.test(text)
+      ) {
+        partialAddressOnly = text;
+      }
     }
   }
+
+  const saidNewAddressAfterSummary = Boolean(
+    text &&
+      text.length <= 120 &&
+      NEW_ADDRESS_NOTE_RE.test(text) &&
+      existingSession?.shippingAddress &&
+      existingSession?.lastSummarizedAt &&
+      Date.now() - Date.parse(existingSession.lastSummarizedAt) <= 48 * 60 * 60 * 1000
+  );
 
   // Inspect image attachments for genuine Thai Bank e-Slips (BOT Mini-QR + AI Vision fallback when awaiting payment)
   const hasActiveAwaitingOrder = activeQueues.some(
@@ -3676,6 +3711,7 @@ export async function handleIgDmWebhookEvent(
     discoveredPostIds.size === 0 &&
     !parsedShipping &&
     !partialAddressOnly &&
+    !saidNewAddressAfterSummary &&
     !slipMeta
   ) {
     const hasReceiptText = Boolean(
@@ -3804,68 +3840,166 @@ export async function handleIgDmWebhookEvent(
     nowMs - addrMs <= FRESH_WINDOW_MS &&
     (!lastSumMs || addrMs > lastSumMs);
 
-  // ===== NEW ADDRESS OVERRIDE RIGHT AFTER AUTO-SUMMARY (WITHIN 45 MINS) =====
-  // When a returning customer sent a slip (auto-confirmed with saved address) and then sends a NEW address!
-  if (!hasFreshSlip && parsedShipping && !usedSavedAddressFromDb && lastSumMs > 0 && nowMs - lastSumMs <= 45 * 60 * 1000) {
-    const recentOrders = await listIgPulledOrders({ limit: 80, includeDismissed: false }).catch(
-      () => []
-    );
-    const matchingOrder = recentOrders.find(
-      (o) =>
-        nowMs - Date.parse(o.confirmedAt) <= 60 * 60 * 1000 &&
-        ((o.igScopedId && o.igScopedId === senderId) ||
-          (igHandle && o.igHandle?.replace(/^@/, "").toLowerCase() === igHandle.toLowerCase()))
-    );
+  // ===== NEW ADDRESS OVERRIDE AFTER AUTO-SUMMARY (WITHIN 48 HOURS, WHILE UNDISPATCHED) =====
+  // Accepts:
+  // 1) A full new shipping block (name + address + phone), OR
+  // 2) An address-only message (reuses name & phone from recent order / session), OR
+  // 3) Explicit "ที่อยู่ใหม่" confirming a partial address just sent!
+  const NEW_ADDR_WINDOW_MS = 48 * 60 * 60 * 1000;
+  const newAddrCandidate: {
+    name?: string;
+    phone?: string;
+    address: string;
+    postalCode?: string;
+  } | null =
+    !hasFreshSlip && lastSumMs > 0 && nowMs - lastSumMs <= NEW_ADDR_WINDOW_MS
+      ? parsedShipping && !usedSavedAddressFromDb
+        ? {
+            name: parsedShipping.name,
+            phone: parsedShipping.phone,
+            address: parsedShipping.address,
+            postalCode: parsedShipping.postalCode,
+          }
+        : addressOnlyParsed
+        ? {
+            name: undefined,
+            phone: addressOnlyParsed.phone,
+            address: addressOnlyParsed.address,
+            postalCode: addressOnlyParsed.postalCode,
+          }
+        : saidNewAddressAfterSummary && existingSession?.shippingAddress
+        ? (() => {
+            const p = isAddressOnlyText(existingSession.shippingAddress);
+            return p ? { name: undefined, ...p } : null;
+          })()
+        : null
+      : null;
 
-    if (matchingOrder) {
+  if (newAddrCandidate) {
+    const [recentOrders, recentDispatches] = await Promise.all([
+      listIgPulledOrders({ limit: 120, includeDismissed: false }).catch(() => []),
+      listShippingDispatches(150).catch(() => []),
+    ]);
+
+    const handleLower = igHandle?.replace(/^@/, "").toLowerCase() || "";
+    const matchingOrders = recentOrders.filter((o) => {
+      if (nowMs - Date.parse(o.confirmedAt) > NEW_ADDR_WINDOW_MS) return false;
+      const sameUser =
+        (o.igScopedId && o.igScopedId === senderId) ||
+        (handleLower && o.igHandle?.replace(/^@/, "").toLowerCase() === handleLower);
+      if (!sameUser) return false;
+
+      // Skip orders that have already been dispatched with shipping tracking
+      const alreadyDispatched = recentDispatches.some((d) => {
+        if (d.entryId === o.id) return true;
+        const sameDispatchUser =
+          Boolean(handleLower) &&
+          d.igHandle?.replace(/^@/, "").toLowerCase() === handleLower;
+        const shippedAfterOrder =
+          Date.parse(d.shippedAt) >= Date.parse(o.confirmedAt) - 5 * 60 * 1000;
+        return sameDispatchUser && shippedAfterOrder;
+      });
+      return !alreadyDispatched;
+    });
+
+    if (matchingOrders.length > 0) {
+      // Pick the latest order (and also update any paired duplicate ig_auto / ig_bmV3 row from the same order session)
+      const primaryOrder = matchingOrders[0];
+      const primaryMs = Date.parse(primaryOrder.confirmedAt);
+      const siblingOrders = matchingOrders.filter(
+        (o) => Math.abs(Date.parse(o.confirmedAt) - primaryMs) <= 10 * 60 * 1000
+      );
+
+      const finalName =
+        (newAddrCandidate.name || "").trim() ||
+        primaryOrder.customerName ||
+        existingSession?.shippingName ||
+        igHandle ||
+        "ลูกค้า IG";
+      const finalPhone =
+        (newAddrCandidate.phone || "").trim() ||
+        primaryOrder.phone ||
+        existingSession?.shippingPhone ||
+        "";
+      const finalAddress = newAddrCandidate.address.trim();
+      const finalPostal = (newAddrCandidate.postalCode || "").trim();
+
+      // Avoid sending a duplicate summary when customer sends "ที่อยู่ใหม่ครับ" right after the address bubble
+      const prevAddrNorm = (primaryOrder.address || "").replace(/\s*\/\s*$/, "").replace(/\s+/g, " ").trim();
+      const newAddrNorm = finalAddress.replace(/\s+/g, " ").trim();
+      if (prevAddrNorm === newAddrNorm && !newAddrCandidate.name) {
+        return { handled: true, action: "new_address_already_applied" };
+      }
+
       const seq = updatedSession.lastOrderSeq || 1;
       const addrLine =
-        parsedShipping.postalCode && !parsedShipping.address.includes(parsedShipping.postalCode)
-          ? `${parsedShipping.address} ${parsedShipping.postalCode}.`
-          : `${parsedShipping.address}.`;
+        finalPostal && !finalAddress.includes(finalPostal)
+          ? `${finalAddress} ${finalPostal}.`
+          : `${finalAddress}.`;
+      const mergedCodes = Array.from(
+        new Set(siblingOrders.flatMap((o) => o.itemCodes || []))
+      );
       const codesDisplay =
-        matchingOrder.itemCodes.length > 0
-          ? matchingOrder.itemCodes.join(", ")
-          : "(รอแอดมินระบุรหัส)";
+        mergedCodes.length > 0 ? mergedCodes.join(", ") : "(รอแอดมินระบุรหัส)";
       const newPackingBlock = [
         `${seq}.`,
         `ที่อยู่จัดส่ง:`,
-        parsedShipping.name,
-        `${addrLine}  ${parsedShipping.phone}`,
+        finalName,
+        finalPhone ? `${addrLine}  ${finalPhone}` : addrLine,
         ``,
         codesDisplay,
       ].join("\n");
 
-      await patchIgPulledOrder(matchingOrder.id, {
-        customerName: parsedShipping.name,
-        phone: parsedShipping.phone,
-        address: parsedShipping.address,
-        postalCode: parsedShipping.postalCode || "",
-        packingBlock: newPackingBlock,
-      }).catch(() => {});
+      await Promise.all(
+        siblingOrders.map((ord) =>
+          patchIgPulledOrder(ord.id, {
+            customerName: finalName,
+            phone: finalPhone,
+            address: finalAddress,
+            postalCode: finalPostal,
+            packingBlock: newPackingBlock,
+          }).catch(() => {})
+        )
+      );
 
-      await upsertCustomerProfile({
-        phone: parsedShipping.phone,
-        name: parsedShipping.name,
-        address: parsedShipping.address,
-        postalCode: parsedShipping.postalCode || undefined,
+      if (finalPhone) {
+        await upsertCustomerProfile({
+          phone: finalPhone,
+          name: finalName,
+          address: finalAddress,
+          postalCode: finalPostal || undefined,
+          igHandle,
+          igScopedId: senderId,
+          source: "ig_dm",
+        }).catch(() => {});
+      }
+
+      await upsertIgDmSession({
+        senderIgsid: senderId,
         igHandle,
-        igScopedId: senderId,
-        source: "ig_dm",
+        shippingName: finalName,
+        shippingPhone: finalPhone,
+        shippingAddress: finalAddress,
+        shippingPostalCode: finalPostal,
+        lastSummarizedAt: nowIso,
       }).catch(() => {});
 
       await sendIgDmTextToIgsid(
         senderId,
         [
-          `อัปเดตที่อยู่จัดส่งใหม่ให้ออเดอร์ที่ ${seq}. เรียบร้อยแล้วครับ 🙏`,
+          `อัปเดตที่อยู่จัดส่งใหม่เรียบร้อยแล้วครับ 🙏🤎`,
           ``,
+          `ออเดอร์ที่ ${seq}.`,
           `ที่อยู่จัดส่ง (ใหม่):`,
-          parsedShipping.name,
-          `${addrLine}  ${parsedShipping.phone}`,
+          finalName,
+          finalPhone ? `${addrLine}  ${finalPhone}` : addrLine,
           ``,
           codesDisplay,
+          ``,
+          `รอแอดมินตรวจสอบยอดและจัดส่งแล้วจะแจ้งให้ทราบนะครับ 📩`,
           `_________________________`,
           `SAPAPSUPAP.STORE`,
+          `สภาพสุภาพ.สโตร์`,
         ].join("\n"),
         entryAccountId
       ).catch(() => {});
@@ -3878,8 +4012,8 @@ export async function handleIgDmWebhookEvent(
         orderSeq: seq,
         igHandle,
         igDisplayName: igProf.name,
-        customerName: parsedShipping.name,
-        itemCodes: matchingOrder.itemCodes,
+        customerName: finalName,
+        itemCodes: mergedCodes,
         packingBlock: newPackingBlock,
       }).catch(() => {});
 
@@ -3918,7 +4052,7 @@ export async function handleIgDmWebhookEvent(
   try {
     // ===== BOTH SLIP + ADDRESS ARE COMPLETE -> TRIGGER AUTOMATIC ORDER SUMMARY! =====
     const codeSet = new Set<string>(updatedSession.itemCodes);
-    const qCutoff = Date.now() - 48 * 60 * 60 * 1000;
+    const qCutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
     for (const q of activeQueues) {
       if (
         q.productCode &&
@@ -3927,6 +4061,12 @@ export async function handleIgDmWebhookEvent(
       ) {
         codeSet.add(q.productCode.toUpperCase());
       }
+    }
+
+    // Resolve any shared IG post media IDs stored on the session (even if code wasn't directly in message text!)
+    for (const postId of updatedSession.activePostIds || []) {
+      const prod = await resolveProductByIgPostId(postId).catch(() => null);
+      if (prod?.code) codeSet.add(prod.code.toUpperCase());
     }
 
     if (codeSet.size === 0) {

@@ -69,7 +69,24 @@ interface GraphDmConversation {
 }
 
 const ADDRESS_SIGNAL_RE =
-  /(?:ต\.|ตำบล|แขวง|อ\.|อำเภอ|เขต|จ\.|จังหวัด|กทม|กรุงเทพ|หมู่|ม\.\s*\d|ซอย|ซ\.|ถนน|ถ\.|บ้านเลขที่|เลขที่|คอนโด|หอพัก|อาคาร|ตึก|อพาร์ท|ห้อง\s*\d|\d+\/\d+|นนทบุรี|ปทุมธานี|สมุทรปราการ|เชียงใหม่|ขอนแก่น|ชลบุรี|ภูเก็ต|สงขลา|นครราชสีมา|ระยอง|อุดรธานี|อุบลราชธานี|สุราษฎร์|เชียงราย|นครปฐม|สมุทรสาคร|อยุธยา|พิษณุโลก|ลำปาง|ราชบุรี|เพชรบุรี|สุพรรณบุรี|สระบุรี|บุรีรัมย์|สุรินทร์|ร้อยเอ็ด|มหาสารคาม|ฉะเชิงเทรา|ปราจีนบุรี|จันทบุรี|กาญจนบุรี|ตรัง|กระบี่|นครศรีธรรมราช|พัทลุง|ปัตตานี|ยะลา|นราธิวาส|ลำพูน|แพร่|น่าน|พะเยา|ตาก|สุโขทัย|กำแพงเพชร|นครสวรรค์|พิจิตร|เพชรบูรณ์|ลพบุรี|สิงห์บุรี|อ่างทอง|ชัยนาท|อุทัยธานี|นครนายก|สระแก้ว|ตราด|ประจวบ|ชุมพร|ระนอง|พังงา|สตูล|เลย|หนองคาย|หนองบัวลำภู|สกลนคร|นครพนม|มุกดาหาร|กาฬสินธุ์|ยโสธร|อำนาจเจริญ|ศรีสะเกษ|ชัยภูมิ|บึงกาฬ|แม่ฮ่องสอน|อุตรดิตถ์|สมุทรสงคราม)/;
+  /(?:ต\.|ตำบล|แขวง|อ\.|อำเภอ|เขต|จ\.|จังหวัด|กทม|กรุงเทพ|หมู่|ม\.\s*\d|ซอย|ซ\.|ถนน|ถ\.|บ้านเลขที่|เลขที่|คอนโด|หอพัก|อาคาร|ตึก|อพาร์ท|ห้อง\s*\d|\d+\/\d+|นนทบุรี|ปทุมธานี|สมุทรปราการ|เชียงใหม่|ขอนแก่น|ชลบุรี|ภูเก็ต|สงขลา|นครราชสีมา|ระยอง|อุดรธานี|อุบลราชธานี|สุราษฎร์|เชียงราย|นครปฐม|สมุทรสาคร|อยุธยา|พิษณุโลก|ลำปาง|ราชบุรี|เพชรบุรี|สุพรรณบุรี|สระบุรี|บุรีรัมย์|สุรินทร์|ร้อยเอ็ด|มหาสารคาม|ฉะเชิงเทรา|ปราจีนบุรี|จันทบุรี|กาญจนบุรี|ตรัง|กระบี่|นครศรีธรรมราช|พัทลุง|ปัตตานี|ยะลา|นราธิวาส|ลำพูน|แพร่|น่าน|พะเยา|ตาก|สุโขทัย|กำแพงเพชร|นครสวรรค์|พิจิตร|เพชรบูรณ์|ลพบุรี|สิงห์บุรี|อ่างทอง|ชัยนาท|อุทัยธานี|นครนายก|สระแก้ว|ตราด|ประจวบ|ชุมพร|ระนอง|พังงา|สตูล|เลย|หนองคาย|หนองบัวลำภู|สกลนคร|นครพนม|มุกดาหาร|กาฬสินธุ์|ยโสธร|อำนาจเจริญ|ศรีสะเกษ|ชัยภูมิ|บึงกาฬ|แม่ฮ่องสอน|อุตรดิตถ์|สมุทรสงคราม|address\s*[:：]|\bmoo\.?\s*\d|\broad\b|\brd\.(?=\s|$|,)|\bsoi\b|\bhighway\b|\bhwy\.?\b|\bkm\.?\s*\d|\bbuilding\b|\bbuiding\b|\bbldg\.?\b|\bcondo(?:minium)?\b|\bapt\.?\b|\broom\s*[a-z0-9]|\bsub-?district\b|\bdistrict\b|\bprovince\b|\bthanon\b|\bbangkok\b|\bpathum\s*thani\b|\bnonthaburi\b|\bsamut\s*prakan\b|\bchiang\s*mai\b|\bchiang\s*rai\b|\bkhon\s*kaen\b|\bchon\s*buri\b|\bphuket\b|\bhat\s*yai\b|\bsongkhla\b|\bayutthaya\b|\bklong\s*luang\b|\bkhlong\s*luang\b|\bladkrabang\b|\blat\s*krabang\b|\brangsit\b|\bnakhon\s*ratchasima\b|\bnakhon\s*pathom\b|\bsamut\s*sakhon\b|\brayong\b|\budon\s*thani\b|\bubon\s*ratchathani\b|\bsurat\s*thani\b|\bphitsanulok\b|\bpattaya\b|\bchatuchak\b|\bsukhumvit\b|\bsilom\b)/i;
+
+export { ADDRESS_SIGNAL_RE };
+
+export const THAI_PHONE_IN_TEXT_RE =
+  /(?:\(\+?66\)|\+?66|0)[\s.\-]*([689]\d)[\s.\-]*(\d{3})[\s.\-]*(\d{4})/;
+
+const THAI_PHONE_GLOBAL_RE =
+  /(?:\(\+?66\)|\+?66|0)[\s.\-]*([689]\d)[\s.\-]*(\d{3})[\s.\-]*(\d{4})/g;
+
+const LEADING_ADDR_OR_NAME_LABEL_RE =
+  /^(?:(?:ที่อยู่(?:จัดส่ง)?|ที่อยุ่(?:จัดส่ง)?|จัดส่งที่|ส่งที่|address|ชื่อ(?:-?สกุล|-?นามสกุล)?|ผู้รับ|ส่งถึง|name|recipient)\s*[:：]?\s*)+/i;
+
+const ADDRESS_STRUCTURAL_RE =
+  /(?:\b[1-9]\d{4}\b|\d+\/\d+|หมู่(?:บ้าน)?|ม\.\s*\d|ต\.|ตำบล|แขวง|อ\.|อำเภอ|เขต|จ\.|จังหวัด|บ้านเลขที่|เลขที่|คอนโด|หอพัก|อาคาร|ตึก|\bmoo\.?\s*\d|\bsub-?district\b|\bdistrict\b|\bprovince\b|\broad\b|\bhighway\b|\bsoi\b|\bthanon\b)/i;
+
+const ADDRESS_ONLY_REJECT_RE =
+  /[?？]|ไหม|มั้ย|ม้าย|เท่าไหร่|กี่บาท|ราคา|ว่างอยู่|สอบถาม|ได้รับหรือยัง|รับยอด/i;
 
 const SKIP_BOILERPLATE_RE =
   /(?:SAPAPSUPAP\.STORE|สภาพสุภาพ\.สโตร์|PRARAM9|พระราม\s*9\s*ซอย\s*43|รับยอดเรียบร้อย|เช็คเลขแทรค|ค่าส่งเหมา|CF NO CC|ธนาคารกรุงไทย|พร้อมเพย์|รหัสร้านค้า|1211010021010352505)/i;
@@ -78,7 +95,55 @@ const BAD_NAME_RE =
   /^(?:[\/\\.\-_=+*#]|สวัสดี|โอนแล้ว|ขอบคุณ|สนใจ|ราคา|บาท|แจ้งโอน|ส่งของ|ว่างไหม|รับตัว|สลิป|https?:)|หมวก\d|\bcf\b/i;
 
 const HOUSE_START_RE =
-  /(?:บ้านเลขที่|เลขที่|หมู่บ้าน|คอนโด|หอพัก|อาคาร|ตึก|อพาร์ท|บ\.|บริษัท|ร้าน|ห้อง|รร\.|โรงเรียน|ม\.|มหาวิทยาลัย|\d+\/\d+|\b\d{1,4}\s+(?:ม\.|หมู่|ซ\.|ซอย|ถ\.|ถนน|ต\.|แขวง|ต\s|อ\s|หมู่บ้าน|คอนโด))/;
+  /(?:address\s*[:：]|บ้านเลขที่|เลขที่|หมู่บ้าน|คอนโด|หอพัก|อาคาร|ตึก|อพาร์ท|บ\.|บริษัท|ร้าน|ห้อง|รร\.|โรงเรียน|ม\.|มหาวิทยาลัย|\d+\/\d+|\b\d{1,4}\s+(?:ม\.|หมู่|ซ\.|ซอย|ถ\.|ถนน|ต\.|แขวง|ต\s|อ\s|หมู่บ้าน|คอนโด|moo\b|soi\b|rd\.?|road\b))/i;
+
+/**
+ * Detects an address-only message (with NO recipient name and optionally NO phone),
+ * e.g. when a returning customer follows up with a new address like:
+ * "199/20 ตึกE คอนโดเมืองเอกวิลล่า ม.7 ต.หลักหก\nตำบลหลักหก, อำเภอเมืองปทุมธานี, จังหวัดปทุมธานี, 12000"
+ */
+export function isAddressOnlyText(rawText: string): {
+  address: string;
+  postalCode?: string;
+  phone?: string;
+} | null {
+  const text = String(rawText || "").trim();
+  if (text.length < 14 || text.length > 600) return null;
+  if (SKIP_BOILERPLATE_RE.test(text)) return null;
+  if (ADDRESS_ONLY_REJECT_RE.test(text)) return null;
+  if (!ADDRESS_SIGNAL_RE.test(text) || !ADDRESS_STRUCTURAL_RE.test(text)) return null;
+
+  const phoneMatch = text.match(THAI_PHONE_IN_TEXT_RE);
+  const phone = phoneMatch
+    ? normalizeThaiPhone(`0${phoneMatch[1]}${phoneMatch[2]}${phoneMatch[3]}`) || undefined
+    : undefined;
+
+  let cleaned = text.replace(
+    /(?:contact\s*(?:number|no\.?)|mobile|เบอร์(?:ติดต่อ|โทร(?:ศัพท์)?)?|เบ\.?|โทร\.?|tel\.?|phone)?\s*[:：]?\s*(?:\(\+?66\)|\+?66|0)[\s.\-]*[689]\d[\s.\-]*\d{3}[\s.\-]*\d{4}\.?/gi,
+    " "
+  );
+  cleaned = cleaned
+    .replace(/\bL\d{2,4}\.\d{1,3}\b/gi, " ")
+    .replace(/\bHAT\s*#?\d+\b/gi, " ")
+    .replace(/^(?:ที่อยู่ใหม่|ที่อยู่(?:จัดส่ง)?|ที่อยุ่(?:จัดส่ง)?|จัดส่งที่|ส่งที่|address)\s*[:：]?\s*/i, "")
+    .replace(/(?:ที่อยู่ใหม่(?:ครับ|ค่ะ|คับ)?|ส่งที่อยู่นี้(?:ครับ|ค่ะ|คับ)?)\s*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  const zipMatches = Array.from(cleaned.matchAll(/\b([1-9]\d{4})\b/g));
+  const lastZip = zipMatches.length > 0 ? zipMatches[zipMatches.length - 1][1] : null;
+  const postalCode = lastZip ? normalizeThaiPostalCode(lastZip) || undefined : undefined;
+
+  const address = cleaned
+    .replace(postalCode ? new RegExp(`[\\s,]*${postalCode}\\.?\\s*$`) : /^$/, "")
+    .replace(/[.,\s]+$/, "")
+    .trim();
+
+  if (address.length < 10 || address.length > 420) return null;
+  if (!ADDRESS_SIGNAL_RE.test(address)) return null;
+
+  return { address, postalCode, phone };
+}
 
 /**
  * Parses a Thai shipping address block from an Instagram DM message (customer or shop packing recap).
@@ -94,9 +159,7 @@ export function parseThaiShippingFromDmText(rawText: string): {
   if (SKIP_BOILERPLATE_RE.test(text)) return null;
   if (!ADDRESS_SIGNAL_RE.test(text)) return null;
 
-  const phoneMatches = Array.from(
-    text.matchAll(/(?:\+?66|0)[\s.\-]?([689]\d)[\s.\-]?(\d{3})[\s.\-]?(\d{4})/g)
-  );
+  const phoneMatches = Array.from(text.matchAll(THAI_PHONE_GLOBAL_RE));
   const uniquePhones = new Set(
     phoneMatches
       .map((m) => normalizeThaiPhone(`0${m[1]}${m[2]}${m[3]}`))
@@ -106,7 +169,7 @@ export function parseThaiShippingFromDmText(rawText: string): {
   const phone = Array.from(uniquePhones)[0];
 
   let withoutPhone = text.replace(
-    /(?:เบอร์(?:ติดต่อ|โทร(?:ศัพท์)?)?|เบ\.?|โทร\.?|tel\.?|phone|contact)?\s*[:：]?\s*(?:\+?66|0)[\s.\-]?[689]\d[\s.\-]?\d{3}[\s.\-]?\d{4}\.?/gi,
+    /(?:contact\s*(?:number|no\.?)|mobile|เบอร์(?:ติดต่อ|โทร(?:ศัพท์)?)?|เบ\.?|โทร\.?|tel\.?|phone|contact)?\s*[:：]?\s*(?:\(\+?66\)|\+?66|0)[\s.\-]*[689]\d[\s.\-]*\d{3}[\s.\-]*\d{4}\.?/gi,
     " "
   );
   withoutPhone = withoutPhone
@@ -123,7 +186,7 @@ export function parseThaiShippingFromDmText(rawText: string): {
     .filter(
       (l) =>
         l.length > 0 &&
-        !/^(?:ที่อยู่จัดส่ง|ที่อยู่|จัดส่ง|ส่ง|ชื่อที่อยู่|รบกวนขอชื่อที่อยู่|ชื่อผู้รับ|ผู้รับ|เบอร์ติดต่อ|เบอร์โทร|โทร)[:：]?$/i.test(
+        !/^(?:ที่อยู่จัดส่ง|ที่อยู่|ที่อยุ่|จัดส่ง|ส่ง|ชื่อที่อยู่|รบกวนขอชื่อที่อยู่|ชื่อผู้รับ|ผู้รับ|เบอร์ติดต่อ|เบอร์โทร|โทร|address|contact\s*(?:number|no\.?)|phone|tel\.?)[:：]?$/i.test(
           l
         )
     );
@@ -134,12 +197,15 @@ export function parseThaiShippingFromDmText(rawText: string): {
   let address = "";
 
   // Special case: province/address starts on line 1 AND customer name is inside parentheses e.g. "(อัศม์เดช)"
-  // Example: "จังหวัดนนทบุรี อำเภอบางบัวทอง\nตำบลพิมลราช 11110 165/236หมู่ 3 หมู่บ้านวิโรจน์วิลล์ (อัศม์เดช).  0863589491"
   // NOTE: Check explicit address prefixes (avoid matching bare province names inside Thai surnames like "หลียะลา" -> "ยะลา"!)
   const EXPLICIT_ADDR_LINE_RE =
-    /(?:ต\.|ตำบล|แขวง|อ\.|อำเภอ|เขต|จ\.|จังหวัด|หมู่(?:บ้าน)?|ม\.\s*\d|ซอย|ซ\.|ถนน|ถ\.|บ้านเลขที่|เลขที่|คอนโด|หอพัก|อาคาร|ตึก|อพาร์ท|ห้อง\s*\d|\d+\/\d+|^(?:กทม|กรุงเทพ))/;
+    /(?:ต\.|ตำบล|แขวง|อ\.|อำเภอ|เขต|จ\.|จังหวัด|หมู่(?:บ้าน)?|ม\.\s*\d|ซอย|ซ\.|ถนน|ถ\.|บ้านเลขที่|เลขที่|คอนโด|หอพัก|อาคาร|ตึก|อพาร์ท|ห้อง\s*\d|\d+\/\d+|^(?:กทม|กรุงเทพ)|address\s*[:：]|\bmoo\.?\s*\d|\bcondo|\bbuilding\b|\bbuiding\b|\bapt\.?\b|\broom\s*[a-z0-9]|\bsub-?district\b|\bdistrict\b|\bprovince\b|\bhighway\b|\broad\b|\bsoi\b|\bthanon\b)/i;
   const joinedAll = rawLines.join(" ");
-  const firstLineLooksLikeAddress = EXPLICIT_ADDR_LINE_RE.test(rawLines[0]);
+  const firstLineStrippedLeading = rawLines[0]
+    .replace(LEADING_ADDR_OR_NAME_LABEL_RE, "")
+    .replace(/^คุณ\s*/, "")
+    .trim();
+  const firstLineLooksLikeAddress = EXPLICIT_ADDR_LINE_RE.test(firstLineStrippedLeading);
   const parenNameMatches = Array.from(joinedAll.matchAll(/\(([^()]{2,50})\)/g));
   const lastParenCandidate =
     parenNameMatches.length > 0 ? parenNameMatches[parenNameMatches.length - 1][1].trim() : "";
@@ -147,19 +213,20 @@ export function parseThaiShippingFromDmText(rawText: string): {
     lastParenCandidate &&
     !ADDRESS_SIGNAL_RE.test(lastParenCandidate) &&
     !/\d{3,}/.test(lastParenCandidate) &&
-    !/(?:ส่ง|หน้าป้อม|รปภ|ฝาก|วาง|โทร|ข้าง|ใกล้|แยก|ชั้น|ห้อง|ตึก|อาคาร)/i.test(lastParenCandidate)
+    !/(?:ส่ง|หน้าป้อม|รปภ|ฝาก|วาง|โทร|ข้าง|ใกล้|แยก|ชั้น|ห้อง|ตึก|อาคาร|บ้านหลัง)/i.test(
+      lastParenCandidate
+    )
       ? lastParenCandidate
       : "";
 
   if (rawLines.length >= 2) {
-    const firstLine = rawLines[0]
-      .replace(/^(?:ชื่อ(?:-?สกุล|-?นามสกุล)?|ผู้รับ|ส่งถึง|คุณ)\s*[:：]?\s*/i, "")
-      .trim();
+    const firstLine = firstLineStrippedLeading;
 
     const houseIdx = firstLine.search(HOUSE_START_RE);
     if (firstLineLooksLikeAddress && (houseIdx === -1 || houseIdx === 0)) {
       const lastLine = rawLines[rawLines.length - 1]
-        .replace(/^(?:ชื่อ(?:-?สกุล|-?นามสกุล)?|ผู้รับ|คุณ)\s*[:：]?\s*/i, "")
+        .replace(LEADING_ADDR_OR_NAME_LABEL_RE, "")
+        .replace(/^คุณ\s*/, "")
         .trim();
       if (
         lastLine.length >= 2 &&
@@ -184,7 +251,8 @@ export function parseThaiShippingFromDmText(rawText: string): {
       address = [restOfFirst, ...rawLines.slice(1)].join(" ");
     } else if (houseIdx === 0) {
       const lastLine = rawLines[rawLines.length - 1]
-        .replace(/^(?:ชื่อ(?:-?สกุล|-?นามสกุล)?|ผู้รับ|คุณ)\s*[:：]?\s*/i, "")
+        .replace(LEADING_ADDR_OR_NAME_LABEL_RE, "")
+        .replace(/^คุณ\s*/, "")
         .trim();
       if (
         lastLine.length >= 2 &&
@@ -208,9 +276,7 @@ export function parseThaiShippingFromDmText(rawText: string): {
       address = rawLines.slice(1).join(" ");
     }
   } else {
-    const single = rawLines[0]
-      .replace(/^(?:ชื่อ(?:-?สกุล|-?นามสกุล)?|ผู้รับ|ส่งถึง)\s*[:：]?\s*/i, "")
-      .trim();
+    const single = firstLineStrippedLeading;
     const houseIdx = single.search(HOUSE_START_RE);
     if (firstLineLooksLikeAddress && validParenName && houseIdx < 3) {
       name = validParenName;
@@ -227,15 +293,15 @@ export function parseThaiShippingFromDmText(rawText: string): {
 
   name = name
     .replace(/^(?:คุณ\s*)/, "")
-    .replace(/(?:ที่อยู่|จัดส่ง)\s*[:：]?.*$/i, "")
+    .replace(/\s+(?:ที่อยู่(?:จัดส่ง)?|จัดส่งที่|address|contact\s*(?:number|no\.?)|phone|tel\.?|เบอร์โทร(?:ศัพท์)?)\s*[:：]?.*$/i, "")
     .replace(/\(\s*\)|\[\s*\]/g, "")
     .replace(/[:：,|/\-–—\s]+$/, "")
     .trim();
 
   address = address
-    .replace(/^(?:ที่อยู่(?:จัดส่ง)?)\s*[:：]?\s*/i, "")
-    .replace(postalCode ? new RegExp(`\\s*${postalCode}\\.?\\s*$`) : /^$/, "")
-    .replace(/\s+(?:เบ|เบอร์|เบอร์ติดต่อ|เบอร์โทร|โทร)\.?\s*$/i, "")
+    .replace(/^(?:ที่อยู่(?:จัดส่ง)?|ที่อยุ่(?:จัดส่ง)?|address)\s*[:：]?\s*/i, "")
+    .replace(postalCode ? new RegExp(`[\\s,]*${postalCode}\\.?\\s*$`) : /^$/, "")
+    .replace(/\s+(?:เบ|เบอร์|เบอร์ติดต่อ|เบอร์โทร|โทร|contact\s*(?:number|no\.?)|phone|tel)\.?\s*[:：]?\s*$/i, "")
     .replace(/\s+/g, " ")
     .replace(/[.,\s]+$/, "")
     .trim();
@@ -254,7 +320,7 @@ export function parseThaiShippingFromDmText(rawText: string): {
   };
 }
 
-const PHONE_ANY_RE = /(?:\+?66|0)[\s.\-]?[689]\d[\s.\-]?\d{3}[\s.\-]?\d{4}/;
+const PHONE_ANY_RE = THAI_PHONE_IN_TEXT_RE;
 const CHATTY_FOLLOWUP_RE = /(?:ได้ไหม|ไหมครับ|ไหมคะ|งงไหม|เหรอ|แบบนี้|รบกวน|สอบถาม|ยืนยันออเดอร์|รับยอด)/i;
 
 function extractShippingFromMessages(msgs: GraphDmMessage[]): {
