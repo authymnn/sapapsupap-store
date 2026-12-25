@@ -2928,7 +2928,7 @@ async function resolveIgUsernameFromGraph(senderIgsid: string): Promise<string |
 async function scanRecentDmThreadCodes(
   senderIgsid: string,
   igHandle?: string,
-  options?: { excludeSlipUrl?: string }
+  options?: { excludeSlipUrl?: string; lookbackDays?: number }
 ): Promise<string[]> {
   const cfg = getIgGraphCfg();
   if (!cfg || (!senderIgsid && !igHandle)) return [];
@@ -2962,13 +2962,15 @@ async function scanRecentDmThreadCodes(
     const convId = matchedConv?.id;
     if (!convId) return [];
 
+    const lookbackMs = Math.max(1, Math.min(options?.lookbackDays ?? 7, 45)) * 24 * 60 * 60 * 1000;
+    const msgLimit = (options?.lookbackDays ?? 7) > 10 ? 40 : 25;
     const msgRes = await fetch(
       `${cfg.baseHost}/${encodeURIComponent(
         convId
-      )}/messages?fields=id,message,created_time,from,shares,attachments&limit=25&access_token=${encodeURIComponent(
+      )}/messages?fields=id,message,created_time,from,shares,attachments&limit=${msgLimit}&access_token=${encodeURIComponent(
         cfg.token
       )}`,
-      { cache: "no-store", signal: AbortSignal.timeout(6500) }
+      { cache: "no-store", signal: AbortSignal.timeout(8000) }
     );
     if (!msgRes.ok) return [];
     const msgJson = (await msgRes.json()) as {
@@ -2989,7 +2991,7 @@ async function scanRecentDmThreadCodes(
       }>;
     };
 
-    const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const cutoff = Date.now() - lookbackMs;
     const found = new Set<string>();
     const igUrlTexts: string[] = [];
     const ownerImageUrls: string[] = [];
@@ -3146,6 +3148,8 @@ async function scanCustomerRecentDmThreadForPayment(params: {
   senderIgsid?: string;
   igHandle?: string;
   sinceMs?: number;
+  lookbackDays?: number;
+  limitMsgs?: number;
 }): Promise<{
   foundConversation: boolean;
   codes: string[];
@@ -3194,13 +3198,14 @@ async function scanCustomerRecentDmThreadForPayment(params: {
       return { foundConversation: false, codes: [], latestSlip: null, latestAddress: null };
     }
 
+    const msgLimit = Math.min(Math.max(params.limitMsgs ?? 25, 10), 40);
     const msgRes = await fetch(
       `${cfg.baseHost}/${encodeURIComponent(
         convId
-      )}/messages?fields=id,message,created_time,from,attachments,shares&limit=25&access_token=${encodeURIComponent(
+      )}/messages?fields=id,message,created_time,from,attachments,shares&limit=${msgLimit}&access_token=${encodeURIComponent(
         cfg.token
       )}`,
-      { cache: "no-store", signal: AbortSignal.timeout(8000) }
+      { cache: "no-store", signal: AbortSignal.timeout(8500) }
     );
     if (!msgRes.ok) {
       return { foundConversation: true, codes: [], latestSlip: null, latestAddress: null };
@@ -3222,9 +3227,11 @@ async function scanCustomerRecentDmThreadForPayment(params: {
       }>;
     };
 
+    const fallbackLookbackMs = Math.max(2, Math.min(params.lookbackDays ?? 2, 45)) * 24 * 60 * 60 * 1000;
     const cutoffMs = params.sinceMs
       ? Math.max(params.sinceMs - 20 * 60 * 1000, Date.now() - 72 * 60 * 60 * 1000)
-      : Date.now() - 48 * 60 * 60 * 1000;
+      : Date.now() - fallbackLookbackMs;
+    const maxImgsToCheck = (params.lookbackDays ?? 2) >= 14 ? 6 : 4;
 
     const codeSet = new Set<string>();
     const igUrlTexts: string[] = [];
@@ -3266,7 +3273,7 @@ async function scanCustomerRecentDmThreadForPayment(params: {
       }
 
       // Check customer image attachments sent after cutoff for a genuine transfer slip
-      if (!isFromOwner && !latestSlip && checkedImageCount < 4 && (ts === 0 || ts >= cutoffMs)) {
+      if (!isFromOwner && !latestSlip && checkedImageCount < maxImgsToCheck && (ts === 0 || ts >= cutoffMs)) {
         for (const att of m.attachments?.data ?? []) {
           const imgUrl = att.image_data?.url || att.file_url;
           if (!imgUrl) continue;
@@ -3278,7 +3285,7 @@ async function scanCustomerRecentDmThreadForPayment(params: {
             latestSlip = { ...slip, buffer: buf };
             break;
           }
-          if (checkedImageCount >= 4) break;
+          if (checkedImageCount >= maxImgsToCheck) break;
         }
       }
     }
@@ -4059,6 +4066,83 @@ export async function handleIgDmWebhookEvent(
   }
 
   if (!hasFreshSlip || !hasFreshAddress) {
+    // HELD-BAG ("ฝากถุง") RECOVERY:
+    // If a customer just sent a complete shipping address (no slip in the 18h session yet),
+    // check their unshipped IG DM thread back up to 30 days (stopping at previous "จัดส่งให้แล้ว")
+    // for an earlier bank slip (e.g. paid & deposited days ago, now ready to ship!).
+    if (!hasFreshSlip && hasFreshAddress && parsedShipping && !usedSavedAddressFromDb) {
+      const heldThread = await scanCustomerRecentDmThreadForPayment({
+        senderIgsid: senderId,
+        igHandle,
+        lookbackDays: 30,
+        limitMsgs: 40,
+      }).catch(() => null);
+
+      const heldSlip = heldThread?.latestSlip;
+      if (heldSlip && heldSlip.transRef && heldSlip.transRef !== updatedSession.lastSummarizedSlipRef) {
+        const heldSuffix = heldSlip.transRef.replace(/[^a-zA-Z0-9]/g, "").slice(-8);
+        const existingOrders = await listIgPulledOrders({
+          limit: 120,
+          includeDismissed: false,
+        }).catch(() => []);
+        const alreadyRecorded = existingOrders.some(
+          (o) => heldSuffix.length >= 6 && o.id.endsWith(`_${heldSuffix}`)
+        );
+
+        const inflightHeldKey = `${senderId}:${heldSlip.transRef}`;
+        if (!alreadyRecorded && !inFlightAutoSummaries.has(inflightHeldKey)) {
+          inFlightAutoSummaries.add(inflightHeldKey);
+          try {
+            const heldCodes = new Set<string>([
+              ...(updatedSession.itemCodes || []),
+              ...(heldThread?.codes || []),
+            ]);
+            const qCutoffHeld = Date.now() - 30 * 24 * 60 * 60 * 1000;
+            for (const q of activeQueues) {
+              if (
+                q.productCode &&
+                (q.status === "confirmed" || (q.status === "queued" && q.queueNumber === 1)) &&
+                new Date(q.createdAt).getTime() >= qCutoffHeld
+              ) {
+                heldCodes.add(q.productCode.toUpperCase());
+              }
+            }
+            if (heldCodes.size === 0) {
+              const ocrCodes = await scanRecentDmThreadCodes(senderId, igHandle, {
+                excludeSlipUrl: heldSlip.url,
+                lookbackDays: 30,
+              });
+              for (const c of ocrCodes) heldCodes.add(c);
+            }
+
+            const heldRes = await finalizeIgDmOrderSummary({
+              senderIgsid: senderId,
+              igHandle,
+              finalCodes: Array.from(heldCodes),
+              shipName: updatedSession.shippingName!,
+              shipPhone: updatedSession.shippingPhone!,
+              shipAddress: updatedSession.shippingAddress!,
+              shipPostal: updatedSession.shippingPostalCode || "",
+              usedSavedAddress: false,
+              slipTransRef: heldSlip.transRef,
+              slipBankName: heldSlip.bankName,
+              slipAmount: heldSlip.amount,
+              slipDateRaw: heldSlip.dateRaw,
+              slipRecipientName: heldSlip.recipientName,
+              slipUrl: heldSlip.url,
+              slipImageBuffer: heldSlip.buffer,
+              sendCustomerDm: true,
+              sendTelegram: true,
+              entryAccountId,
+            });
+            return { handled: true, action: `auto_summarized_held_order_${heldRes.seq}` };
+          } finally {
+            inFlightAutoSummaries.delete(inflightHeldKey);
+          }
+        }
+      }
+    }
+
     // Brand-new customer sent a verified slip alone (no saved address in DB yet) -> thank them & politely ask for address!
     if (slipMeta && !hasFreshAddress) {
       await sendIgDmTextToIgsid(
