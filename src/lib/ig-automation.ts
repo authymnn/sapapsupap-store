@@ -12,6 +12,7 @@ import {
   THAI_PHONE_IN_TEXT_RE,
 } from "./ig-dm-importer";
 import { buildSignedIgQrCardUrl } from "./ig-qr-card";
+import { extractProductCodesFromImages } from "./product-code-ocr";
 import { extractSlipInfoWithAiVision } from "./slip-ai";
 import { detectThaiBankSlipMiniQr } from "./slip-verifier";
 import {
@@ -2926,12 +2927,13 @@ async function resolveIgUsernameFromGraph(senderIgsid: string): Promise<string |
 
 async function scanRecentDmThreadCodes(
   senderIgsid: string,
-  igHandle?: string
+  igHandle?: string,
+  options?: { excludeSlipUrl?: string }
 ): Promise<string[]> {
   const cfg = getIgGraphCfg();
   if (!cfg || (!senderIgsid && !igHandle)) return [];
   try {
-    // List latest 25 IG conversations and match EXACT participant by IGSID or @username
+    // List latest 35 IG conversations and match EXACT participant by IGSID or @username
     // (Avoids Meta's ?user_id= quirk that can return an unrelated conversation!)
     const convRes = await fetch(
       `${cfg.baseHost}/${encodeURIComponent(
@@ -2963,7 +2965,7 @@ async function scanRecentDmThreadCodes(
     const msgRes = await fetch(
       `${cfg.baseHost}/${encodeURIComponent(
         convId
-      )}/messages?fields=id,message,created_time,shares,attachments&limit=25&access_token=${encodeURIComponent(
+      )}/messages?fields=id,message,created_time,from,shares,attachments&limit=25&access_token=${encodeURIComponent(
         cfg.token
       )}`,
       { cache: "no-store", signal: AbortSignal.timeout(6500) }
@@ -2973,12 +2975,14 @@ async function scanRecentDmThreadCodes(
       data?: Array<{
         message?: string;
         created_time?: string;
+        from?: { id?: string; username?: string };
         shares?: { data?: Array<{ name?: string; description?: string; link?: string }> };
         attachments?: {
           data?: Array<{
             name?: string;
             mime_type?: string;
             file_url?: string;
+            image_data?: { url?: string; width?: number; height?: number };
             generic_template?: { title?: string; subtitle?: string };
           }>;
         };
@@ -2988,11 +2992,19 @@ async function scanRecentDmThreadCodes(
     const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
     const found = new Set<string>();
     const igUrlTexts: string[] = [];
+    const ownerImageUrls: string[] = [];
+    const customerImageUrls: string[] = [];
+    const seenImgUrls = new Set<string>();
+    const excludeSlip = options?.excludeSlipUrl?.trim() || "";
 
     for (const m of msgJson.data ?? []) {
       const ts = m.created_time ? new Date(m.created_time).getTime() : 0;
       if (ts > 0 && ts < cutoff) continue;
       if (m.message && /จัดส่งให้แล้ว/.test(m.message)) break; // stop at previous shipment!
+      const isFromOwner = Boolean(
+        (m.from?.id && m.from.id === cfg.igUserId) ||
+          (m.from?.username && m.from.username.replace(/^@/, "").toLowerCase() === cfg.ownerHandle)
+      );
       const texts = [
         m.message || "",
         ...(m.shares?.data ?? []).flatMap((s) => [s.name || "", s.description || "", s.link || ""]),
@@ -3007,12 +3019,39 @@ async function scanRecentDmThreadCodes(
         for (const c of extractCodesFromText(t)) found.add(c);
         if (t.includes("instagram.com/")) igUrlTexts.push(t);
       }
+
+      // Collect image attachments (IG post screenshots showing Lxxx.xx in caption!)
+      for (const a of m.attachments?.data ?? []) {
+        const imgUrl = a.image_data?.url?.trim();
+        if (!imgUrl || imgUrl === excludeSlip || seenImgUrls.has(imgUrl)) continue;
+        seenImgUrls.add(imgUrl);
+        if (isFromOwner) ownerImageUrls.push(imgUrl);
+        else customerImageUrls.push(imgUrl);
+      }
     }
 
     // Resolve any shared IG post/share URLs (e.g. https://www.instagram.com/share/OqVn4V52O -> L241.4!)
     if (igUrlTexts.length > 0) {
       const resolvedUrlCodes = await resolveProductCodesFromIgUrls(igUrlTexts.join(" "));
       for (const c of resolvedUrlCodes) found.add(c);
+    }
+
+    // OCR Fallback: ONLY run Gemini Vision when no product code was found in text/shares/URLs!
+    // Prioritizes admin-sent IG post screenshots (e.g. sapapsupap.store L213.15 ...) over customer images.
+    if (found.size === 0) {
+      const candidateUrls = [...ownerImageUrls.slice(0, 4), ...customerImageUrls.slice(0, 2)].slice(
+        0,
+        6
+      );
+      if (candidateUrls.length > 0) {
+        const bufs = (
+          await Promise.all(candidateUrls.map((u) => downloadImageBuffer(u)))
+        ).filter((b): b is Buffer => Boolean(b));
+        if (bufs.length > 0) {
+          const ocrCodes = await extractProductCodesFromImages(bufs).catch(() => []);
+          for (const c of ocrCodes) found.add(c);
+        }
+      }
     }
 
     return Array.from(found);
@@ -3333,7 +3372,6 @@ async function finalizeIgDmOrderSummary(params: {
     ? [
         `ได้รับยอดโอนเรียบร้อย ขอบคุณมากเลยนะครับ 🙏🤎`,
         ``,
-        `ออเดอร์ที่ ${seq}.`,
         `ที่อยู่จัดส่ง:`,
         shipName,
         shipPhone ? `${addrLine}  ${shipPhone}` : addrLine,
@@ -3989,7 +4027,6 @@ export async function handleIgDmWebhookEvent(
         [
           `อัปเดตที่อยู่จัดส่งใหม่เรียบร้อยแล้วครับ 🙏🤎`,
           ``,
-          `ออเดอร์ที่ ${seq}.`,
           `ที่อยู่จัดส่ง (ใหม่):`,
           finalName,
           finalPhone ? `${addrLine}  ${finalPhone}` : addrLine,
@@ -4070,7 +4107,9 @@ export async function handleIgDmWebhookEvent(
     }
 
     if (codeSet.size === 0) {
-      const threadCodes = await scanRecentDmThreadCodes(senderId, igHandle);
+      const threadCodes = await scanRecentDmThreadCodes(senderId, igHandle, {
+        excludeSlipUrl: updatedSession.slipUrl,
+      });
       for (const c of threadCodes) codeSet.add(c);
     }
 

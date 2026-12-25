@@ -441,11 +441,15 @@ export function AdminShippingConfirmPanel({
     return numberedSelected
       .map(({ entry, orderNumber }) => {
         const codes = getEffectiveCodes(entry);
-        const block =
+        const rawBlock =
           codesOverrideMap[entry.id] !== undefined
             ? rebuildPackingBlockWithCodes(entry, codes)
             : entry.packingBlock;
-        return `${orderNumber}.\nที่อยู่จัดส่ง:\n${block}`;
+        const cleanBlock = rawBlock
+          .replace(/^\d+\.\s*\r?\n?/, "")
+          .replace(/^ที่อยู่จัดส่ง\s*[:：]?\s*\r?\n?/, "")
+          .trim();
+        return `${orderNumber}.\nที่อยู่จัดส่ง:\n${cleanBlock}`;
       })
       .join("\n\n");
   }, [numberedSelected, getEffectiveCodes, codesOverrideMap]);
