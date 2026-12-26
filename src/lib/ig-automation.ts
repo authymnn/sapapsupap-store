@@ -15,6 +15,7 @@ import { buildSignedIgQrCardUrl } from "./ig-qr-card";
 import { extractProductCodesFromImages } from "./product-code-ocr";
 import { extractSlipInfoWithAiVision } from "./slip-ai";
 import { detectThaiBankSlipMiniQr } from "./slip-verifier";
+import { visualSearchUnsoldProducts } from "./visual-search";
 import {
   sendTelegramIg1HourReminderAlert,
   sendTelegramIg24hFinalWarningAlert,
@@ -2998,6 +2999,20 @@ async function scanRecentDmThreadCodes(
     const customerImageUrls: string[] = [];
     const seenImgUrls = new Set<string>();
     const excludeSlip = options?.excludeSlipUrl?.trim() || "";
+    const excludeSlipAssetId = excludeSlip.match(/asset_id=(\d+)/)?.[1] || "";
+
+    const isExcludedSlipUrl = (u: string) => {
+      if (!excludeSlip) return false;
+      if (u === excludeSlip) return true;
+      if (excludeSlipAssetId) {
+        const aid = u.match(/asset_id=(\d+)/)?.[1];
+        if (aid && aid === excludeSlipAssetId) return true;
+      }
+      return false;
+    };
+
+    const ownerImages: Array<{ url: string; width?: number; height?: number }> = [];
+    const customerImages: Array<{ url: string; width?: number; height?: number }> = [];
 
     for (const m of msgJson.data ?? []) {
       const ts = m.created_time ? new Date(m.created_time).getTime() : 0;
@@ -3022,13 +3037,18 @@ async function scanRecentDmThreadCodes(
         if (t.includes("instagram.com/")) igUrlTexts.push(t);
       }
 
-      // Collect image attachments (IG post screenshots showing Lxxx.xx in caption!)
+      // Collect image attachments (IG post screenshots OR cropped product photos!)
       for (const a of m.attachments?.data ?? []) {
         const imgUrl = a.image_data?.url?.trim();
-        if (!imgUrl || imgUrl === excludeSlip || seenImgUrls.has(imgUrl)) continue;
+        if (!imgUrl || isExcludedSlipUrl(imgUrl) || seenImgUrls.has(imgUrl)) continue;
         seenImgUrls.add(imgUrl);
-        if (isFromOwner) ownerImageUrls.push(imgUrl);
-        else customerImageUrls.push(imgUrl);
+        const item = {
+          url: imgUrl,
+          width: a.image_data?.width,
+          height: a.image_data?.height,
+        };
+        if (isFromOwner) ownerImages.push(item);
+        else customerImages.push(item);
       }
     }
 
@@ -3038,20 +3058,59 @@ async function scanRecentDmThreadCodes(
       for (const c of resolvedUrlCodes) found.add(c);
     }
 
-    // OCR Fallback: ONLY run Gemini Vision when no product code was found in text/shares/URLs!
-    // Prioritizes admin-sent IG post screenshots (e.g. sapapsupap.store L213.15 ...) over customer images.
+    // Fallback 1: OCR via Gemini Vision on IG post screenshots (e.g. sapapsupap.store L213.15 ...)
+    // Fallback 2: If OCR still returns nothing (e.g. customer sent a cropped garment photo with NO text!),
+    //             run high-confidence visual product matching (>= 88%) against catalog_products!
     if (found.size === 0) {
-      const candidateUrls = [...ownerImageUrls.slice(0, 4), ...customerImageUrls.slice(0, 2)].slice(
-        0,
-        6
-      );
-      if (candidateUrls.length > 0) {
-        const bufs = (
-          await Promise.all(candidateUrls.map((u) => downloadImageBuffer(u)))
-        ).filter((b): b is Buffer => Boolean(b));
-        if (bufs.length > 0) {
-          const ocrCodes = await extractProductCodesFromImages(bufs).catch(() => []);
+      const candidates = [
+        ...ownerImages.slice(0, 3),
+        ...customerImages.slice(0, 3),
+      ].slice(0, 6);
+      if (candidates.length > 0) {
+        const downloaded: Array<{ buf: Buffer; width?: number; height?: number }> = [];
+        const dlRes = await Promise.all(
+          candidates.map(async (c) => ({
+            buf: await downloadImageBuffer(c.url),
+            width: c.width,
+            height: c.height,
+          }))
+        );
+        for (const d of dlRes) {
+          if (d.buf) downloaded.push({ buf: d.buf, width: d.width, height: d.height });
+        }
+
+        if (downloaded.length > 0) {
+          const ocrCodes = await extractProductCodesFromImages(downloaded.map((d) => d.buf)).catch(
+            () => []
+          );
           for (const c of ocrCodes) found.add(c);
+        }
+
+        // Visual matching fallback for cropped garment photos (e.g. 4:5 IG photos, never tall bank slips!)
+        if (found.size === 0 && downloaded.length > 0) {
+          const productPhotoCandidates = downloaded
+            .filter((d) => {
+              if (!d.width || !d.height) return true;
+              const ratio = d.height / Math.max(1, d.width);
+              return ratio >= 0.65 && ratio <= 1.55;
+            })
+            .slice(0, 2);
+
+          if (productPhotoCandidates.length > 0) {
+            const catalog = await getCachedCatalogFromDb().catch(() => null);
+            if (catalog?.products?.length) {
+              for (const cand of productPhotoCandidates) {
+                const vs = await visualSearchUnsoldProducts({
+                  photoBuffer: cand.buf,
+                  catalogProducts: catalog.products,
+                }).catch(() => null);
+                const top = vs?.matches?.[0];
+                if (top && top.stage === "vision_reranked" && top.confidence >= 88 && top.product?.code) {
+                  found.add(top.product.code.toUpperCase());
+                }
+              }
+            }
+          }
         }
       }
     }

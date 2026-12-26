@@ -922,6 +922,8 @@ export async function scanConfirmedIgDmOrdersForBatch(
 
   const results: IgDmConfirmedBatchOrder[] = [];
   const confirmRe = /รับยอดเรียบร้อย|รับยอดเบื้องต้นเรียบร้อย|ยืนยันออเดอร์|จัดส่งแล้วจะแจ้ง/;
+  const botAutoSummaryRe =
+    /ได้รับยอดโอนเรียบร้อย|อัปเดตที่อยู่จัดส่งใหม่เรียบร้อย|ใช้ที่อยู่เดิมจากประวัติให้แล้ว|\(รอแอดมินระบุรหัส\)/;
   const recentQueues = await listIgCommentQueues({ limit: 200 }).catch(() => []);
 
   for (let i = 0; i < recentConvs.length; i += 10) {
@@ -958,6 +960,7 @@ export async function scanConfirmedIgDmOrdersForBatch(
           m.from?.username?.replace(/^@/, "").toLowerCase() === ownerHandle ||
           m.from?.id === igUserId;
         if (!fromOwner || !m.message) return false;
+        if (botAutoSummaryRe.test(m.message)) return false;
         const ts = m.created_time ? new Date(m.created_time).getTime() : 0;
         if (ts > 0 && ts < cutoffMs) return false;
         if (/[?？]|ได้ไหม|ไหมครับ|ไหมคะ|งงไหม|เหรอ/i.test(m.message)) return false;
