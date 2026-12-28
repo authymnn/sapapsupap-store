@@ -120,6 +120,34 @@ export async function GET(req: Request) {
       dispatchById.set(d.entryId, d);
     }
 
+    const findMatchingDispatch = (order: {
+      id: string;
+      phone: string;
+      igHandle?: string;
+      itemCodes: string[];
+      confirmedAt: string;
+    }): ShippingDispatchRecord | null => {
+      const exact = dispatchById.get(order.id);
+      if (exact) return exact;
+      const orderCodes = (order.itemCodes || []).map((c) => c.toUpperCase()).sort().join(",");
+      const orderHandle = (order.igHandle || "").replace(/^@/, "").toLowerCase();
+      const orderMs = Date.parse(order.confirmedAt) || 0;
+      for (const d of dispatches) {
+        const dMs = Date.parse(d.shippedAt) || 0;
+        if (orderMs > 0 && dMs > 0 && dMs < orderMs - 10 * 60 * 1000) continue;
+        const samePhone = Boolean(order.phone && d.phone && order.phone === d.phone);
+        const sameHandle = Boolean(
+          orderHandle && d.igHandle?.replace(/^@/, "").toLowerCase() === orderHandle
+        );
+        if (!samePhone && !sameHandle) continue;
+        const dCodes = (d.itemCodes || []).map((c) => c.toUpperCase()).sort().join(",");
+        if (orderCodes && dCodes && orderCodes === dCodes) return d;
+        // If admin sent a shipped message directly in IG app after this order, treat as dispatched!
+        if (d.igDmStatus === "sent_in_ig_app" && dMs >= orderMs) return d;
+      }
+      return null;
+    };
+
     const entries: ShippingBatchEntry[] = [];
     const seenKeys = new Set<string>();
 
@@ -158,7 +186,13 @@ export async function GET(req: Request) {
         itemImages,
         grandTotal: o.grandTotal,
         packingBlock: formatShopPackingLabel(o),
-        dispatch: dispatchById.get(entryId) ?? null,
+        dispatch: findMatchingDispatch({
+          id: entryId,
+          phone: o.customer.phone,
+          igHandle: o.customer.igHandle?.replace(/^@/, "") || o.slip?.igDmConfirmedHandle,
+          itemCodes: codes,
+          confirmedAt: o.updatedAt || o.createdAt,
+        }),
       });
     }
 
@@ -202,7 +236,13 @@ export async function GET(req: Request) {
         itemCodes: codes,
         itemImages,
         packingBlock: ig.packingBlock,
-        dispatch: dispatchById.get(ig.id) ?? null,
+        dispatch: findMatchingDispatch({
+          id: ig.id,
+          phone: ig.phone,
+          igHandle: ig.igHandle,
+          itemCodes: codes,
+          confirmedAt: ig.confirmedAt,
+        }),
       });
     }
 

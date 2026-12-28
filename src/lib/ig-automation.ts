@@ -56,6 +56,7 @@ import {
   upsertCustomerProfile,
   upsertIgDmSession,
   upsertIgPulledOrders,
+  upsertShippingDispatch,
   type IgBotSettings,
   type IgCommentQueueRecord,
 } from "./web-orders";
@@ -2566,16 +2567,67 @@ export async function handleAdminEchoDmWebhookEvent(
 ): Promise<{ handled: boolean; action: string }> {
   if (!event.message?.is_echo) return { handled: false, action: "not_echo" };
   const text = event.message?.text?.trim() || "";
-  if (!isAdminEchoConfirmTrigger(text)) {
-    return { handled: false, action: "echo_not_confirm_cmd" };
-  }
-
   const customerIgsid = event.recipient?.id?.trim() || "";
   if (!customerIgsid) return { handled: false, action: "no_recipient" };
 
   const cfg = getIgGraphCfg(entryAccountId);
   if (cfg && customerIgsid === cfg.igUserId) {
     return { handled: false, action: "ignored_self_recipient" };
+  }
+
+  // Auto-move orders to "4. จัดส่งแล้ว" whenever admin sends the shipped / LINE OPEN CHAT message directly in IG app!
+  if (/จัดส่งให้แล้ว|โน้ต\s*LINE\s*OPEN\s*CHAT/i.test(text)) {
+    const [profile, pulledOrders, dispatches] = await Promise.all([
+      resolveCustomerDisplayProfile(customerIgsid).catch(() => ({
+        username: undefined,
+        name: undefined,
+      })),
+      listIgPulledOrders({ limit: 200, includeDismissed: false }).catch(() => []),
+      listShippingDispatches(300).catch(() => []),
+    ]);
+    const handleLower = profile.username?.replace(/^@/, "").toLowerCase() || "";
+    const shippedEntryIds = new Set(dispatches.map((d) => d.entryId));
+    const nowIso = new Date().toISOString();
+
+    const unshippedMatches = pulledOrders.filter((o) => {
+      if (shippedEntryIds.has(o.id)) return false;
+      const sameUser =
+        (o.igScopedId && o.igScopedId === customerIgsid) ||
+        (handleLower && o.igHandle?.replace(/^@/, "").toLowerCase() === handleLower);
+      return sameUser && Date.parse(o.confirmedAt) <= Date.now();
+    });
+
+    if (unshippedMatches.length > 0) {
+      await Promise.all(
+        unshippedMatches.map((ord) =>
+          upsertShippingDispatch({
+            entryId: ord.id,
+            source: "ig_dm",
+            orderRef: ord.igHandle ? `@${ord.igHandle}` : "แชท IG",
+            customerName: ord.customerName,
+            phone: ord.phone,
+            igHandle: ord.igHandle || profile.username,
+            igDisplayName: ord.igDisplayName || profile.name,
+            igScopedId: ord.igScopedId || customerIgsid,
+            itemCodes: ord.itemCodes || [],
+            igDmSent: true,
+            igDmStatus: "sent_in_ig_app",
+            messageText: text,
+            deliveryStatus: "in_transit",
+            shippedAt: nowIso,
+          }).catch(() => {})
+        )
+      );
+      return {
+        handled: true,
+        action: `auto_marked_shipped_${unshippedMatches.length}_orders`,
+      };
+    }
+    return { handled: false, action: "echo_shipped_no_unshipped_order" };
+  }
+
+  if (!isAdminEchoConfirmTrigger(text)) {
+    return { handled: false, action: "echo_not_confirm_cmd" };
   }
 
   const settings = await getIgBotSettings();
@@ -3017,7 +3069,13 @@ async function scanRecentDmThreadCodes(
     for (const m of msgJson.data ?? []) {
       const ts = m.created_time ? new Date(m.created_time).getTime() : 0;
       if (ts > 0 && ts < cutoff) continue;
-      if (m.message && /จัดส่งให้แล้ว/.test(m.message)) break; // stop at previous shipment!
+      if (
+        m.message &&
+        (/จัดส่งให้แล้ว/.test(m.message) ||
+          /ได้รับยอดโอนเรียบร้อย/.test(m.message))
+      ) {
+        break; // stop at previous shipment OR previous auto-summarized order!
+      }
       const isFromOwner = Boolean(
         (m.from?.id && m.from.id === cfg.igUserId) ||
           (m.from?.username && m.from.username.replace(/^@/, "").toLowerCase() === cfg.ownerHandle)
@@ -3063,9 +3121,9 @@ async function scanRecentDmThreadCodes(
     //             run high-confidence visual product matching (>= 88%) against catalog_products!
     if (found.size === 0) {
       const candidates = [
-        ...ownerImages.slice(0, 3),
-        ...customerImages.slice(0, 3),
-      ].slice(0, 6);
+        ...customerImages.slice(0, 7),
+        ...ownerImages.slice(0, 4),
+      ].slice(0, 10);
       if (candidates.length > 0) {
         const downloaded: Array<{ buf: Buffer; width?: number; height?: number }> = [];
         const dlRes = await Promise.all(
