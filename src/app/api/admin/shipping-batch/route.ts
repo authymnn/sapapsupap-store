@@ -194,6 +194,33 @@ export async function GET(req: Request) {
       });
     }
 
+    // Pre-pass: track timestamps of all coded orders (web + saved IG) per customer
+    // so an empty-code DM pull (`item_codes = []`, e.g. from a screenshot-only order)
+    // never duplicates a coded order from the same customer within ±12 hours.
+    const codedOrderTimesByKey = new Map<string, number[]>();
+    const addCodedTime = (phone: string | undefined, igHandle: string | undefined, iso: string) => {
+      const ms = Date.parse(iso) || 0;
+      if (ms <= 0) return;
+      const cleanPhone = (phone || "").trim();
+      const cleanHandle = (igHandle || "").trim().replace(/^@/, "").toLowerCase();
+      if (cleanPhone) {
+        const list = codedOrderTimesByKey.get(`p:${cleanPhone}`) ?? [];
+        list.push(ms);
+        codedOrderTimesByKey.set(`p:${cleanPhone}`, list);
+      }
+      if (cleanHandle) {
+        const list = codedOrderTimesByKey.get(`h:${cleanHandle}`) ?? [];
+        list.push(ms);
+        codedOrderTimesByKey.set(`h:${cleanHandle}`, list);
+      }
+    };
+    for (const e of entries) {
+      if (e.itemCodes.length > 0) addCodedTime(e.phone, e.igHandle, e.confirmedAt);
+    }
+    for (const ig of savedIgOrders) {
+      if ((ig.itemCodes || []).length > 0) addCodedTime(ig.phone, ig.igHandle, ig.confirmedAt);
+    }
+
     // 2. Persistent Saved IG DM Orders from Supabase (deduplicated against Web Orders)
     let latestPullMs = 0;
     for (const ig of savedIgOrders) {
@@ -201,6 +228,18 @@ export async function GET(req: Request) {
       if (pulledMs > latestPullMs) latestPullMs = pulledMs;
 
       const codes = (ig.itemCodes || []).map((c) => c.toUpperCase());
+      if (codes.length === 0) {
+        const igMs = Date.parse(ig.confirmedAt) || 0;
+        const cleanPhone = (ig.phone || "").trim();
+        const cleanHandle = (ig.igHandle || "").trim().replace(/^@/, "").toLowerCase();
+        const nearTimes = [
+          ...(cleanPhone ? codedOrderTimesByKey.get(`p:${cleanPhone}`) ?? [] : []),
+          ...(cleanHandle ? codedOrderTimesByKey.get(`h:${cleanHandle}`) ?? [] : []),
+        ];
+        if (igMs > 0 && nearTimes.some((t) => Math.abs(igMs - t) <= 12 * 60 * 60 * 1000)) {
+          continue;
+        }
+      }
       const exactKey = `${ig.phone}:${[...codes].sort().join(",")}`;
       const overlapsExisting =
         seenKeys.has(exactKey) ||
