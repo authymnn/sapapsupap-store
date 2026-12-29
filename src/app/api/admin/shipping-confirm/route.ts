@@ -272,7 +272,13 @@ export async function DELETE(req: Request) {
     if (!entryId) {
       return NextResponse.json({ ok: false, error: "ไม่พบรหัสออเดอร์" }, { status: 400 });
     }
-    await deleteShippingDispatch(entryId);
+    const deleted = await deleteShippingDispatch(entryId);
+    if (!deleted) {
+      return NextResponse.json(
+        { ok: false, error: "ลบสถานะจัดส่งในฐานข้อมูลไม่สำเร็จ กรุณาลองอีกครั้ง" },
+        { status: 500 }
+      );
+    }
     return NextResponse.json({ ok: true, entryId });
   } catch (err) {
     console.error("[Shipping Confirm DELETE] Error:", err);

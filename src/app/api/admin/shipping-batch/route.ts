@@ -142,8 +142,6 @@ export async function GET(req: Request) {
         if (!samePhone && !sameHandle) continue;
         const dCodes = (d.itemCodes || []).map((c) => c.toUpperCase()).sort().join(",");
         if (orderCodes && dCodes && orderCodes === dCodes) return d;
-        // If admin sent a shipped message directly in IG app after this order, treat as dispatched!
-        if (d.igDmStatus === "sent_in_ig_app" && dMs >= orderMs) return d;
       }
       return null;
     };

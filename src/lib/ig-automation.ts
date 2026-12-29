@@ -2587,14 +2587,56 @@ export async function handleAdminEchoDmWebhookEvent(
     ]);
     const handleLower = profile.username?.replace(/^@/, "").toLowerCase() || "";
     const shippedEntryIds = new Set(dispatches.map((d) => d.entryId));
-    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+
+    const isSameCustomer = (row: { igScopedId?: string; igHandle?: string }) =>
+      Boolean(
+        (row.igScopedId && row.igScopedId === customerIgsid) ||
+          (handleLower && row.igHandle?.replace(/^@/, "").toLowerCase() === handleLower)
+      );
+
+    // Guard against Meta echoing back a shipped DM that our own web app just sent (within 3 minutes)
+    const recentWebDispatch = dispatches.some((d) => {
+      if (d.igDmStatus === "sent_in_ig_app") return false;
+      if (!isSameCustomer(d)) return false;
+      const dMs = Date.parse(d.shippedAt) || 0;
+      return dMs > 0 && Math.abs(nowMs - dMs) <= 3 * 60 * 1000;
+    });
+    if (recentWebDispatch) {
+      return { handled: false, action: "echo_from_recent_web_dispatch" };
+    }
+
+    // Track already-dispatched sorted item code sets for this customer to avoid duplicate dispatch rows
+    const shippedCodeSets = new Set<string>();
+    for (const d of dispatches) {
+      if (!isSameCustomer(d)) continue;
+      const codeKey = (d.itemCodes || [])
+        .map((c) => c.trim().toUpperCase())
+        .filter(Boolean)
+        .sort()
+        .join(",");
+      if (codeKey) shippedCodeSets.add(codeKey);
+    }
+
+    // If the shipped message names specific product code(s), only mark matching orders as shipped
+    const echoedCodes = new Set(
+      extractCodesFromText(text).map((c) => c.trim().toUpperCase())
+    );
 
     const unshippedMatches = pulledOrders.filter((o) => {
       if (shippedEntryIds.has(o.id)) return false;
-      const sameUser =
-        (o.igScopedId && o.igScopedId === customerIgsid) ||
-        (handleLower && o.igHandle?.replace(/^@/, "").toLowerCase() === handleLower);
-      return sameUser && Date.parse(o.confirmedAt) <= Date.now();
+      if (!isSameCustomer(o)) return false;
+      if (Date.parse(o.confirmedAt) > nowMs) return false;
+      const normCodes = (o.itemCodes || [])
+        .map((c) => c.trim().toUpperCase())
+        .filter(Boolean);
+      const codeKey = [...normCodes].sort().join(",");
+      if (codeKey && shippedCodeSets.has(codeKey)) return false;
+      if (echoedCodes.size > 0) {
+        if (!normCodes.some((c) => echoedCodes.has(c))) return false;
+      }
+      return true;
     });
 
     if (unshippedMatches.length > 0) {

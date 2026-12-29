@@ -1069,7 +1069,8 @@ export function AdminOrdersPanel({
         `/api/admin/shipping-confirm?entryId=${encodeURIComponent(d.entryId)}`,
         { method: "DELETE" }
       );
-      if (res.ok) {
+      const data = await res.json().catch(() => null);
+      if (res.ok && data?.ok) {
         setDispatches((prev) => prev.filter((x) => x.entryId !== d.entryId));
         setSelectedDispatchIds((prev) => {
           const next = new Set(prev);
@@ -1080,6 +1081,11 @@ export function AdminOrdersPanel({
         setFeedback({
           type: "ok",
           text: `ย้ายออเดอร์ของ ${d.customerName} กลับไปที่ "รอจัดส่ง" แล้ว`,
+        });
+      } else {
+        setFeedback({
+          type: "err",
+          text: data?.error || "ย้ายกลับรอจัดส่งไม่สำเร็จ กรุณาลองอีกครั้ง",
         });
       }
     } finally {
