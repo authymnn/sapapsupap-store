@@ -160,18 +160,28 @@ export function parseThaiShippingFromDmText(rawText: string): {
   if (!ADDRESS_SIGNAL_RE.test(text)) return null;
 
   const phoneMatches = Array.from(text.matchAll(THAI_PHONE_GLOBAL_RE));
-  const uniquePhones = new Set(
-    phoneMatches
-      .map((m) => normalizeThaiPhone(`0${m[1]}${m[2]}${m[3]}`))
-      .filter((p): p is string => Boolean(p))
-  );
-  if (uniquePhones.size !== 1) return null;
-  const phone = Array.from(uniquePhones)[0];
+  const uniquePhoneList: string[] = [];
+  for (const m of phoneMatches) {
+    const p = normalizeThaiPhone(`0${m[1]}${m[2]}${m[3]}`);
+    if (p && !uniquePhoneList.includes(p)) uniquePhoneList.push(p);
+  }
+  // Allow 1 primary phone OR 2 phones (primary + 1 backup phone, e.g. "ถ้าเบอร์นี้ไม่ติด โทร 098...")
+  // Still strictly reject 3+ phones so multi-customer packing lists never collapse into 1 order!
+  if (uniquePhoneList.length === 0 || uniquePhoneList.length > 2) return null;
+  const phone = uniquePhoneList[0];
+  const backupPhone = uniquePhoneList[1] || "";
 
   let withoutPhone = text.replace(
-    /(?:contact\s*(?:number|no\.?)|mobile|เบอร์(?:ติดต่อ|โทร(?:ศัพท์)?)?|เบ\.?|โทร\.?|tel\.?|phone|contact)?\s*[:：]?\s*(?:\(\+?66\)|\+?66|0)[\s.\-]*[689]\d[\s.\-]*\d{3}[\s.\-]*\d{4}\.?/gi,
+    /(?:contact\s*(?:number|no\.?)|mobile|เบอร์(?:ติดต่อ|โทร(?:ศัพท์)?|สำรอง)?|เบ\.?|โทร(?:สำรอง)?\.?|tel\.?|phone|contact)?\s*[:：]?\s*(?:\(\+?66\)|\+?66|0)[\s.\-]*[689]\d[\s.\-]*\d{3}[\s.\-]*\d{4}\.?/gi,
     " "
   );
+  // Remove backup-phone connector phrases left behind when stripping a second phone number
+  if (backupPhone) {
+    withoutPhone = withoutPhone.replace(
+      /(?:ถ้า(?:เบอร์นี้)?ไม่ติด|หาก(?:เบอร์นี้)?ไม่ติด|ติดต่อไม่ได้|ไม่รับสาย)\s*(?:ให้)?\s*(?:โทร|ติดต่อ|เบอร์)?\.?/gi,
+      " "
+    );
+  }
   withoutPhone = withoutPhone
     .replace(/\bL\d{2,4}\.\d{1,3}\b/gi, " ")
     .replace(/\bHAT\s*#?\d+\b/gi, " ");
@@ -223,7 +233,7 @@ export function parseThaiShippingFromDmText(rawText: string): {
     const firstLine = firstLineStrippedLeading;
 
     const houseIdx = firstLine.search(HOUSE_START_RE);
-    if (firstLineLooksLikeAddress && (houseIdx === -1 || houseIdx === 0)) {
+    if (firstLineLooksLikeAddress && (houseIdx === -1 || houseIdx === 0 || /^\d/.test(firstLine))) {
       const lastLine = rawLines[rawLines.length - 1]
         .replace(LEADING_ADDR_OR_NAME_LABEL_RE, "")
         .replace(/^คุณ\s*/, "")
@@ -305,6 +315,10 @@ export function parseThaiShippingFromDmText(rawText: string): {
     .replace(/\s+/g, " ")
     .replace(/[.,\s]+$/, "")
     .trim();
+
+  if (backupPhone && !address.includes(backupPhone)) {
+    address = `${address} (เบอร์สำรอง ${backupPhone})`;
+  }
 
   if (name.length < 2 || name.length > 65) return null;
   if (/^\d+$/.test(name) || /http|www\.|instagram/i.test(name)) return null;
